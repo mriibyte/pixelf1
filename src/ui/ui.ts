@@ -771,6 +771,13 @@ export class UI {
   };
 
 
+  private teamColor(r: RaceResult, s: { isPlayer: boolean; name: string }): string {
+    if (s.isPlayer) return '#ff3d81';
+    const idx = r.standings.findIndex((x) => x.name === s.name);
+    const palette = ['#ff5a3c', '#f0f0f5', '#2158e0', '#2f7dff', '#1fa564', '#b7e86b', '#ffc02e', '#f2762c', '#7a4ddb', '#35e7ff'];
+    return palette[idx % palette.length];
+  }
+
   // ---------------------------------------------------------- championship
   championship(o: {
     state: ChampionshipState;
