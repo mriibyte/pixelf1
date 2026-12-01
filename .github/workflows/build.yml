@@ -14,7 +14,6 @@ jobs:
   build:
     name: TypeScript and Vite build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
