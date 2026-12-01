@@ -1,0 +1,1307 @@
+import * as THREE from 'three';
+import type { Difficulty, GameMode, LiveryConfig, TrackDef, TrackSettings } from '../types';
+import type { GhostFrame } from '../core/storage';
+import { saveBest, saveGhost } from '../core/storage';
+import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
+import { buildCircuit, type BuiltCircuit } from '../track/geometry';
+import { gridSlots, type GridSlot } from '../track/grid';
+import {
+  boxDistance,
+  inPitWall,
+  inPitWindow,
+  PIT_BOX_RADIUS,
+  PIT_COMMIT,
+  PIT_EXIT_GAP,
+  PIT_LIMIT,
+  PIT_SERVICE_TIME,
+  pitBay,
+} from '../track/pit';
+import type { TrackPath } from '../track/path';
+import { CarPhysics, type DriveInput, type PhysicsEvents } from '../car/physics';
+import { createCarVisual, type CarVisual } from '../car/model';
+import { makeSurfaceResolver, type SurfaceInfo, type SurfaceResolver } from '../car/surface';
+import { TYRES, tyreGrip, tyreTopSpeed, tyreWeatherGrip, type TyreCompound } from '../car/tyres';
+import { getAudio } from '../core/audio';
+import { CameraRig } from './camera';
+import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
+import { ROSTER } from './roster';
+import type { Input } from '../core/input';
+import type { HudState, TimingRow } from '../ui/hud';
+import { formatTime } from '../core/format';
+
+interface Car {
+  id: number;
+  isPlayer: boolean;
+  name: string;
+  team: string;
+  number: string;
+  color: string;
+  visual: CarVisual;
+  phys: CarPhysics;
+  ai: AIDriver | null;
+  hint: number;
+  index: number;
+  lateral: number;
+  crossings: number;
+  lapStart: number;
+  lastLap: number | null;
+  bestLap: number | null;
+  sectors: Array<number | null>;
+  finished: boolean;
+  finishTime: number;
+  position: number;
+  progress: number;
+  /** recent (race time, lap progress) pairs, used for true timing intervals */
+  history: Array<{ t: number; progress: number }>;
+  offTrack: boolean;
+  wrongWay: number;
+  shake: number;
+  stuck: number;
+  visX: number;
+  visY: number;
+  visZ: number;
+  startDelay: number;
+  lapTrace: GhostFrame[];
+  traceClock: number;
+  tyre: TyreCompound;
+  nextTyre: TyreCompound;
+  tyreWear: number;
+  stops: number;
+  pitService: number;
+  /** re-armed once the car leaves the box, so one stop cannot fire twice */
+  pitArmed: boolean;
+  /** true from a completed stop until the car rejoins the circuit */
+  pitExit: boolean;
+  /** lap on which this driver plans to stop (Infinity = no stop) */
+  pitLap: number;
+  /** sample index of this car's own pit box */
+  pitBox: number;
+  /** bay number (0 = player), used for the garage label */
+  pitSlot: number;
+}
+
+export interface RaceStanding {
+  name: string;
+  team: string;
+  number: string;
+  isPlayer: boolean;
+  position: number;
+  laps: number;
+  bestLap: number | null;
+  totalTime: number | null;
+  finished: boolean;
+}
+
+export interface RaceResult {
+  trackId: string;
+  trackName: string;
+  mode: GameMode;
+  difficulty: Difficulty;
+  laps: number;
+  standings: RaceStanding[];
+  bestLap: number | null;
+  fastestLap: { name: string; time: number } | null;
+  playerFinished: boolean;
+}
+
+export interface RaceOptions {
+  trackDef: TrackDef;
+  settings: TrackSettings;
+  livery: LiveryConfig;
+  mode: GameMode;
+  difficulty: Difficulty;
+  ghostFrames: GhostFrame[] | null;
+  ghostTimeMs: number | null;
+  onFinish: (result: RaceResult) => void;
+}
+
+const PLAYER_MAX_SPEED = 89;
+/** Car half-width used against the barriers and the pit wall, in metres. */
+const CAR_HALF = 0.95;
+const DRAFT_RANGE = 24;
+const DRAFT_MIN_SPEED = 18;
+
+export class Race {
+  readonly scene = new THREE.Scene();
+  readonly cameraRig: CameraRig;
+  readonly path: TrackPath;
+  readonly circuit: BuiltCircuit;
+  readonly theme: ThemeConfig;
+  readonly trackName: string;
+  readonly mode: GameMode;
+  readonly difficulty: Difficulty;
+  readonly totalLaps: number;
+  readonly cars: Car[] = [];
+  readonly player: Car;
+  phase: 'countdown' | 'racing' | 'finished' = 'countdown';
+  countdown = 4.2;
+  lightsOn = 0;
+  time = 0;
+  finishTimer = 0;
+  private resultSent = false;
+  private acc = 0;
+  private resolver: SurfaceResolver;
+  private rain: RainSystem | null = null;
+  private sky: THREE.Mesh;
+  private ghostVisual: CarVisual | null = null;
+  private ghostFrames: GhostFrame[] | null;
+  private ghostTimeMs: number | null;
+  private storedGhostFrames: GhostFrame[] | null = null;
+  private onFinish: (r: RaceResult) => void;
+  private camPos = new THREE.Vector3();
+  private playerInPit = false;
+  private playerAtBox = false;
+  private lastGear = 1;
+  private wasInPit = false;
+  /** lights held until the pre-race briefing is dismissed */
+  private briefing = true;
+  private showTiming = true;
+  private timing: TimingRow[] = [];
+  private timingClock = 0;
+  private historyClock = 0;
+
+  constructor(opts: RaceOptions) {
+    this.trackName = opts.trackDef.name;
+    this.mode = opts.mode;
+    this.difficulty = opts.difficulty;
+    this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
+    this.theme = THEMES[opts.settings.theme];
+    this.onFinish = opts.onFinish;
+    getAudio().setActive(true);
+    this.ghostFrames = opts.ghostFrames;
+    this.ghostTimeMs = opts.ghostTimeMs;
+    // on a wet track a dry compound is a liability, so the default grid set is
+    // the rain tyre even if the setup screen still holds a dry choice
+    const wantsRain = this.theme.wet;
+    const picked = opts.settings.tyre ?? 'medium';
+    const startTyre: TyreCompound =
+      wantsRain && picked !== 'inter' && picked !== 'wet' ? 'inter' : picked;
+
+    const theme = this.theme;
+    this.scene.background = new THREE.Color(theme.sky);
+    this.scene.fog = new THREE.FogExp2(theme.fog, theme.fogDensity);
+    this.sky = skyGradient(theme);
+    this.scene.add(this.sky);
+
+    this.scene.add(new THREE.HemisphereLight(theme.hemiSky, theme.hemiGround, theme.hemiIntensity));
+    this.scene.add(new THREE.AmbientLight(theme.ambient, theme.ambientIntensity));
+    const sun = new THREE.DirectionalLight(theme.sunColor, theme.sunIntensity);
+    sun.position.set(...theme.sunPos);
+    this.scene.add(sun);
+
+    this.circuit = buildCircuit(opts.trackDef, opts.settings, theme);
+    this.path = this.circuit.path;
+    this.scene.add(this.circuit.group);
+    this.resolver = makeSurfaceResolver(this.path, opts.settings.theme, this.circuit.pitLane);
+    if (theme.rain) {
+      this.rain = createRain();
+      this.scene.add(this.rain.object);
+    }
+
+    // ---- cars ----------------------------------------------------------
+    const slots = gridSlots(this.path, 10);
+    const playerSlot = slots[opts.mode === 'time' ? 0 : 9];
+    this.player = this.makeCar({
+      isPlayer: true,
+      name: opts.livery.driverName.toUpperCase() || 'YOU',
+      team: opts.livery.teamName,
+      number: opts.livery.number,
+      livery: opts.livery,
+      maxSpeed: PLAYER_MAX_SPEED,
+      power: 28.5,
+      skill: 1,
+      slot: playerSlot,
+      tyre: startTyre,
+      pitLap: Infinity,
+      pitBox: this.circuit.pitLane.boxIndex,
+      pitSlot: 0,
+    });
+    this.cars.push(this.player);
+
+    if (opts.mode !== 'time') {
+      ROSTER.forEach((entry, i) => {
+        const baseSkill = aiSkill(opts.difficulty);
+        const skill = Math.min(1.05, baseSkill * (0.93 + ((i * 13) % 9) * 0.018));
+        this.cars.push(
+          this.makeCar({
+            isPlayer: false,
+            name: entry.name,
+            team: entry.team,
+            number: entry.number,
+            livery: entry.livery,
+            // a little machinery spread on top of driver skill, so the pack
+            // does not travel as one identical block
+            maxSpeed: aiMaxSpeed(opts.difficulty) * (0.975 + ((i * 7) % 10) * 0.0045),
+            power: 27,
+            skill,
+            slot: slots[i],
+            // the field runs the rain tyre when it is wet
+            tyre: this.theme.wet ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
+            // drivers split the race at slightly different points, and short
+            // sprints are raced without a stop
+            // only the soft runners are committed to a stop; the harder
+            // compounds stay out unless the tyres actually go off
+            pitLap:
+              this.totalLaps >= 4 && i % 3 === 0
+                ? Math.max(
+                    1,
+                    Math.min(
+                      this.totalLaps - 2,
+                      Math.ceil(this.totalLaps * (0.42 + ((i * 5) % 4) * 0.06)),
+                    ),
+                  )
+                : Infinity,
+            // the player takes bay 0, the teams follow in grid order
+            pitBox: pitBay(this.circuit.pitLane, i + 1, this.path.count),
+            pitSlot: i + 1,
+          }),
+        );
+      });
+    }
+
+    if (opts.ghostFrames && opts.ghostFrames.length > 1) {
+      this.storedGhostFrames = opts.ghostFrames;
+      this.ghostVisual = createCarVisual(opts.livery);
+      this.ghostVisual.setGhost(true);
+      this.ghostVisual.group.visible = false;
+      this.scene.add(this.ghostVisual.group);
+    }
+
+    this.cameraRig = new CameraRig(16 / 9);
+    this.cameraRig.snap(this.camPosOf(this.player), this.player.phys.yaw);
+    this.updatePositions();
+    this.refreshTiming();
+    this.applyStartLights();
+    this.refreshCamPos();
+    this.cameraRig.snap(this.camPos, this.player.phys.yaw);
+  }
+
+  private camPosOf(car: Car): THREE.Vector3 {
+    return new THREE.Vector3(car.phys.pos.x, car.visY, car.phys.pos.z);
+  }
+
+  private refreshCamPos(): void {
+    this.camPos.set(this.player.phys.pos.x, this.player.visY, this.player.phys.pos.z);
+  }
+
+  private makeCar(o: {
+    isPlayer: boolean;
+    name: string;
+    team: string;
+    number: string;
+    livery: LiveryConfig;
+    maxSpeed: number;
+    power: number;
+    skill: number;
+    slot: GridSlot;
+    tyre: TyreCompound;
+    pitLap: number;
+    pitBox: number;
+    pitSlot: number;
+  }): Car {
+    const visual = createCarVisual(o.livery);
+    visual.group.position.set(o.slot.pos.x, o.slot.pos.y, o.slot.pos.z);
+    visual.group.rotation.y = o.slot.yaw;
+    this.scene.add(visual.group);
+    const phys = new CarPhysics(o.maxSpeed, o.power);
+    phys.reset(o.slot.pos, o.slot.yaw);
+    const car: Car = {
+      id: this.cars.length,
+      isPlayer: o.isPlayer,
+      name: o.name,
+      team: o.team,
+      number: o.number,
+      color: o.livery.primary,
+      visual,
+      phys,
+      ai: o.isPlayer ? null : new AIDriver(o.skill, this.cars.length),
+      hint: o.slot.index,
+      index: o.slot.index,
+      lateral: 0,
+      crossings: 0,
+      lapStart: 0,
+      lastLap: null,
+      bestLap: null,
+      sectors: [null, null, null],
+      finished: false,
+      finishTime: 0,
+      position: this.cars.length + 1,
+      progress: -1 + o.slot.index / this.path.count,
+      history: [{ t: 0, progress: -1 + o.slot.index / this.path.count }],
+      offTrack: false,
+      wrongWay: 0,
+      shake: 0,
+      stuck: 0,
+      startDelay: 0,
+      visX: o.slot.pos.x,
+      visY: o.slot.pos.y,
+      visZ: o.slot.pos.z,
+      lapTrace: [],
+      traceClock: 0,
+      tyre: o.tyre,
+      nextTyre: this.theme.wet ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
+      pitBox: o.pitBox,
+      pitSlot: o.pitSlot,
+      tyreWear: 0,
+      stops: 0,
+      pitService: 0,
+      pitArmed: true,
+      pitExit: false,
+      pitLap: o.pitLap,
+    };
+    return car;
+  }
+
+  private applyStartLights(): void {
+    this.circuit.startLights.forEach((l, i) => {
+      l.mat.color.setHex(i < this.lightsOn ? 0xff2430 : 0x3a0d12);
+    });
+  }
+
+  // ---------------------------------------------------------------- update
+  update(frameDt: number, input: Input): void {
+    if (this.briefing) {
+      // the briefing is up: keep the camera alive but hold the lights
+      this.refreshCamPos();
+      this.cameraRig.update(
+        Math.min(frameDt, 0.05),
+        this.camPos,
+        this.player.phys.yaw,
+        0,
+        0,
+        null,
+      );
+      return;
+    }
+    if (input.consume('KeyC')) {
+      this.cameraRig.cycle();
+    }
+    if (this.phase === 'racing' && input.consume('KeyR')) {
+      this.resetPlayer();
+    }
+    if (input.consume('KeyT')) this.showTiming = !this.showTiming;
+    if (this.phase === 'racing') {
+      // the compound can be changed any time, including while the crew is
+      // working, so a stop always fits the tyres picked in the pit lane
+      if (input.consume('Digit1')) this.player.nextTyre = 'soft';
+      else if (input.consume('Digit2')) this.player.nextTyre = 'medium';
+      else if (input.consume('Digit3')) this.player.nextTyre = 'hard';
+      else if (input.consume('Digit4')) this.player.nextTyre = 'inter';
+      else if (input.consume('Digit5')) this.player.nextTyre = 'wet';
+    }
+    const dt = Math.min(frameDt, 0.05);
+    this.acc += dt;
+    const step = 1 / 120;
+    let guard = 0;
+    while (this.acc >= step && guard < 8) {
+      this.step(step, input);
+      this.acc -= step;
+      guard++;
+    }
+    this.refreshCamPos();
+    this.cameraRig.update(
+      dt,
+      this.camPos,
+      this.player.phys.yaw,
+      this.player.phys.speed,
+      this.player.shake,
+      null,
+    );
+    this.player.shake = Math.max(0, this.player.shake - dt * 1.6);
+    this.updateGhost();
+    this.updatePitMarker();
+    this.updateAudio(input);
+    if (this.rain) this.rain.update(dt, this.cameraRig.camera);
+  }
+
+  /** Sway the garage sign while the player is in the pit lane. */
+  private updatePitMarker(): void {
+    const marker = this.circuit.pitMarker;
+    const show =
+      this.phase === 'racing' &&
+      this.playerInPit &&
+      !this.player.pitExit &&
+      this.player.pitService <= 0;
+    marker.visible = show;
+    if (!show) return;
+    marker.scale.setScalar(1 + 0.05 * Math.sin(this.time * 6));
+  }
+
+  private updateAudio(input: Input): void {
+    const audio = getAudio();
+    const p = this.player;
+    if (p.phys.gear !== this.lastGear) {
+      audio.shift(p.phys.gear > this.lastGear);
+      this.lastGear = p.phys.gear;
+    }
+    const speedRatio = Math.min(1, p.phys.speed / p.phys.maxSpeed);
+    const handbrakeSlip = input.handbrake && p.phys.speed > 4 ? 0.65 : 0;
+    audio.update({
+      speed: p.phys.speed,
+      maxSpeed: p.phys.maxSpeed,
+      gear: p.phys.gear,
+      throttle: this.phase === 'racing' ? input.throttle : 0,
+      brake: input.brake,
+      boost: p.phys.boostActive,
+      slip: Math.min(1, Math.abs(p.phys.steerSmooth) * speedRatio * 1.7 + handbrakeSlip),
+      offTrack: p.offTrack,
+    });
+    if (this.playerInPit !== this.wasInPit) {
+      audio.limiter(this.playerInPit);
+      this.wasInPit = this.playerInPit;
+    }
+  }
+
+  private step(dt: number, input: Input): void {
+    if (this.phase === 'countdown') {
+      this.countdown = Math.max(0, this.countdown - dt);
+      const elapsed = 4.2 - this.countdown;
+      const previousLights = this.lightsOn;
+      this.lightsOn = Math.min(5, Math.floor(elapsed / 0.7));
+      this.applyStartLights();
+      if (this.lightsOn > previousLights) getAudio().countdown(false);
+      if (this.countdown <= 0) {
+        this.phase = 'racing';
+        this.lightsOn = 0;
+        this.applyStartLights();
+        getAudio().countdown(true);
+        this.time = 0;
+        for (const c of this.cars) {
+          c.lapStart = 0;
+          if (c.isPlayer) continue;
+          c.startDelay = Math.random() * 0.6 + 0.05;
+        }
+      }
+      return;
+    }
+    if (this.phase === 'finished') {
+      this.finishTimer += dt;
+      // the rest of the field runs to the flag after the player takes it, so
+      // the classification is made of real finishers rather than DNF rows
+      if (
+        !this.resultSent &&
+        (this.finishTimer > 12 || this.cars.every((c) => c.finished))
+      ) {
+        this.resultSent = true;
+        this.onFinish(this.buildResult());
+        return;
+      }
+    }
+    if (this.resultSent) return;
+
+    this.time += dt;
+    this.updateProgresses();
+    this.historyClock += dt;
+    if (this.historyClock >= 0.4) {
+      this.historyClock = 0;
+      for (const car of this.cars) {
+        car.history.push({ t: this.time, progress: car.progress });
+        if (car.history.length > 900) car.history.shift();
+      }
+    }
+
+    for (const car of this.cars) {
+              if (car.startDelay > 0) {
+        car.startDelay = Math.max(0, car.startDelay - dt);
+        return;
+      }
+      if (car.finished) continue;
+      const surface = this.resolver.resolve(car.phys.pos, car.hint);
+      car.hint = surface.index;
+      car.lateral = surface.lateral;
+      car.phys.draft = this.draftFor(car);
+
+      if (car.pitService > 0) {
+        this.tickPitService(car, dt);
+      } else {
+        let drive: DriveInput;
+        if (car.isPlayer) {
+          drive = {
+            throttle: input.throttle,
+            brake: input.brake,
+            steer: input.steer,
+            ers: input.ers,
+            handbrake: input.handbrake,
+          };
+          if (this.difficulty === 'rookie') {
+            this.applyRookieAssist(car, surface.index, drive);
+          }
+          this.playerPitAssist(car, surface, drive);
+        } else {
+          drive = car.ai!.update(
+            {
+              path: this.path,
+              phys: car.phys,
+              index: car.index,
+              lateral: surface.lateral,
+              progress: car.progress,
+              playerProgress: this.player.progress,
+              grip: this.tyreGripOf(car),
+              pit: this.aiPitTarget(car, surface),
+              cars: this.cars
+                .filter((c) => c.id !== car.id)
+                .map((c) => ({ progress: c.progress, lateral: c.lateral })),
+            },
+            this.difficulty,
+            dt,
+          );
+        }
+
+        const gripBoost = car.isPlayer && this.difficulty === 'rookie' ? 1.06 : 1;
+        const tyreMul = this.tyreGripOf(car);
+        const ev = car.phys.step(
+          drive,
+          { ...surface, grip: Math.min(1.12, surface.grip * gripBoost * tyreMul) },
+          dt,
+        );
+
+        const cap =
+          car.phys.topSpeed * tyreTopSpeed(TYRES[car.tyre], car.tyreWear);
+        if (car.phys.speed > cap) {
+          car.phys.vel.multiplyScalar(cap / car.phys.speed);
+          car.phys.speed = cap;
+        }
+        this.applyPitLimit(car, surface);
+        this.wearTyres(car, dt);
+        this.tryPitStop(car, surface);
+        if (car.isPlayer) {
+          this.playerInPit = surface.onPitLane;
+          this.playerAtBox = surface.onPitLane && this.atPitBox(car, surface.index);
+          // back on the circuit: a finished stop is forgotten, so a later
+          // visit gets the assist and a fresh stop
+          if (
+            car.pitExit &&
+            !inPitWindow(this.circuit.pitLane, surface.index, this.path.count)
+          ) {
+            car.pitExit = false;
+          }
+        }
+
+        this.handleWalls(car, dt);
+        this.trackCar(car, surface.index, ev);
+        car.offTrack = ev.offTrack;
+        car.shake = Math.max(
+          car.shake,
+          ev.wall ? 1 : 0,
+          ev.offTrack ? 0.5 : ev.kerb ? 0.28 : 0,
+        );
+
+        if (!car.isPlayer) {
+          if (car.phys.speed < 3 && !car.finished) car.stuck += dt;
+          else car.stuck = 0;
+          if (car.stuck > 2.5) {
+            this.recoverCar(car);
+            car.stuck = 0;
+          }
+        }
+      }
+
+    }
+    this.resolveCarCollisions();
+    for (const car of this.cars) {
+      if (car.finished) continue;
+      const s = this.path.sample(car.index);
+      const dot = car.phys.vel.x * s.tangent.x + car.phys.vel.z * s.tangent.z;
+      if (dot < -2 && car.phys.speed > 3) car.wrongWay += dt;
+      else car.wrongWay = Math.max(0, car.wrongWay - dt * 3);
+      car.visX = car.phys.pos.x;
+      car.visZ = car.phys.pos.z;
+      car.visY += (s.pos.y - car.visY) * Math.min(1, dt * 16);
+      car.visual.group.position.set(car.visX, car.visY, car.visZ);
+      car.visual.group.rotation.y = car.phys.yaw;
+      const spin = car.phys.wheelDistance / 0.37;
+      for (const w of car.visual.wheelSpins) w.rotation.x = spin;
+      for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
+    }
+    this.timingClock += dt;
+    if (this.timingClock >= 2) {
+      this.timingClock = 0;
+      this.refreshTiming();
+    }
+    this.recordGhostTrace(dt);
+  }
+
+  // ------------------------------------------------------------- tyres/pit
+  /**
+   * Slipstream: a car running close behind another in the same lateral window
+   * loses drag and gains top speed.
+   */
+  private draftFor(car: Car): number {
+    if (car.phys.speed < DRAFT_MIN_SPEED) return 0;
+    let best = 0;
+    for (const other of this.cars) {
+      if (other === car || other.finished) continue;
+      const gap = this.path.distTo(car.index, other.index);
+      if (gap < 2 || gap > DRAFT_RANGE) continue;
+      if (other.phys.speed < DRAFT_MIN_SPEED) continue;
+      const latDiff = Math.abs(other.lateral - car.lateral);
+      if (latDiff > 2.8) continue;
+      const strength = (1 - (gap - 2) / (DRAFT_RANGE - 2)) * (1 - latDiff / 3.4);
+      best = Math.max(best, strength);
+    }
+    return Math.min(1, best);
+  }
+
+  private wearTyres(car: Car, dt: number): void {
+    const spec = TYRES[car.tyre];
+    const speedRatio = Math.min(1, car.phys.speed / car.phys.maxSpeed);
+    const slip = Math.abs(car.phys.steerSmooth) * speedRatio;
+    const rate = 0.0035 * spec.wearRate * (0.6 + slip * 2.2 + speedRatio * 0.5);
+    car.tyreWear = Math.min(1, car.tyreWear + rate * dt);
+  }
+
+  /** Does this AI want a stop yet? One stop per race. */
+  private aiWantsPit(car: Car): boolean {
+    if (car.isPlayer || car.stops > 0) return false;
+    const lapsDone = Math.max(0, car.crossings - 1);
+    // no point taking fresh rubber for the last lap
+    if (lapsDone >= this.totalLaps - 1) return false;
+    return lapsDone >= car.pitLap || car.tyreWear > 0.82;
+  }
+
+  /**
+   * Scripted pit-lane approach for the AI: pull out to the lane, respect the
+   * limit, brake into the bay and follow the lane out before rejoining.
+   */
+  private aiPitTarget(
+    car: Car,
+    surface: SurfaceInfo & { index: number },
+  ): AIPitTarget | null {
+    if (car.isPlayer) return null;
+    const pit = this.circuit.pitLane;
+    const count = this.path.count;
+    const laneOffset = (pit.inner + pit.outer) * 0.5;
+    if (!inPitWindow(pit, surface.index, count)) {
+      car.pitExit = false;
+      // brake for the opening on the straight, so the car is down to the limit
+      // and can pull across as soon as the concrete starts
+      const toEntry = (pit.entry - surface.index + count) % count;
+      if (this.aiWantsPit(car) && toEntry <= PIT_COMMIT) {
+        return { targetSpeed: PIT_LIMIT };
+      }
+      return null;
+    }
+    // samples left before the lane rejoins the circuit
+    const remaining = (pit.entry + pit.span - surface.index + count) % count;
+    // stay in the lane until its wall ends, then drift back to the racing line
+    const laneTarget: AIPitTarget = {
+      offset: remaining < PIT_EXIT_GAP ? 0 : laneOffset,
+      targetSpeed: PIT_LIMIT,
+    };
+    if (car.pitExit) return laneTarget;
+    if (!this.aiWantsPit(car)) return null;
+    if (!surface.onPitLane) {
+      // committed too late: with the wall alongside, give the stop up for this
+      // lap rather than scraping along it
+      const d = (surface.index - pit.entry + count) % count;
+      return d >= PIT_COMMIT ? null : laneTarget;
+    }
+    const dist = boxDistance(pit, surface.index, count, car.pitBox);
+    // overshot the bay: no stop now, so just drive out of the lane
+    if (dist > this.bayHalf) return laneTarget;
+    // ease off on the distance left to the bay so the car can actually stop in
+    // it, then wait to be serviced
+    const toBox = Math.max(0, -dist * this.path.spacing - 1.5);
+    const approach = Math.sqrt(2 * 6 * toBox) + 1;
+    return { offset: laneOffset, targetSpeed: Math.min(PIT_LIMIT, approach) };
+  }
+
+  private applyPitLimit(car: Car, surface: SurfaceInfo): void {
+    if (!surface.onPitLane) return;
+    if (car.phys.speed > PIT_LIMIT) {
+      const k = PIT_LIMIT / car.phys.speed;
+      car.phys.vel.multiplyScalar(k);
+      car.phys.speed = PIT_LIMIT;
+    }
+  }
+
+  /** Half-length of a bay, in samples: within this a car is stopped in it. */
+  private get bayHalf(): number {
+    return Math.max(3, Math.round(PIT_BOX_RADIUS / this.path.spacing));
+  }
+
+  private atPitBox(car: Car, index: number): boolean {
+    return (
+      Math.abs(boxDistance(this.circuit.pitLane, index, this.path.count, car.pitBox)) <=
+      this.bayHalf
+    );
+  }
+
+  /**
+   * Pit-lane assist: brake for the player's own bay and hold the car on the
+   * marks once it is close and slow, so a stop needs no precision driving.
+   */
+  private playerPitAssist(
+    car: Car,
+    surface: SurfaceInfo & { index: number },
+    drive: DriveInput,
+  ): void {
+    if (car.pitService > 0 || car.pitExit || !surface.onPitLane) return;
+    const toBox =
+      -boxDistance(this.circuit.pitLane, surface.index, this.path.count, car.pitBox) *
+      this.path.spacing;
+    // past the bay: leave the driver to rejoin rather than reversing them
+    if (toBox <= 0) return;
+    const v = car.phys.speed;
+    if (toBox <= (v * v) / (2 * 8) + 1.5) {
+      drive.throttle = 0;
+      drive.ers = false;
+      drive.brake = Math.max(drive.brake, 0.9);
+    }
+    if (toBox < 3 && v < 3.2) {
+      car.phys.vel.set(0, 0, 0);
+      car.phys.speed = 0;
+    }
+  }
+
+  private tryPitStop(car: Car, surface: SurfaceInfo & { index: number }): void {
+    if (!surface.onPitLane || car.pitService > 0) return;
+    if (!this.atPitBox(car, surface.index)) {
+      car.pitArmed = true;
+      return;
+    }
+    if (!car.pitArmed || car.phys.speed > 4) return;
+    car.pitArmed = false;
+    car.pitService = PIT_SERVICE_TIME;
+    if (car.isPlayer) getAudio().pitStop();
+  }
+
+  private tickPitService(car: Car, dt: number): void {
+    car.phys.vel.set(0, 0, 0);
+    car.phys.speed = 0;
+    car.pitService = Math.max(0, car.pitService - dt);
+    if (car.pitService <= 0) {
+      car.tyre = car.nextTyre;
+      car.tyreWear = 0;
+      car.stops++;
+      car.pitExit = true;
+      if (car.isPlayer) getAudio().pitDone();
+      else car.nextTyre = this.aiNextTyre(car);
+    }
+  }
+
+  /** Compound for the rest of the race: the less distance left, the softer. */
+  private aiNextTyre(car: Car): TyreCompound {
+    if (this.theme.wet) return 'inter';
+    const left = this.totalLaps - Math.max(0, car.crossings - 1);
+    return left >= 4 ? 'hard' : left >= 2 ? 'medium' : 'soft';
+  }
+
+  /** Compound grip including the weather: rain rubber only works in the wet. */
+  private tyreGripOf(car: Car): number {
+    const spec = TYRES[car.tyre];
+    return tyreGrip(spec, car.tyreWear) * tyreWeatherGrip(spec, this.theme.wet);
+  }
+
+  private applyRookieAssist(car: Car, index: number, drive: DriveInput): void {
+    let maxCurv = 0;
+    for (let k = 1; k <= 10; k++) {
+      const s = this.path.sample(index + Math.round((k * 12) / this.path.spacing));
+      maxCurv = Math.max(maxCurv, Math.abs(s.curvature));
+    }
+    if (maxCurv > 0.004) {
+      const target = Math.sqrt(22 / maxCurv);
+      if (car.phys.speed > target * 1.08) {
+        drive.brake = Math.max(drive.brake, 0.22);
+        drive.throttle = 0;
+      }
+    }
+    if (car.offTrack) {
+      drive.throttle = Math.min(drive.throttle, 0.75);
+    }
+  }
+
+  private handleWalls(car: Car, dt: number): void {
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    const limit = this.resolver.barrierOffset - CAR_HALF;
+    const lat = Math.abs(near.lateral);
+    const s = this.path.sample(near.index);
+    const sign = Math.sign(near.lateral) || 1;
+    const excess = lat - limit;
+    if (excess > 0) {
+      car.phys.pos.x -= s.right.x * sign * excess;
+      car.phys.pos.z -= s.right.z * sign * excess;
+      const vn = car.phys.vel.x * s.right.x + car.phys.vel.z * s.right.z;
+      if (vn * sign > 0) {
+        // scrape along the barrier: kill the sideways part, keep the momentum
+        // along the wall. The scrub is per second, so a light brush costs a
+        // little and a hard hit costs a lot, instead of the car crawling after
+        // a second of contact at 120 physics steps per second.
+        car.phys.vel.x -= s.right.x * vn * 1.25;
+        car.phys.vel.z -= s.right.z * vn * 1.25;
+        const loss = Math.max(0.45, 1 - (0.3 + Math.abs(vn) * 1.2) * dt);
+        car.phys.vel.multiplyScalar(loss);
+        car.shake = Math.min(1, car.shake + (car.isPlayer ? Math.min(1, 0.35 + Math.abs(vn) * 0.14) : 0.35));
+        if (car.isPlayer) getAudio().impact(0.35 + Math.abs(vn) * 0.14);
+      }
+    }
+    this.handlePitWall(car, near, dt);
+  }
+
+  /**
+   * The pit wall separates the lane from the circuit. The only way across it
+   * is the open entry and exit, so a car cannot cut into the pits anywhere
+   * along the straight.
+   */
+  private handlePitWall(
+    car: Car,
+    near: { index: number; lateral: number },
+    dt: number,
+  ): void {
+    const pit = this.circuit.pitLane;
+    if (!inPitWall(pit, near.index, this.path.count)) return;
+    const gap = near.lateral - pit.inner;
+    if (Math.abs(gap) >= CAR_HALF) return;
+    const s = this.path.sample(near.index);
+    const side = gap >= 0 ? 1 : -1;
+    const shift = pit.inner + side * CAR_HALF - near.lateral;
+    car.phys.pos.x += s.right.x * shift;
+    car.phys.pos.z += s.right.z * shift;
+    const vn = car.phys.vel.x * s.right.x + car.phys.vel.z * s.right.z;
+    if (vn * side < 0) {
+      car.phys.vel.x -= s.right.x * vn * 1.15;
+      car.phys.vel.z -= s.right.z * vn * 1.15;
+      const loss = Math.max(0.5, 1 - (0.25 + Math.abs(vn) * 1.1) * dt);
+      car.phys.vel.multiplyScalar(loss);
+      car.shake = Math.min(1, car.shake + (car.isPlayer ? 0.35 : 0.25));
+      if (car.isPlayer) getAudio().impact(0.3 + Math.abs(vn) * 0.12);
+    }
+  }
+
+  /** Two circles per car approximate the long, narrow body. */
+  private carCircles(car: Car): Array<{ x: number; z: number }> {
+    const fx = Math.sin(car.phys.yaw) * 1.35;
+    const fz = Math.cos(car.phys.yaw) * 1.35;
+    return [
+      { x: car.phys.pos.x + fx, z: car.phys.pos.z + fz },
+      { x: car.phys.pos.x - fx, z: car.phys.pos.z - fz },
+    ];
+  }
+
+  private resolveCarCollisions(): void {
+    const RADIUS = 1.24;
+    const MIN_D = RADIUS * 2;
+    for (let i = 0; i < this.cars.length; i++) {
+      const a = this.cars[i];
+      if (a.finished) continue;
+      const ca = this.carCircles(a);
+      for (let j = i + 1; j < this.cars.length; j++) {
+        const b = this.cars[j];
+        if (b.finished) continue;
+        const far = 6.6;
+        const dx0 = b.phys.pos.x - a.phys.pos.x;
+        const dz0 = b.phys.pos.z - a.phys.pos.z;
+        if (dx0 * dx0 + dz0 * dz0 > far * far) continue;
+        const cb = this.carCircles(b);
+        let bestPen = 0;
+        let nx = 0;
+        let nz = 0;
+        for (const p of ca) {
+          for (const q of cb) {
+            const dx = q.x - p.x;
+            const dz = q.z - p.z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < 1e-6) continue;
+            const d = Math.sqrt(d2);
+            const pen = MIN_D - d;
+            if (pen > bestPen) {
+              bestPen = pen;
+              nx = dx / d;
+              nz = dz / d;
+            }
+          }
+        }
+        if (bestPen <= 0) continue;
+        const push = bestPen * 0.5;
+        a.phys.pos.x -= nx * push;
+        a.phys.pos.z -= nz * push;
+        b.phys.pos.x += nx * push;
+        b.phys.pos.z += nz * push;
+        const rvx = b.phys.vel.x - a.phys.vel.x;
+        const rvz = b.phys.vel.z - a.phys.vel.z;
+        const vn = rvx * nx + rvz * nz;
+        if (vn < 0) {
+          // only the closing velocity is exchanged: a rear-end tag nudges the
+          // car ahead forward instead of scrubbing both cars down to a crawl
+          const imp = vn * 0.45;
+          a.phys.vel.x += nx * imp;
+          a.phys.vel.z += nz * imp;
+          b.phys.vel.x -= nx * imp;
+          b.phys.vel.z -= nz * imp;
+          if (a.isPlayer || b.isPlayer) {
+            this.player.shake = Math.max(
+              this.player.shake,
+              Math.min(1, 0.25 + Math.abs(vn) * 0.09),
+            );
+            getAudio().impact(0.25 + Math.abs(vn) * 0.09);
+          }
+        }
+      }
+    }
+  }
+
+  private trackCar(car: Car, newIndex: number, _ev: PhysicsEvents): void {
+    const N = this.path.count;
+    const prev = car.index;
+    const cur = newIndex;
+    const dp = (0 - prev + N) % N;
+    const dc = (cur - prev + N) % N;
+    const crossedLine = dc > 0 && dc < N / 2 && dp > 0 && dp <= dc;
+
+    if (crossedLine) {
+      car.crossings++;
+      if (car.crossings > 1) {
+        const lapTime = this.time - car.lapStart;
+        car.lastLap = lapTime;
+        if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
+        if (car.isPlayer) this.onPlayerLap(lapTime, car);
+      }
+      car.lapStart = this.time;
+      car.sectors = [null, null, null];
+      car.lapTrace = [];
+      car.traceClock = 0;
+      if (car.crossings > this.totalLaps) {
+        car.finished = true;
+        car.finishTime = this.time;
+        if (car.isPlayer) {
+          this.phase = 'finished';
+          this.finishTimer = 0;
+          car.visual.group.visible = true;
+        }
+      }
+    }
+
+    for (let k = 0; k < 2; k++) {
+      const target = Math.floor(((k + 1) * N) / 3);
+      const bp = (target - prev + N) % N;
+      const bc = (cur - prev + N) % N;
+      const crossed = bc > 0 && bc < N / 2 && bp > 0 && bp <= bc;
+      if (crossed) car.sectors[k] = this.time - car.lapStart;
+    }
+
+    car.index = cur;
+    car.progress = car.crossings - 1 + cur / N;
+    this.updatePositions();
+  }
+
+  private onPlayerLap(lapTime: number, car: Car): void {
+    if (this.mode === 'time') {
+      const storedMs = this.ghostTimeMs;
+      if (!storedMs || lapTime * 1000 < storedMs) {
+        if (car.lapTrace.length > 8) {
+          saveGhost(this.trackName, car.lapTrace);
+          this.ghostTimeMs = lapTime * 1000;
+          this.storedGhostFrames = car.lapTrace;
+        }
+      }
+    }
+    car.sectors[2] = lapTime;
+  }
+
+  private recordGhostTrace(dt: number): void {
+    if (this.mode !== 'time' || this.phase !== 'racing') return;
+    const car = this.player;
+    if (car.finished) return;
+    car.traceClock += dt;
+    if (car.traceClock < 0.04) return;
+    car.traceClock = 0;
+    const s = this.path.sample(car.index);
+    car.lapTrace.push({
+      t: this.time - car.lapStart,
+      x: car.phys.pos.x,
+      y: s.pos.y,
+      z: car.phys.pos.z,
+      yaw: car.phys.yaw,
+    });
+    if (car.lapTrace.length > 4000) car.lapTrace.shift();
+  }
+
+  private updateGhost(): void {
+    if (!this.ghostVisual) return;
+    const frames = this.storedGhostFrames;
+    if (!frames || frames.length < 2 || this.phase !== 'racing') {
+      this.ghostVisual.group.visible = false;
+      return;
+    }
+    const lapT = this.time - this.player.lapStart;
+    if (lapT > frames[frames.length - 1].t + 0.1) {
+      this.ghostVisual.group.visible = false;
+      return;
+    }
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].t <= lapT) lo = mid;
+      else hi = mid;
+    }
+    const a = frames[lo];
+    const b = frames[hi];
+    const k = Math.max(0, Math.min(1, (lapT - a.t) / Math.max(0.001, b.t - a.t)));
+    let dyaw = b.yaw - a.yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    this.ghostVisual.group.position.set(
+      a.x + (b.x - a.x) * k,
+      a.y + (b.y - a.y) * k,
+      a.z + (b.z - a.z) * k,
+    );
+    this.ghostVisual.group.rotation.y = a.yaw + dyaw * k;
+    this.ghostVisual.group.visible = true;
+  }
+
+  private updateProgresses(): void {
+    for (const car of this.cars) {
+      if (!car.finished) {
+        car.progress = car.crossings - 1 + car.index / this.path.count;
+      }
+    }
+    this.updatePositions();
+  }
+
+  private updatePositions(): void {
+    const order = [...this.cars].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishTime - b.finishTime;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.progress - a.progress;
+    });
+    order.forEach((c, i) => {
+      c.position = i + 1;
+    });
+  }
+
+  private resetPlayer(): void {
+    const car = this.player;
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    const s = this.path.sample(near.index);
+    const lat = THREE.MathUtils.clamp(
+      near.lateral,
+      -this.path.halfWidth * 0.6,
+      this.path.halfWidth * 0.6,
+    );
+    const pos = new THREE.Vector3(
+      s.pos.x + s.right.x * lat,
+      s.pos.y,
+      s.pos.z + s.right.z * lat,
+    );
+    car.phys.reset(pos, Math.atan2(s.tangent.x, s.tangent.z));
+    car.hint = near.index;
+    car.index = near.index;
+    car.shake = 0;
+    this.cameraRig.snap(this.camPosOf(car), car.phys.yaw);
+  }
+
+  private recoverCar(car: Car): void {
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    const s = this.path.sample(near.index);
+    const lat = THREE.MathUtils.clamp(
+      near.lateral,
+      -this.path.halfWidth * 0.5,
+      this.path.halfWidth * 0.5,
+    );
+    car.phys.reset(
+      new THREE.Vector3(s.pos.x + s.right.x * lat, s.pos.y, s.pos.z + s.right.z * lat),
+      Math.atan2(s.tangent.x, s.tangent.z),
+    );
+    car.hint = near.index;
+    car.index = near.index;
+  }
+
+  getHudState(): HudState {
+    const p = this.player;
+    const best = p.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
+    return {
+      position: p.position,
+      total: this.cars.length,
+      lap: Math.min(this.totalLaps, Math.max(1, p.crossings)),
+      totalLaps: this.totalLaps,
+      lapTime: this.phase === 'countdown' ? 0 : this.time - p.lapStart,
+      bestLap: best,
+      lastLap: p.lastLap,
+      speed: p.phys.speed * 3.6,
+      gear: p.phys.gear,
+      ers: p.phys.boost,
+      boostActive: p.phys.boostActive,
+      countdown: this.countdown,
+      lightsOn: this.lightsOn,
+      phase: this.phase,
+      offTrack: p.offTrack,
+      wrongWay: p.wrongWay > 0.55,
+      sectors: p.sectors,
+      tyre: TYRES[p.tyre],
+      nextTyre: TYRES[p.nextTyre],
+      timing: this.timing,
+      showTiming: this.showTiming,
+      tyreWear: p.tyreWear,
+      stops: p.stops,
+      pitMessage:
+        p.pitService > 0
+          ? `FITTING ${TYRES[p.nextTyre].label} · ${p.pitService.toFixed(1)}`
+          : this.playerAtBox
+            ? 'STOP IN BOX'
+            : this.playerInPit
+              ? `PIT LANE · LIMITER ${Math.round(PIT_LIMIT * 3.6)}`
+              : '',
+      pit: {
+        inLane: this.playerInPit,
+        atBox: this.playerAtBox,
+        serving: p.pitService > 0,
+        box: p.pitSlot + 1,
+        toBox: this.playerInPit
+          ? Math.max(
+              0,
+              -boxDistance(this.circuit.pitLane, p.index, this.path.count, p.pitBox) *
+                this.path.spacing,
+            )
+          : 0,
+      },
+      cars: this.cars.map((c) => ({
+        x: c.visX,
+        z: c.visZ,
+        yaw: c.phys.yaw,
+        color: c.color,
+        isPlayer: c.isPlayer,
+      })),
+      message:
+        this.phase === 'finished'
+          ? 'CHEQUERED FLAG · FIELD FINISHING'
+          : this.mode === 'time'
+            ? best
+              ? `GHOST ${formatTime(best)}`
+              : 'NO GHOST YET'
+            : '',
+    };
+  }
+
+  private buildResult(): RaceResult {
+    this.updatePositions();
+    const standings: RaceStanding[] = [...this.cars]
+      .sort((a, b) => a.position - b.position)
+      .map((c) => ({
+        name: c.name,
+        team: c.team,
+        number: c.number,
+        isPlayer: c.isPlayer,
+        position: c.position,
+        laps: Math.max(0, c.crossings - 1),
+        bestLap: c.bestLap,
+        totalTime: c.finished ? c.finishTime : this.projectFinish(c),
+        finished: c.finished,
+      }));
+    let fastest: { name: string; time: number } | null = null;
+    for (const c of this.cars) {
+      if (c.bestLap && (!fastest || c.bestLap < fastest.time)) {
+        fastest = { name: c.name, time: c.bestLap };
+      }
+    }
+    const p = this.player;
+    if (p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
+    return {
+      trackId: this.trackName.toLowerCase().replace(/\s+/g, '-'),
+      trackName: this.trackName,
+      mode: this.mode,
+      difficulty: this.difficulty,
+      laps: this.totalLaps,
+      standings,
+      bestLap: p.bestLap,
+      fastestLap: fastest,
+      playerFinished: p.finished,
+    };
+  }
+
+  /** Silence the engine while the pause or results screen is up. */
+  setPaused(paused: boolean): void {
+    getAudio().setPaused(paused);
+  }
+
+  /** Hold the start lights until the pre-race briefing is dismissed. */
+  setBriefing(open: boolean): void {
+    this.briefing = open;
+    this.acc = 0;
+    getAudio().setPaused(open);
+  }
+
+  /** Compound chosen on the briefing screen, before the lights go out. */
+  setStartTyre(compound: TyreCompound): void {
+    if (this.phase !== 'countdown') return;
+    this.player.tyre = compound;
+    this.player.tyreWear = 0;
+  }
+
+  /** Estimated total time for a car still running when the flag drops. */
+  private projectFinish(car: Car): number {
+    const left = Math.max(0, this.totalLaps - car.progress) * this.path.length;
+    const pace = car.lastLap
+      ? this.path.length / car.lastLap
+      : Math.max(20, car.phys.speed);
+    return this.time + left / Math.max(15, pace);
+  }
+
+  /**
+   * The real interval to the car ahead: the time that car spent covering the
+   * distance between the two. Using its lap history keeps the gap honest for
+   * a stopped car, instead of dividing its own zero speed into the distance.
+   */
+  private gapTo(ahead: Car, car: Car): number | null {
+    const metres = (ahead.progress - car.progress) * this.path.length;
+    if (metres <= 0.5) return 0;
+    const history = ahead.history;
+    for (let i = history.length - 1; i > 0; i--) {
+      const a = history[i - 1];
+      const b = history[i];
+      if (a.progress <= car.progress && car.progress <= b.progress) {
+        const k =
+          (car.progress - a.progress) / Math.max(1e-9, b.progress - a.progress);
+        return Math.max(0, this.time - (a.t + (b.t - a.t) * k));
+      }
+    }
+    // the opening lap has no history at that point yet
+    const pace = ahead.lastLap
+      ? this.path.length / ahead.lastLap
+      : Math.max(15, ahead.phys.speed);
+    return metres / Math.max(15, pace);
+  }
+
+  /** Broadcast timing, refreshed every two seconds. */
+  private refreshTiming(): void {
+    const order = [...this.cars].sort((a, b) => a.position - b.position);
+    this.timing = order.map((car, i) => {
+      const ahead = i > 0 ? order[i - 1] : null;
+      let gap: number | null = null;
+      let lapped = 0;
+      if (ahead) {
+        const metres = (ahead.progress - car.progress) * this.path.length;
+        lapped = Math.max(0, Math.floor(metres / this.path.length));
+        if (!lapped) gap = this.gapTo(ahead, car);
+      }
+      return {
+        position: car.position,
+        name: car.name,
+        number: car.number,
+        isPlayer: car.isPlayer,
+        gap,
+        lapped,
+        lastLap: car.lastLap,
+        bestLap: car.bestLap,
+        tyre: car.tyre,
+        stops: car.stops,
+      };
+    });
+  }
+
+  dispose(): void {
+    getAudio().setActive(false);
+    this.circuit.dispose();
+    for (const c of this.cars) c.visual.dispose();
+    this.ghostVisual?.dispose();
+    this.rain?.dispose();
+    this.sky.geometry.dispose();
+    (this.sky.material as THREE.Material).dispose();
+    this.scene.clear();
+  }
+
+  setAspect(a: number): void {
+    this.cameraRig.setAspect(a);
+  }
+}

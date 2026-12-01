@@ -1,0 +1,1346 @@
+import * as THREE from 'three';
+import type { TrackDef, TrackSettings } from '../types';
+import { TrackPath, autoBankFor, type PathSample } from './path';
+import { gridSlots } from './grid';
+import {
+  PIT_BAYS,
+  PIT_BAY_GAP,
+  PIT_BOX_AFTER_ENTRY,
+  PIT_ENTRY_GAP,
+  PIT_EXIT_GAP,
+  PIT_WALL_HEIGHT,
+  PIT_WALL_THICKNESS,
+  inPitWindow,
+  pitBay,
+  type PitLane,
+} from './pit';
+import type { ThemeConfig } from '../core/environment';
+import {
+  asphaltTexture,
+  barrierTexture,
+  checkerTexture,
+  concreteTexture,
+  crowdTexture,
+  drsTexture,
+  grassTexture,
+  gridSlotTexture,
+  kerbTexture,
+  pitBoxTexture,
+  pitMarkerTexture,
+  sponsorTexture,
+} from '../core/textures';
+
+const GROUND_Y = -0.9;
+
+type Offset = number | ((i: number) => number);
+
+interface StripPlan {
+  aOff: Offset;
+  bOff: Offset;
+  aY: (c: THREE.Vector3, i: number) => number;
+  bY: (c: THREE.Vector3, i: number) => number;
+  along: 'u' | 'v';
+  alongScale: number;
+  acrossMin: number;
+  acrossMax: number;
+  closed: boolean;
+  /** maps a vertex row to its sample index, for strips over a sub-range */
+  sampleIndexAt?: (i: number) => number;
+  /** banking lift above the centreline at a lateral offset */
+  lift?: (sampleIndex: number, lateral: number) => number;
+}
+
+function buildStrip(seq: PathSample[], plan: StripPlan): THREE.BufferGeometry {
+  const verts: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
+  let dist = 0;
+  for (let i = 0; i < seq.length; i++) {
+    const s = seq[i];
+    if (i > 0) dist += s.pos.distanceTo(seq[i - 1].pos);
+    const si = plan.sampleIndexAt ? plan.sampleIndexAt(i) : i;
+    const aOff = typeof plan.aOff === 'function' ? plan.aOff(si) : plan.aOff;
+    const bOff = typeof plan.bOff === 'function' ? plan.bOff(si) : plan.bOff;
+    const ax = s.pos.x + s.right.x * aOff;
+    const az = s.pos.z + s.right.z * aOff;
+    const bx = s.pos.x + s.right.x * bOff;
+    const bz = s.pos.z + s.right.z * bOff;
+    const aLift = plan.lift ? plan.lift(si, aOff) : 0;
+    const bLift = plan.lift ? plan.lift(si, bOff) : 0;
+    verts.push(ax, plan.aY(s.pos, i) + aLift, az);
+    verts.push(bx, plan.bY(s.pos, i) + bLift, bz);
+    if (plan.along === 'v') {
+      uvs.push(plan.acrossMin, dist * plan.alongScale);
+      uvs.push(plan.acrossMax, dist * plan.alongScale);
+    } else {
+      uvs.push(dist * plan.alongScale, plan.acrossMin);
+      uvs.push(dist * plan.alongScale, plan.acrossMax);
+    }
+  }
+  const segs = plan.closed ? seq.length : seq.length - 1;
+  for (let i = 0; i < segs; i++) {
+    const n = (i + 1) % seq.length;
+    const a0 = i * 2;
+    const b0 = i * 2 + 1;
+    const a1 = n * 2;
+    const b1 = n * 2 + 1;
+    idx.push(a0, b0, a1, b0, b1, a1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * How far the lap is from the nearest other part of itself at each sample.
+ * Scenery offsets are clamped to this so barriers, gravel and supports cannot
+ * run across the road where the circuit doubles back on itself.
+ */
+function lateralClearance(path: TrackPath): Float32Array {
+  const n = path.count;
+  const skip = Math.max(10, Math.round(26 / path.spacing));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = path.samples[i].pos;
+    let best = Infinity;
+    for (let j = 0; j < n; j++) {
+      const gap = Math.abs(i - j);
+      if (Math.min(gap, n - gap) < skip) continue;
+      const b = path.samples[j].pos;
+      const dist = Math.hypot(a.x - b.x, a.z - b.z);
+      if (dist < best) best = dist;
+    }
+    out[i] = best;
+  }
+  return out;
+}
+
+function rangeSamples(path: TrackPath, from: number, to: number): PathSample[] {
+  const out: PathSample[] = [];
+  for (let i = from; i < to; i++) out.push(path.sample(i));
+  return out;
+}
+
+function kerbRuns(path: TrackPath): Array<[number, number]> {
+  const n = path.count;
+  const flags = path.samples.map((s) => Math.abs(s.curvature) > 0.0072);
+  const runs: Array<[number, number]> = [];
+  let start = -1;
+  for (let i = 0; i < n; i++) {
+    if (flags[i] && start < 0) start = i;
+    if (!flags[i] && start >= 0) {
+      runs.push([start, i - 1]);
+      start = -1;
+    }
+  }
+  if (start >= 0) runs.push([start, n - 1]);
+  if (flags[0] && flags[n - 1] && runs.length > 1) {
+    const first = runs.shift()!;
+    const last = runs[runs.length - 1];
+    last[1] = first[1] + n; // wrapped continuation
+  }
+  // expand and clamp
+  return runs
+    .map(([a, b]) => [a - 5, b + 5] as [number, number])
+    .filter(([a, b]) => b - a > 6);
+}
+
+interface StandMats {
+  step: THREE.Material;
+  roof: THREE.Material;
+  crowd: THREE.Material;
+}
+
+function buildGrandstand(length: number, tiers: number, mats: StandMats): THREE.Group {
+  const g = new THREE.Group();
+  const stepMat = mats.step;
+  const roofMat = mats.roof;
+  const crowdMat = mats.crowd;
+  for (let t = 0; t < tiers; t++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(length, 0.95, 1.7), stepMat);
+    step.position.set(0, 0.48 + t * 0.95, -t * 1.7);
+    g.add(step);
+    const crowd = new THREE.Mesh(new THREE.PlaneGeometry(length * 0.96, 0.85), crowdMat);
+    crowd.position.set(0, 0.5 + t * 0.95, -t * 1.7 + 0.86);
+    g.add(crowd);
+  }
+  const topY = tiers * 0.95;
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(length + 1, 0.18, tiers * 1.7 + 1.5), roofMat);
+  roof.position.set(0, topY + 2.4, -(tiers * 1.7) / 2 + 0.4);
+  g.add(roof);
+  const pillarGeo = new THREE.BoxGeometry(0.22, 2.5, 0.22);
+  for (const x of [-length / 2 + 0.6, length / 2 - 0.6]) {
+    const p = new THREE.Mesh(pillarGeo, roofMat);
+    p.position.set(x, topY + 1.2, 0.4);
+    g.add(p);
+  }
+  return g;
+}
+
+function buildGarage(width: number, depth: number): THREE.Group {
+  const g = new THREE.Group();
+  const colors = ['#e63b2e', '#1e6bff', '#22d3a5', '#ffd23f', '#c084fc', '#f97316'];
+  const body = new THREE.MeshPhongMaterial({ color: 0xd8dde6, flatShading: true });
+  const roof = new THREE.MeshPhongMaterial({ color: 0x2b3342, flatShading: true });
+  const front = new THREE.MeshPhongMaterial({ color: 0x1a1f2a, flatShading: true });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(width, 4, depth), body);
+  box.position.y = 2;
+  g.add(box);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.36, 3.2), front);
+  face.position.set(0, 1.7, depth / 2 + 0.02);
+  g.add(face);
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(width, 0.5, 0.2),
+    new THREE.MeshPhongMaterial({ color: colors[Math.floor(Math.random() * colors.length)], flatShading: true }),
+  );
+  stripe.position.set(0, 4.1, depth / 2);
+  g.add(stripe);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, 0.3, depth + 0.8), roof);
+  top.position.y = 4.3;
+  g.add(top);
+  return g;
+}
+
+/** True when a footprint centre sits clear of every other part of the lap. */
+function spotClear(
+  path: TrackPath,
+  x: number,
+  z: number,
+  minDist: number,
+  skipIndex: number,
+  skipWindow: number,
+): boolean {
+  const n = path.count;
+  const step = Math.max(1, Math.floor(n / 180));
+  const min2 = minDist * minDist;
+  for (let i = 0; i < n; i += step) {
+    const away = Math.min(Math.abs(i - skipIndex), n - Math.abs(i - skipIndex));
+    if (away < skipWindow) continue;
+    const p = path.samples[i].pos;
+    const dx = p.x - x;
+    const dz = p.z - z;
+    if (dx * dx + dz * dz < min2) return false;
+  }
+  return true;
+}
+
+function minDistanceToTrack(path: TrackPath, x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i < path.count; i += 4) {
+    const p = path.samples[i].pos;
+    const dx = p.x - x;
+    const dz = p.z - z;
+    const d = dx * dx + dz * dz;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+
+function buildMarshalPost(flagColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const hut = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 2.1, 2.4),
+    new THREE.MeshPhongMaterial({ color: 0xd9dee8, flatShading: true }),
+  );
+  hut.position.y = 1.05;
+  g.add(hut);
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(3.1, 0.3, 3.1),
+    new THREE.MeshPhongMaterial({ color: 0x2b3342, flatShading: true }),
+  );
+  roof.position.y = 2.24;
+  g.add(roof);
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.07, 0.09, 5.2, 4),
+    new THREE.MeshPhongMaterial({ color: 0xb9c2d0, flatShading: true }),
+  );
+  pole.position.set(1.6, 2.6, 0.5);
+  g.add(pole);
+  const flag = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.1, 1.1),
+    new THREE.MeshBasicMaterial({ color: flagColor, side: THREE.DoubleSide }),
+  );
+  flag.position.set(2.7, 4.6, 0.5);
+  flag.rotation.y = Math.PI / 2;
+  g.add(flag);
+  return g;
+}
+
+export interface StartLight {
+  mat: THREE.MeshBasicMaterial;
+}
+
+export interface BuiltCircuit {
+  group: THREE.Group;
+  path: TrackPath;
+  startLights: StartLight[];
+  pitLane: PitLane;
+  /** sign hanging over the player's garage, shown while approaching the pits */
+  pitMarker: THREE.Group;
+  dispose: () => void;
+}
+
+export function buildCircuit(
+  def: TrackDef,
+  settings: TrackSettings,
+  theme: ThemeConfig,
+): BuiltCircuit {
+  const group = new THREE.Group();
+  const path = new TrackPath(def.points, settings.width / 2, def.elevation, 2);
+  const hw = path.halfWidth;
+  const N = path.count;
+  /** distance to the nearest other stretch of the lap, per sample */
+  const clearance = lateralClearance(path);
+  /** largest offset from the centreline that stays clear of the rest of the lap */
+  const clearOffset = (i: number, desired: number, margin = 1): number =>
+    Math.max(hw + 2, Math.min(desired, clearance[path.wrap(i)] - hw - margin));
+  const bounds = path.bounds();
+  const worldRadius = Math.max(
+    300,
+    Math.abs(bounds.minX),
+    Math.abs(bounds.maxX),
+    Math.abs(bounds.minZ),
+    Math.abs(bounds.maxZ),
+  );
+  const scatter = Math.max(1250, worldRadius * 2.6);
+
+  // ---- banking ----------------------------------------------------------
+  // Auto-detected corners get a little banking by default; a drawn circuit
+  // can override any corner's angle. The outer edge of the bend is raised.
+  const bankSlope = new Float32Array(N);
+  for (let ci = 0; ci < path.corners.length; ci++) {
+    const corner = path.corners[ci];
+    const asked = def.banking?.[ci];
+    const deg = Math.max(0, Math.min(12, asked ?? autoBankFor(corner.radius)));
+    if (deg < 0.25) continue;
+    const outside = corner.dir > 0 ? -1 : 1;
+    const slope = Math.tan((deg * Math.PI) / 180) * outside;
+    const span = (corner.end - corner.start + N) % N;
+    const ramp = Math.max(2, Math.round(12 / path.spacing));
+    for (let k = 0; k <= span; k++) {
+      const fade = Math.min(1, (k + 1) / ramp, (span - k) / ramp);
+      const ease = 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, fade));
+      const i = path.wrap(corner.start + k);
+      bankSlope[i] = Math.max(bankSlope[i], slope * ease);
+    }
+  }
+  const lift = (sampleIndex: number, lateral: number): number =>
+    bankSlope[path.wrap(sampleIndex)] * Math.max(-hw, Math.min(hw, lateral));
+  const disposables: Array<{ dispose(): void }> = [];
+  const track = <T extends { dispose(): void }>(x: T): T => {
+    disposables.push(x);
+    return x;
+  };
+
+  // ---- ground / terrain -------------------------------------------------
+  const groundTex = track(grassTexture(theme.ground === 'sand'));
+  groundTex.repeat.set(180, 180);
+  const groundMat = track(
+    new THREE.MeshPhongMaterial({
+      map: groundTex,
+      color: theme.id === 'night' ? 0x5a6070 : 0xffffff,
+      flatShading: false,
+      shininess: theme.wet ? 20 : 2,
+    }),
+  );
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(Math.max(2400, scatter * 1.8), Math.max(2400, scatter * 1.8)),
+    groundMat,
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = GROUND_Y - 0.03;
+  group.add(ground);
+
+  // ---- asphalt ----------------------------------------------------------
+  const asphaltTex = track(asphaltTexture(theme.wet));
+  const asphaltMat = track(
+    new THREE.MeshPhongMaterial({
+      map: asphaltTex,
+      flatShading: true,
+      side: THREE.DoubleSide,
+      shininess: theme.wet ? 110 : 14,
+      specular: theme.wet ? 0x9fc4e8 : 0x2a2a30,
+    }),
+  );
+  const asphalt = new THREE.Mesh(
+    buildStrip(path.samples, {
+      aOff: -hw,
+      bOff: hw,
+      aY: (c) => c.y,
+      bY: (c) => c.y,
+      along: 'v',
+      alongScale: 1 / 6,
+      acrossMin: 0,
+      acrossMax: settings.width / 6,
+      closed: true,
+      lift,
+    }),
+    asphaltMat,
+  );
+  group.add(asphalt);
+
+  // white edge lines
+  const lineMat = track(new THREE.MeshPhongMaterial({ color: 0xf2f2f2, flatShading: true }));
+  const edgeGeos: THREE.BufferGeometry[] = [];
+  for (const sign of [-1, 1]) {
+    const geo = buildStrip(path.samples, {
+      aOff: sign * (hw - 0.55),
+      bOff: sign * (hw - 0.2),
+      aY: (c) => c.y + 0.02,
+      bY: (c) => c.y + 0.02,
+      along: 'v',
+      alongScale: 1 / 4,
+      acrossMin: 0,
+      acrossMax: 1,
+      closed: true,
+      lift,
+    });
+    edgeGeos.push(geo);
+    group.add(new THREE.Mesh(geo, lineMat));
+  }
+  disposables.push(...edgeGeos);
+
+  // shoulder / run-off apron
+  const shoulderTex = track(grassTexture(theme.ground === 'sand'));
+  const shoulderMat = track(
+    new THREE.MeshPhongMaterial({
+      map: shoulderTex,
+      color: theme.ground === 'sand' ? 0xffffff : 0xd9e4cf,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    }),
+  );
+  for (const sign of [-1, 1]) {
+    const geo = buildStrip(path.samples, {
+      aOff: sign * hw,
+      bOff: sign * (hw + 13),
+      aY: (c) => c.y - 0.02,
+      bY: (c) => (c.y > GROUND_Y + 1.2 ? c.y - 0.45 : GROUND_Y),
+      along: 'v',
+      alongScale: 1 / 8,
+      acrossMin: 0,
+      acrossMax: 2,
+      closed: true,
+      lift,
+    });
+    disposables.push(geo);
+    group.add(new THREE.Mesh(geo, shoulderMat));
+  }
+
+  // ---- kerbs ------------------------------------------------------------
+  const kerbTex = track(kerbTexture(settings.kerb as never));
+  const kerbMat = track(
+    new THREE.MeshPhongMaterial({
+      map: kerbTex,
+      flatShading: true,
+      side: THREE.DoubleSide,
+      emissive: new THREE.Color(0x000000).setScalar(theme.kerbGlow),
+      shininess: theme.wet ? 90 : 30,
+    }),
+  );
+  const gravelTex = track(concreteTexture());
+  const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xc8b795, flatShading: true, side: THREE.DoubleSide }));
+
+  for (const [a, b] of kerbRuns(path)) {
+    const seq: PathSample[] = [];
+    for (let i = a; i <= b; i++) seq.push(path.sample(i));
+    if (seq.length < 3) continue;
+    for (const sign of [-1, 1]) {
+      const kerb = new THREE.Mesh(
+        buildStrip(seq, {
+          aOff: sign * (hw - 0.05),
+          bOff: (i: number) => sign * clearOffset(i, hw + 1.65, 0.6),
+          aY: (c) => c.y + 0.05,
+          bY: (c) => c.y + 0.03,
+          along: 'v',
+          alongScale: 1 / 2,
+          acrossMin: 0,
+          acrossMax: 1,
+          closed: false,
+          sampleIndexAt: (k) => path.wrap(a + k),
+          lift,
+        }),
+        kerbMat,
+      );
+      group.add(kerb);
+      const gravel = new THREE.Mesh(
+        buildStrip(seq, {
+          aOff: sign * (hw + 1.65),
+          bOff: (i: number) => sign * clearOffset(i, hw + 8.5, 0.8),
+          aY: (c) => c.y - 0.03,
+          bY: (c) => (c.y > GROUND_Y + 1.2 ? c.y - 0.32 : GROUND_Y + 0.02),
+          along: 'v',
+          alongScale: 1 / 7,
+          acrossMin: 0,
+          acrossMax: 1,
+          closed: false,
+          sampleIndexAt: (k) => path.wrap(a + k),
+          lift,
+        }),
+        gravelMat,
+      );
+      group.add(gravel);
+    }
+  }
+
+  // ---- barriers & sponsor boards ---------------------------------------
+  // A compact pit lane: at the limit a lap-long lane made every stop cost
+  // more than a lap of race time. It opens on the last stretch of the lap and
+  // rejoins just after the start/finish line.
+  const pitFrom = N - 52;
+  const pitTo = 14;
+  const pitLane: PitLane = {
+    entry: pitFrom,
+    span: N - pitFrom + pitTo,
+    boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
+    inner: hw + 1.7,
+    outer: hw + 9.2,
+  };
+  // the lane concrete, its walls and its bays all run entry..entry+span
+  const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
+  const barrierTex = track(barrierTexture());
+  const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
+  const barrierPlan = (
+    sign: 1 | -1,
+    sampleIndexAt?: (i: number) => number,
+  ): StripPlan => ({
+    aOff: (i: number) => sign * clearOffset(i, hw + 9.2),
+    bOff: (i: number) => sign * clearOffset(i, hw + 9.2),
+    // on a flyover the barrier is a guardrail along the deck, not a wall
+    // running all the way down to the ground
+    aY: (c) => Math.max(GROUND_Y + 0.05, c.y - 1.45),
+    bY: (c) => c.y + 1.15,
+    along: 'u',
+    alongScale: 1 / 9,
+    acrossMin: 0,
+    acrossMax: 1,
+    closed: true,
+    sampleIndexAt,
+    lift,
+  });
+  group.add(new THREE.Mesh(buildStrip(path.samples, barrierPlan(-1)), barrierMat));
+  group.add(
+    new THREE.Mesh(
+      buildStrip(
+        rangeSamples(path, pitTo, pitFrom + 1),
+        barrierPlan(1, (i) => path.wrap(pitTo + i)),
+      ),
+      barrierMat,
+    ),
+  );
+
+  const boardGeo = new THREE.BoxGeometry(8, 2.2, 0.25);
+  for (let k = 0; k < 20; k++) {
+    const idx = Math.floor((k / 20) * N) + 20;
+    const s = path.sample(idx);
+    const sign = k % 2 === 0 ? 1 : -1;
+    const mat = track(new THREE.MeshPhongMaterial({ map: sponsorTexture(k + 3), flatShading: true }));
+    const board = new THREE.Mesh(boardGeo, mat);
+    board.position.set(
+      s.pos.x + s.right.x * sign * (hw + 10.6),
+      s.pos.y + 1.6,
+      s.pos.z + s.right.z * sign * (hw + 10.6),
+    );
+    board.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
+    group.add(board);
+  }
+
+  // ---- DRS zones ---------------------------------------------------------
+  // Auto-detected on the straights between corners, painted green at the
+  // edges with a board at the detection point.
+  const drsPaint = track(new THREE.MeshBasicMaterial({ color: 0x2bd47a }));
+  const drsBoardMat = track(
+    new THREE.MeshPhongMaterial({ map: track(drsTexture()), flatShading: true }),
+  );
+  for (const zone of path.drsZones) {
+    const span = (zone.end - zone.start + N) % N;
+    if (span < 6) continue;
+    const seq: PathSample[] = [];
+    for (let k = 0; k <= span; k++) seq.push(path.sample(zone.start + k));
+    for (const sign of [-1, 1]) {
+      group.add(
+        new THREE.Mesh(
+          buildStrip(seq, {
+            aOff: sign * (hw - 0.72),
+            bOff: sign * (hw - 0.28),
+            aY: (c) => c.y + 0.035,
+            bY: (c) => c.y + 0.035,
+            along: 'u',
+            alongScale: 1 / 6,
+            acrossMin: 0,
+            acrossMax: 1,
+            closed: false,
+            sampleIndexAt: (k) => path.wrap(zone.start + k),
+            lift,
+          }),
+          drsPaint,
+        ),
+      );
+    }
+    const s = path.sample(zone.start + Math.min(span, Math.round(8 / path.spacing)));
+    const side = path.sample(zone.start).curvature > 0 ? -1 : 1;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.5, 0.22), drsBoardMat);
+    board.position.set(
+      s.pos.x + s.right.x * side * (hw + 11.5),
+      s.pos.y + 2.4,
+      s.pos.z + s.right.z * side * (hw + 11.5),
+    );
+    board.rotation.y = Math.atan2(-s.right.x * side, -s.right.z * side);
+    group.add(board);
+  }
+
+  // ---- start/finish line, grid slots ------------------------------------
+  const s0 = path.sample(0);
+  const startGroup = new THREE.Group();
+  startGroup.position.set(s0.pos.x, s0.pos.y + 0.035, s0.pos.z);
+  startGroup.rotation.y = Math.atan2(s0.tangent.x, s0.tangent.z);
+  const checkerTex = track(checkerTexture());
+  checkerTex.repeat.set(settings.width / 4, 1);
+  const startLine = new THREE.Mesh(
+    new THREE.PlaneGeometry(settings.width, 3.2),
+    track(new THREE.MeshPhongMaterial({ map: checkerTex, flatShading: true })),
+  );
+  startLine.rotation.x = -Math.PI / 2;
+  startGroup.add(startLine);
+  group.add(startGroup);
+
+  const slotTex = track(gridSlotTexture());
+  const slotMat = track(
+    new THREE.MeshBasicMaterial({ map: slotTex, transparent: true, depthWrite: false }),
+  );
+  for (const slot of gridSlots(path, 10)) {
+    const holder = new THREE.Group();
+    holder.position.set(slot.pos.x, slot.pos.y + 0.04, slot.pos.z);
+    holder.rotation.y = slot.yaw;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6), slotMat);
+    plane.rotation.x = -Math.PI / 2;
+    holder.add(plane);
+    group.add(holder);
+  }
+
+  // ---- start gantry + 5 lights -----------------------------------------
+  const gantry = new THREE.Group();
+  gantry.position.set(s0.pos.x, s0.pos.y, s0.pos.z);
+  gantry.rotation.y = Math.atan2(s0.tangent.x, s0.tangent.z);
+  const gantryMat = track(new THREE.MeshPhongMaterial({ color: 0x2c3444, flatShading: true }));
+  const span = settings.width + 6;
+  for (const x of [-span / 2, span / 2]) {
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.55, 7.6, 0.55), gantryMat);
+    pole.position.set(x, 3.8, 0);
+    gantry.add(pole);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.6, 0.75, 0.75), gantryMat);
+  beam.position.set(0, 7.6, 0);
+  gantry.add(beam);
+  const lightGeo = new THREE.SphereGeometry(0.3, 6, 4);
+  const startLights: StartLight[] = [];
+  for (let i = 0; i < 5; i++) {
+    const mat = track(new THREE.MeshBasicMaterial({ color: 0x3a0d12 })) as THREE.MeshBasicMaterial;
+    const light = new THREE.Mesh(lightGeo, mat);
+    light.position.set((i - 2) * 0.95, 6.95, 0.45);
+    gantry.add(light);
+    startLights.push({ mat });
+  }
+  group.add(gantry);
+
+  // ---- pit lane, wall and garages --------------------------------------
+  const pitTex = track(concreteTexture());
+  const pitMat = track(new THREE.MeshPhongMaterial({ map: pitTex, flatShading: true, side: THREE.DoubleSide }));
+  const pit = new THREE.Mesh(
+    buildStrip(pitSamples, {
+      aOff: pitLane.inner + 0.2,
+      bOff: pitLane.outer + 0.4,
+      aY: (c) => c.y + 0.015,
+      bY: (c) => c.y + 0.015,
+      along: 'v',
+      alongScale: 1 / 6,
+      acrossMin: 0,
+      acrossMax: 1.3,
+      closed: false,
+    }),
+    pitMat,
+  );
+  pitTex.repeat.set(2, 1);
+  group.add(pit);
+
+  // pit walls are solid blocks rather than flat strips, so they read as walls
+  // from the cockpit, with a red cap along the top edge
+  const wallCapMat = track(
+    new THREE.MeshPhongMaterial({ color: 0xd8342b, flatShading: true }),
+  );
+  const buildPitWall = (
+    seq: PathSample[],
+    offset: number,
+    bodyMat: THREE.Material,
+  ): THREE.Group => {
+    const wallGroup = new THREE.Group();
+    const segments = Math.max(1, seq.length - 1);
+    const body = new THREE.InstancedMesh(
+      track(new THREE.BoxGeometry(PIT_WALL_THICKNESS, PIT_WALL_HEIGHT, 1)),
+      bodyMat,
+      segments,
+    );
+    const cap = new THREE.InstancedMesh(
+      track(new THREE.BoxGeometry(PIT_WALL_THICKNESS + 0.16, 0.14, 1)),
+      wallCapMat,
+      segments,
+    );
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < segments; i++) {
+      const a = seq[i];
+      const b = seq[i + 1];
+      const ax = a.pos.x + a.right.x * offset;
+      const az = a.pos.z + a.right.z * offset;
+      const bx = b.pos.x + b.right.x * offset;
+      const bz = b.pos.z + b.right.z * offset;
+      const y = (a.pos.y + b.pos.y) * 0.5;
+      dummy.position.set((ax + bx) / 2, y + PIT_WALL_HEIGHT / 2, (az + bz) / 2);
+      dummy.rotation.set(0, Math.atan2(bx - ax, bz - az), 0);
+      dummy.scale.set(1, 1, Math.hypot(bx - ax, bz - az) + 0.08);
+      dummy.updateMatrix();
+      body.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = y + PIT_WALL_HEIGHT + 0.07;
+      dummy.updateMatrix();
+      cap.setMatrixAt(i, dummy.matrix);
+    }
+    wallGroup.add(body, cap);
+    return wallGroup;
+  };
+  // a wall along the garages, and the one separating lane from circuit: the
+  // inner wall stops short at each end, where cars cross in and out
+  const wallMat = track(
+    new THREE.MeshPhongMaterial({ map: barrierTexture(), flatShading: true }),
+  );
+  group.add(buildPitWall(pitSamples, pitLane.outer + 1, wallMat));
+  const pitInnerMat = track(
+    new THREE.MeshPhongMaterial({ color: 0xe4e9f2, flatShading: true }),
+  );
+  group.add(
+    buildPitWall(
+      rangeSamples(
+        path,
+        pitFrom + PIT_ENTRY_GAP,
+        pitFrom + pitLane.span - PIT_EXIT_GAP + 1,
+      ),
+      pitLane.inner,
+      pitInnerMat,
+    ),
+  );
+
+  // one garage shared by every pair of bays
+  for (let j = 0; j < 5; j++) {
+    const idx = pitLane.boxIndex + j * PIT_BAY_GAP * 2;
+    const s = path.sample(idx);
+    const garage = buildGarage(13, 9);
+    garage.position.set(
+      s.pos.x + s.right.x * (hw + 17),
+      GROUND_Y,
+      s.pos.z + s.right.z * (hw + 17),
+    );
+    garage.rotation.y = Math.atan2(-s.right.x, -s.right.z);
+    group.add(garage);
+  }
+
+  // the player's garage carries a sign, so the bay is obvious on approach
+  const pitMarker = new THREE.Group();
+  {
+    const s = path.sample(pitLane.boxIndex);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(9, 2.8),
+      track(
+        new THREE.MeshBasicMaterial({
+          map: track(pitMarkerTexture()),
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+    );
+    sign.position.y = 7.6;
+    pitMarker.add(sign);
+    for (const x of [-4.2, 4.2]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3, 0.18), gantryMat);
+      post.position.set(x, 6, 0);
+      pitMarker.add(post);
+    }
+    pitMarker.position.set(
+      s.pos.x + s.right.x * (hw + 17),
+      GROUND_Y,
+      s.pos.z + s.right.z * (hw + 17),
+    );
+    pitMarker.rotation.y = Math.atan2(-s.right.x, -s.right.z);
+    pitMarker.visible = false;
+    group.add(pitMarker);
+  }
+
+  // ---- grandstands ------------------------------------------------------
+  const standMats: StandMats = {
+    step: track(new THREE.MeshPhongMaterial({ color: 0x9aa3b2, flatShading: true })),
+    roof: track(new THREE.MeshPhongMaterial({ color: 0x3a4354, flatShading: true })),
+    crowd: track(
+      new THREE.MeshPhongMaterial({ map: track(crowdTexture()), flatShading: true, side: THREE.DoubleSide }),
+    ),
+  };
+  const standSpots = [
+    0.02, 0.07, 0.12, 0.17, 0.225, 0.28, 0.335, 0.39, 0.445, 0.5, 0.555,
+    0.61, 0.665, 0.72, 0.775, 0.83, 0.885, 0.94, 0.975,
+  ];
+  standSpots.forEach((f, i) => {
+    const idx = Math.floor(f * N);
+    const s = path.sample(idx);
+    const main = i === 0;
+    const length = main ? 76 : 40 + (i % 3) * 7;
+    const tiers = main ? 6 : 4;
+    const off = hw + (main ? 23 : 27);
+    const sides = i % 2 === 0 ? [-1, 1] : [1, -1];
+    for (const sign of sides) {
+      const px = s.pos.x + s.right.x * sign * off;
+      const pz = s.pos.z + s.right.z * sign * off;
+      if (!spotClear(path, px, pz, 21, idx, 30)) continue;
+      const stand = buildGrandstand(length, tiers, standMats);
+      stand.position.set(px, GROUND_Y, pz);
+      stand.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
+      group.add(stand);
+      break;
+    }
+  });
+
+  // ---- flyover decks: pillars, cross beams and abutments ----------------
+  const unitBox = track(new THREE.BoxGeometry(1, 1, 1));
+  const pillarMat = track(new THREE.MeshPhongMaterial({ color: 0xa8b0bd, flatShading: true }));
+  const beamMat = track(new THREE.MeshPhongMaterial({ color: 0x8a929f, flatShading: true }));
+  for (const bridge of path.bridges) {
+    const step = Math.max(5, Math.round(17 / path.spacing));
+    const half = Math.round(bridge.ramp * 0.62);
+    for (let k = -half; k <= half; k += step) {
+      const idx = path.wrap(bridge.index + k);
+      const s = path.sample(idx);
+      const deck = s.pos;
+      const h = deck.y - GROUND_Y;
+      if (h < 2.6) continue;
+      // supports must not stand on the road passing underneath the deck
+      if (clearance[idx] - hw < 5) continue;
+      const pillarOff = clearOffset(idx, hw + 9.5, 1.4);
+      for (const sign of [-1, 1]) {
+        const col = new THREE.Mesh(unitBox, pillarMat);
+        col.scale.set(1.6, h, 1.6);
+        col.position.set(
+          deck.x + s.right.x * sign * pillarOff,
+          GROUND_Y + h / 2,
+          deck.z + s.right.z * sign * pillarOff,
+        );
+        col.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
+        group.add(col);
+      }
+      const beam = new THREE.Mesh(unitBox, beamMat);
+      beam.scale.set(hw * 2 + 21, 0.75, 1.5);
+      beam.position.set(deck.x, deck.y - 0.62, deck.z);
+      beam.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
+      group.add(beam);
+    }
+  }
+
+  // ---- marshal posts ----------------------------------------------------
+  const flagColours = [0xffd447, 0xff3d81, 0x35e7ff, 0xb6ff3d];
+  for (let k = 0; k < 12; k++) {
+    const idx = Math.floor(((k + 0.5) / 12) * N);
+    const s = path.sample(idx);
+    const off = hw + 12.4;
+    for (const sign of k % 2 === 0 ? [1, -1] : [-1, 1]) {
+      const px = s.pos.x + s.right.x * sign * off;
+      const pz = s.pos.z + s.right.z * sign * off;
+      if (!spotClear(path, px, pz, 12, idx, 16)) continue;
+      const post = buildMarshalPost(flagColours[k % flagColours.length]);
+      post.position.set(px, GROUND_Y, pz);
+      post.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
+      group.add(post);
+      break;
+    }
+  }
+
+  // ---- trackside fencing ------------------------------------------------
+  const fencePostGeo = track(new THREE.BoxGeometry(0.14, 1.1, 0.14));
+  const fenceRailGeo = track(new THREE.BoxGeometry(0.09, 0.13, 1));
+  const fenceMat = track(new THREE.MeshPhongMaterial({ color: 0x98a4b4, flatShading: true }));
+  const fenceStep = Math.max(3, Math.round(7 / path.spacing));
+  const fencePosts: THREE.Matrix4[] = [];
+  const fenceRails: THREE.Matrix4[] = [];
+  const fenceDummy = new THREE.Object3D();
+  for (let i = 0; i < N; i += fenceStep) {
+    if (inPitWindow(pitLane, i, N)) continue;
+    if (clearance[i] - hw < 22) continue;
+    const a = path.sample(i);
+    const b = path.sample(i + fenceStep);
+    for (const sign of [-1, 1]) {
+      const offA = clearOffset(i, hw + 13.5, 2.2) * sign;
+      const offB = clearOffset(i + fenceStep, hw + 13.5, 2.2) * sign;
+      const ax = a.pos.x + a.right.x * offA;
+      const az = a.pos.z + a.right.z * offA;
+      const bx = b.pos.x + b.right.x * offB;
+      const bz = b.pos.z + b.right.z * offB;
+      const run = Math.hypot(bx - ax, bz - az);
+      if (run < 2) continue;
+      fenceDummy.position.set(ax, GROUND_Y + 0.55, az);
+      fenceDummy.rotation.set(0, Math.atan2(a.tangent.x, a.tangent.z), 0);
+      fenceDummy.scale.setScalar(1);
+      fenceDummy.updateMatrix();
+      fencePosts.push(fenceDummy.matrix.clone());
+      for (const hy of [0.42, 0.84]) {
+        fenceDummy.position.set((ax + bx) / 2, GROUND_Y + hy, (az + bz) / 2);
+        fenceDummy.rotation.set(0, Math.atan2(bx - ax, bz - az), 0);
+        fenceDummy.scale.set(1, 1, run + 0.12);
+        fenceDummy.updateMatrix();
+        fenceRails.push(fenceDummy.matrix.clone());
+      }
+    }
+  }
+  if (fencePosts.length) {
+    const posts = new THREE.InstancedMesh(fencePostGeo, fenceMat, fencePosts.length);
+    fencePosts.forEach((m, i) => posts.setMatrixAt(i, m));
+    group.add(posts);
+    const rails = new THREE.InstancedMesh(fenceRailGeo, fenceMat, fenceRails.length);
+    fenceRails.forEach((m, i) => rails.setMatrixAt(i, m));
+    group.add(rails);
+  }
+
+  // ---- tyre walls on the outside of the big corners ---------------------
+  const tyreGeo = track(new THREE.CylinderGeometry(0.62, 0.62, 0.42, 8));
+  const tyreMat = track(new THREE.MeshPhongMaterial({ color: 0x1b1b22, flatShading: true }));
+  const tyreMatrices: THREE.Matrix4[] = [];
+  const tyreDummy = new THREE.Object3D();
+  const cornerRuns = [...kerbRuns(path)]
+    .sort((a, b) => b[1] - b[0] - (a[1] - a[0]))
+    .slice(0, 12);
+  for (const [a, b] of cornerRuns) {
+    const mid = Math.round((a + b) / 2);
+    const outside = path.sample(mid).curvature > 0 ? -1 : 1;
+    for (let t = 0; t < 6; t++) {
+      const idx = path.wrap(a + Math.round(((t + 0.5) / 5) * (b - a)));
+      const s = path.sample(idx);
+      // tyre stacks stay off any other part of the lap
+      if (clearance[idx] - hw < 3) continue;
+      const tyreOff = clearOffset(idx, hw + 10.4, 1.4);
+      for (let h = 0; h < 3; h++) {
+        tyreDummy.position.set(
+          s.pos.x + s.right.x * outside * tyreOff,
+          GROUND_Y + 0.21 + h * 0.42,
+          s.pos.z + s.right.z * outside * tyreOff,
+        );
+        tyreDummy.rotation.set(0, 0, 0);
+        tyreDummy.scale.setScalar(1);
+        tyreDummy.updateMatrix();
+        tyreMatrices.push(tyreDummy.matrix.clone());
+      }
+    }
+  }
+
+  // ---- pit boxes, crews and equipment ----------------------------------
+  const teamColours = ['#e63b2e', '#1e6bff', '#22d3a5', '#ffd23f', '#c084fc', '#f97316', '#35e7ff'];
+  // bays sit only three samples (~8 m) apart, so the paint is kept short
+  const pitBoxGeo = track(new THREE.PlaneGeometry(4.6, 7));
+  const crewGeo = track(new THREE.BoxGeometry(0.46, 0.95, 0.34));
+  const headGeo = track(new THREE.SphereGeometry(0.22, 6, 4));
+  const toolboxGeo = track(new THREE.BoxGeometry(0.9, 0.55, 0.55));
+  const skinMat = track(new THREE.MeshPhongMaterial({ color: 0xd9a06b, flatShading: true }));
+  for (let j = 0; j < PIT_BAYS; j++) {
+    const idx = pitBay(pitLane, j, N);
+    const s = path.sample(idx);
+    const colour = teamColours[j % teamColours.length];
+    const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+    const boxTex = track(pitBoxTexture(colour, `P${j + 1}`));
+    const holder = new THREE.Group();
+    holder.position.set(
+      s.pos.x + s.right.x * (hw + 5.4),
+      s.pos.y + 0.04,
+      s.pos.z + s.right.z * (hw + 5.4),
+    );
+    holder.rotation.y = yaw;
+    const box = new THREE.Mesh(
+      pitBoxGeo,
+      track(new THREE.MeshBasicMaterial({ map: boxTex, transparent: true, depthWrite: false })),
+    );
+    box.rotation.x = -Math.PI / 2;
+    holder.add(box);
+    group.add(holder);
+
+    const crewMat = track(new THREE.MeshPhongMaterial({ color: colour, flatShading: true }));
+    const trolleyMat = track(new THREE.MeshPhongMaterial({ color: 0x2a3242, flatShading: true }));
+    for (let c = 0; c < 3; c++) {
+      const along = (c - 1) * 1.9;
+      const off = hw + 8.6;
+      const body = new THREE.Mesh(crewGeo, crewMat);
+      body.position.set(
+        s.pos.x + s.right.x * off + s.tangent.x * along,
+        s.pos.y + 0.48,
+        s.pos.z + s.right.z * off + s.tangent.z * along,
+      );
+      body.rotation.y = yaw;
+      const head = new THREE.Mesh(headGeo, skinMat);
+      head.position.set(body.position.x, s.pos.y + 1.16, body.position.z);
+      group.add(body, head);
+    }
+    const trolley = new THREE.Mesh(toolboxGeo, trolleyMat);
+    trolley.position.set(
+      s.pos.x + s.right.x * (hw + 8.2) - s.tangent.x * 3.2,
+      s.pos.y + 0.28,
+      s.pos.z + s.right.z * (hw + 8.2) - s.tangent.z * 3.2,
+    );
+    trolley.rotation.y = yaw;
+    group.add(trolley);
+    for (let h = 0; h < 3; h++) {
+      tyreDummy.position.set(
+        s.pos.x + s.right.x * (hw + 8.2) + s.tangent.x * 3.2,
+        s.pos.y + 0.2 + h * 0.42,
+        s.pos.z + s.right.z * (hw + 8.2) + s.tangent.z * 3.2,
+      );
+      tyreDummy.rotation.set(0, 0, 0);
+      tyreDummy.updateMatrix();
+      tyreMatrices.push(tyreDummy.matrix.clone());
+    }
+  }
+  if (tyreMatrices.length) {
+    const tyreWall = new THREE.InstancedMesh(tyreGeo, tyreMat, tyreMatrices.length);
+    tyreMatrices.forEach((m, i) => tyreWall.setMatrixAt(i, m));
+    group.add(tyreWall);
+  }
+
+  // ---- TV camera towers ------------------------------------------------
+  const towerMat = track(new THREE.MeshPhongMaterial({ color: 0x5b6577, flatShading: true }));
+  const cabinMat = track(new THREE.MeshPhongMaterial({ color: 0x2b3342, flatShading: true }));
+  const lensMat = track(new THREE.MeshBasicMaterial({ color: 0x1b2430 }));
+  for (let k = 0; k < 7; k++) {
+    const idx = Math.floor(((k + 0.5) / 7) * N);
+    const s = path.sample(idx);
+    const sign = k % 2 === 0 ? 1 : -1;
+    const off = hw + 15.5;
+    const px = s.pos.x + s.right.x * sign * off;
+    const pz = s.pos.z + s.right.z * sign * off;
+    if (!spotClear(path, px, pz, 8, idx, 10)) continue;
+    const tower = new THREE.Group();
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(unitBox, towerMat);
+        leg.scale.set(0.34, 9, 0.34);
+        leg.position.set(sx * 1.05, 4.5, sz * 1.05);
+        tower.add(leg);
+      }
+    }
+    const cabin = new THREE.Mesh(unitBox, cabinMat);
+    cabin.scale.set(3.4, 2.1, 3.4);
+    cabin.position.y = 10;
+    tower.add(cabin);
+    const lens = new THREE.Mesh(unitBox, lensMat);
+    lens.scale.set(0.8, 0.8, 0.8);
+    lens.position.set(0, 10, 2.05);
+    tower.add(lens);
+    tower.position.set(px, GROUND_Y, pz);
+    tower.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
+    group.add(tower);
+  }
+
+  // ---- overhead sponsor gantries ---------------------------------------
+  for (let k = 0; k < 5; k++) {
+    const idx = Math.floor((0.18 + k * 0.15) * N);
+    const s = path.sample(idx);
+    const host = new THREE.Group();
+    host.position.set(s.pos.x, s.pos.y, s.pos.z);
+    host.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
+    for (const x of [-(hw + 1.4), hw + 1.4]) {
+      const pole = new THREE.Mesh(unitBox, cabinMat);
+      pole.scale.set(0.5, 7.2, 0.5);
+      pole.position.set(x, 3.6, 0);
+      host.add(pole);
+    }
+    const cross = new THREE.Mesh(unitBox, cabinMat);
+    cross.scale.set(hw * 2 + 3.2, 0.62, 0.62);
+    cross.position.y = 7.2;
+    host.add(cross);
+    const bannerMat = track(
+      new THREE.MeshPhongMaterial({ map: sponsorTexture(k + 1), flatShading: true }),
+    );
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 + 1.6, 1.9), bannerMat);
+    banner.position.set(0, 6.15, 0.42);
+    host.add(banner);
+    group.add(host);
+  }
+
+  // ---- hospitality units behind the garages ----------------------------
+  const hospitalMat = track(new THREE.MeshPhongMaterial({ color: 0xe4e8ef, flatShading: true }));
+  const glassMat = track(
+    new THREE.MeshPhongMaterial({ color: 0x4a7fa8, flatShading: true, shininess: 80 }),
+  );
+  for (let j = 0; j < 4; j++) {
+    const idx = pitFrom + 8 + j * 10;
+    const s = path.sample(idx);
+    const px = s.pos.x + s.right.x * (hw + 31);
+    const pz = s.pos.z + s.right.z * (hw + 31);
+    if (!spotClear(path, px, pz, 13, idx, 30)) continue;
+    const unit = new THREE.Group();
+    const body = new THREE.Mesh(unitBox, hospitalMat);
+    body.scale.set(16, 4.6, 7);
+    body.position.y = 2.3;
+    const band = new THREE.Mesh(unitBox, glassMat);
+    band.scale.set(16.2, 1.5, 7.2);
+    band.position.y = 3.3;
+    const roof = new THREE.Mesh(unitBox, cabinMat);
+    roof.scale.set(17, 0.5, 8);
+    roof.position.y = 5.05;
+    const rail = new THREE.Mesh(unitBox, towerMat);
+    rail.scale.set(17, 0.35, 0.3);
+    rail.position.set(0, 5.6, 4);
+    unit.add(body, band, roof, rail);
+    unit.position.set(px, GROUND_Y, pz);
+    unit.rotation.y = Math.atan2(-s.right.x, -s.right.z);
+    group.add(unit);
+  }
+
+  // ---- paddock trucks and service vans ----------------------------------
+  for (let j = 0; j < 6; j++) {
+    const idx = pitFrom + 6 + j * 11;
+    const s = path.sample(idx);
+    const px = s.pos.x + s.right.x * (hw + 24);
+    const pz = s.pos.z + s.right.z * (hw + 24);
+    if (!spotClear(path, px, pz, 10, idx, 20)) continue;
+    const truck = new THREE.Group();
+    const trailer = new THREE.Mesh(unitBox, hospitalMat);
+    trailer.scale.set(7.5, 2.6, 2.6);
+    trailer.position.y = 1.7;
+    const cab = new THREE.Mesh(unitBox, glassMat);
+    cab.scale.set(2.2, 2.1, 2.5);
+    cab.position.set(4.4, 1.3, 0);
+    truck.add(trailer, cab);
+    truck.position.set(px, GROUND_Y, pz);
+    truck.rotation.y = Math.atan2(-s.right.x, -s.right.z);
+    group.add(truck);
+  }
+
+  // ---- fan zone tents ---------------------------------------------------
+  const tentMats = [0xe63b2e, 0x1e6bff, 0x22d3a5, 0xffd23f].map((c) =>
+    track(new THREE.MeshPhongMaterial({ color: c, flatShading: true, side: THREE.DoubleSide })),
+  );
+  let tents = 0;
+  let tentGuard = 0;
+  while (tents < 10 && tentGuard < 500) {
+    tentGuard++;
+    const idx = Math.floor(Math.random() * N);
+    const s = path.sample(idx);
+    const sign = Math.random() < 0.5 ? 1 : -1;
+    const off = hw + 24 + Math.random() * 24;
+    const px = s.pos.x + s.right.x * sign * off;
+    const pz = s.pos.z + s.right.z * sign * off;
+    if (!spotClear(path, px, pz, 13, idx, 20)) continue;
+    if (minDistanceToTrack(path, px, pz) < hw + 15) continue;
+    const tent = new THREE.Group();
+    const canopy = new THREE.Mesh(
+      new THREE.ConeGeometry(4.4, 2.6, 4),
+      tentMats[tents % tentMats.length],
+    );
+    canopy.position.y = 2.9;
+    canopy.rotation.y = Math.PI / 4;
+    tent.add(canopy);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const pole = new THREE.Mesh(unitBox, towerMat);
+        pole.scale.set(0.16, 2.4, 0.16);
+        pole.position.set(sx * 2.6, 1.2, sz * 2.6);
+        tent.add(pole);
+      }
+    }
+    const table = new THREE.Mesh(unitBox, cabinMat);
+    table.scale.set(3.4, 0.9, 1.6);
+    table.position.set(0, 0.45, 0);
+    tent.add(table);
+    tent.position.set(px, GROUND_Y, pz);
+    tent.rotation.y = Math.random() * Math.PI;
+    group.add(tent);
+    tents++;
+  }
+
+  // ---- trees ------------------------------------------------------------
+  const trunkGeo = track(new THREE.CylinderGeometry(0.34, 0.48, 3, 5));
+  const canopyGeo = track(new THREE.ConeGeometry(2.3, 5.4, 6));
+  const trunkMat = track(new THREE.MeshPhongMaterial({ color: 0x50351f, flatShading: true }));
+  const canopyMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.id === 'night' ? 0x1c3a2a : theme.ground === 'sand' ? 0x4d7a3a : 0x2f6b34,
+      flatShading: true,
+    }),
+  );
+  // keep the scenery as dense on a long circuit as on a short one
+  const density = Math.max(1, Math.min(2.4, (scatter / 1250) ** 2));
+  const treeCount = Math.round(340 * density);
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount);
+  const dummy = new THREE.Object3D();
+  let placed = 0;
+  let guard = 0;
+  while (placed < treeCount && guard < 7000) {
+    guard++;
+    const x = (Math.random() - 0.5) * scatter;
+    const z = (Math.random() - 0.5) * scatter;
+    if (minDistanceToTrack(path, x, z) < 26) continue;
+    const scale = 0.7 + Math.random() * 1.3;
+    dummy.position.set(x, GROUND_Y + 1.5 * scale, z);
+    dummy.scale.setScalar(scale);
+    dummy.rotation.y = Math.random() * Math.PI;
+    dummy.updateMatrix();
+    trunks.setMatrixAt(placed, dummy.matrix);
+    dummy.position.y = GROUND_Y + 5.2 * scale;
+    dummy.updateMatrix();
+    canopies.setMatrixAt(placed, dummy.matrix);
+    placed++;
+  }
+  trunks.count = placed;
+  canopies.count = placed;
+  group.add(trunks, canopies);
+
+  // broadleaf trees break up the conifer line
+  const broadGeo = track(new THREE.IcosahedronGeometry(2.6, 0));
+  const broadMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.id === 'night' ? 0x1f4030 : theme.ground === 'sand' ? 0x648c3e : 0x3c7a3c,
+      flatShading: true,
+    }),
+  );
+  const broadCount = Math.round(170 * density);
+  const broad = new THREE.InstancedMesh(broadGeo, broadMat, broadCount);
+  let broadPlaced = 0;
+  let broadGuard = 0;
+  while (broadPlaced < broadCount && broadGuard < 8000) {
+    broadGuard++;
+    const x = (Math.random() - 0.5) * scatter;
+    const z = (Math.random() - 0.5) * scatter;
+    if (minDistanceToTrack(path, x, z) < 22) continue;
+    const scale = 0.7 + Math.random() * 1.2;
+    dummy.position.set(x, GROUND_Y + 3.1 * scale, z);
+    dummy.scale.set(scale * 1.12, scale * 0.92, scale * 1.12);
+    dummy.rotation.y = Math.random() * Math.PI;
+    dummy.updateMatrix();
+    broad.setMatrixAt(broadPlaced++, dummy.matrix);
+  }
+  broad.count = broadPlaced;
+  group.add(broad);
+
+  // ---- bushes, rocks and rolling hills ----------------------------------
+  const bushGeo = track(new THREE.IcosahedronGeometry(1, 0));
+  const bushMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.id === 'night' ? 0x18321f : theme.ground === 'sand' ? 0x5c7a3a : 0x2c6231,
+      flatShading: true,
+    }),
+  );
+  const bushCount = Math.round(250 * density);
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+  const rockGeo = track(new THREE.DodecahedronGeometry(1, 0));
+  const rockMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.id === 'night' ? 0x2a3242 : theme.ground === 'sand' ? 0x9a7a55 : 0x6f7378,
+      flatShading: true,
+    }),
+  );
+  const rockCount = Math.round(110 * density);
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  let bushPlaced = 0;
+  let rockPlaced = 0;
+  guard = 0;
+  while ((bushPlaced < bushCount || rockPlaced < rockCount) && guard < 16000) {
+    guard++;
+    const x = (Math.random() - 0.5) * scatter * 0.75;
+    const z = (Math.random() - 0.5) * scatter * 0.75;
+    if (minDistanceToTrack(path, x, z) < 20) continue;
+    const scale = 0.6 + Math.random() * 1.5;
+    const isRock = rockPlaced < rockCount && Math.random() < 0.25;
+    dummy.position.set(x, GROUND_Y + (isRock ? 0.4 : 0.5) * scale, z);
+    dummy.scale.setScalar(isRock ? scale * 1.5 : scale);
+    dummy.rotation.set(0, Math.random() * Math.PI, 0);
+    dummy.updateMatrix();
+    if (isRock) rocks.setMatrixAt(rockPlaced++, dummy.matrix);
+    else if (bushPlaced < bushCount) bushes.setMatrixAt(bushPlaced++, dummy.matrix);
+  }
+  bushes.count = bushPlaced;
+  rocks.count = rockPlaced;
+  group.add(bushes, rocks);
+
+  const hillMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.ground === 'sand' ? 0x9c7a4c : theme.id === 'night' ? 0x14261d : 0x3f7340,
+      flatShading: true,
+    }),
+  );
+  for (let i = 0; i < 9; i++) {
+    const ang = (i / 9) * Math.PI * 2 + 0.4;
+    const dist = Math.max(520, worldRadius + 220) + (i % 3) * 80;
+    const h = 32 + ((i * 17) % 42);
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(110 + ((i * 23) % 60), h, 6), hillMat);
+    hill.position.set(Math.cos(ang) * dist, GROUND_Y + h / 2 - 6, Math.sin(ang) * dist);
+    hill.rotation.y = ang;
+    group.add(hill);
+  }
+
+  // ---- distant mountains ------------------------------------------------
+  const mountainMat = track(
+    new THREE.MeshPhongMaterial({
+      color: theme.ground === 'sand' ? 0x8a5f3c : theme.id === 'night' ? 0x101a2c : 0x4a5f4b,
+      flatShading: true,
+      fog: true,
+    }),
+  );
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
+    const dist = Math.max(720, worldRadius + 420) + Math.random() * 260;
+    const h = 110 + Math.random() * 180;
+    const mountain = new THREE.Mesh(new THREE.ConeGeometry(90 + Math.random() * 80, h, 5), mountainMat);
+    mountain.position.set(Math.cos(ang) * dist, GROUND_Y + h / 2 - 20, Math.sin(ang) * dist);
+    mountain.rotation.y = Math.random() * Math.PI;
+    group.add(mountain);
+  }
+
+  // ---- street lamps for night ------------------------------------------
+  if (theme.lights) {
+    const poleMat = track(new THREE.MeshPhongMaterial({ color: 0x2a3242, flatShading: true }));
+    const bulbMat = track(new THREE.MeshBasicMaterial({ color: 0xffe6a8 }));
+    const poleGeo = track(new THREE.CylinderGeometry(0.16, 0.22, 8.5, 5));
+    const bulbGeo = track(new THREE.SphereGeometry(0.42, 6, 4));
+    for (let k = 0; k < 32; k++) {
+      const idx = Math.floor((k / 32) * N);
+      const s = path.sample(idx);
+      const sign = k % 2 === 0 ? 1 : -1;
+      const off = hw + 11.5;
+      const px = s.pos.x + s.right.x * sign * off;
+      const pz = s.pos.z + s.right.z * sign * off;
+      const pole = new THREE.Mesh(poleGeo, poleMat);
+      pole.position.set(px, GROUND_Y + 4.25, pz);
+      group.add(pole);
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.set(px, GROUND_Y + 8.5, pz);
+      group.add(bulb);
+    }
+    for (let k = 0; k < 5; k++) {
+      const s = path.sample(Math.floor((k / 5) * N));
+      const pl = new THREE.PointLight(0xffdca8, 55, 90, 2);
+      pl.position.set(s.pos.x, s.pos.y + 7, s.pos.z);
+      group.add(pl);
+    }
+  }
+
+  return {
+    group,
+    path,
+    startLights,
+    pitLane,
+    pitMarker,
+    dispose() {
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else mat?.dispose();
+      });
+      for (const d of disposables) d.dispose();
+    },
+  };
+}

@@ -1,0 +1,376 @@
+import type { TrackPath } from '../track/path';
+import { formatTime } from '../core/format';
+import { keyLabel } from '../core/keybinds';
+import type { Keybinds } from '../types';
+import { Minimap, type MiniCar } from './minimap';
+import { COMPOUND_ORDER, TYRES, type TyreCompound, type TyreSpec } from '../car/tyres';
+
+export interface TimingRow {
+  position: number;
+  name: string;
+  number: string;
+  isPlayer: boolean;
+  /** true time interval behind the car ahead, null for the leader or a lapped car */
+  gap: number | null;
+  lapped: number;
+  lastLap: number | null;
+  bestLap: number | null;
+  tyre: TyreCompound;
+  stops: number;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;',
+  );
+}
+
+export interface HudState {
+  position: number;
+  total: number;
+  lap: number;
+  totalLaps: number;
+  lapTime: number;
+  bestLap: number | null;
+  lastLap: number | null;
+  speed: number;
+  gear: number;
+  ers: number;
+  boostActive: boolean;
+  tyre: TyreSpec;
+  nextTyre: TyreSpec;
+  tyreWear: number;
+  stops: number;
+  pitMessage: string;
+  timing: TimingRow[];
+  showTiming: boolean;
+  pit: {
+    inLane: boolean;
+    atBox: boolean;
+    serving: boolean;
+    /** bay number, 1-based */
+    box: number;
+    /** metres left to the bay */
+    toBox: number;
+  };
+  countdown: number;
+  lightsOn: number;
+  phase: 'countdown' | 'racing' | 'finished';
+  offTrack: boolean;
+  wrongWay: boolean;
+  sectors: Array<number | null>;
+  cars: MiniCar[];
+  message?: string;
+}
+
+const LIGHT_COUNT = 5;
+
+/** Broadcast style interval: 12.4 or 1:02.7 for long gaps. */
+function formatGap(seconds: number): string {
+  if (seconds < 60) return seconds.toFixed(1);
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
+}
+
+export class Hud {
+  private root: HTMLElement;
+  private els: Record<string, HTMLElement> = {};
+  private minimap: Minimap;
+  private lights: HTMLElement[] = [];
+  private lightsHost: HTMLElement | null = null;
+  private tyreChips = new Map<TyreCompound, HTMLElement>();
+  private lastTiming: TimingRow[] | null = null;
+  private lastCount = '';
+  private toastTimer = 0;
+  private extraBase = '';
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.root.classList.add('hud-root');
+    this.root.innerHTML = `
+      <div class="hud-top">
+        <div class="panel hud-pos">
+          <span class="lbl">POS</span>
+          <span class="posbig" id="h-pos">P1</span>
+          <span class="sub" id="h-total">/ 10</span>
+        </div>
+        <div class="panel hud-lap">
+          <span class="lbl">LAP</span>
+          <span class="lapbig" id="h-lap">1/3</span>
+        </div>
+        <div class="panel hud-times">
+          <div class="trow"><span>LAP</span><b id="h-time">0:00.000</b></div>
+          <div class="trow"><span>BEST</span><b id="h-best">--:--.---</b></div>
+          <div class="trow sectors" id="h-sectors"><span>S1 --</span><span>S2 --</span><span>S3 --</span></div>
+        </div>
+        <div class="panel hud-track">
+          <span class="lbl" id="h-mode">QUICK RACE</span>
+          <span class="trackname" id="h-track">CIRCUIT</span>
+          <span class="sub" id="h-extra"></span>
+        </div>
+      </div>
+      <div class="hud-mid">
+        <div class="warning hidden" id="h-warning">WRONG WAY</div>
+        <div class="countdown hidden" id="h-countdown"></div>
+        <div class="startlights" id="h-lights"></div>
+        <div class="pitbanner hidden" id="h-pit"></div>
+        <div class="pitbox hidden" id="h-pitbox">
+          <div class="pitbox-head">
+            <span class="lbl">GARAGE</span>
+            <b id="h-pit-box">BOX 1</b>
+            <span class="pitbox-dist" id="h-pit-dist">-- M</span>
+          </div>
+          <div class="pitbox-tyres" id="h-pit-tyres"></div>
+          <div class="pitbox-hint" id="h-pit-hint">AUTO STOP · 1/2/3 TYRES</div>
+        </div>
+      </div>
+      <div class="hud-bottom">
+        <div class="panel speedo gearbox">
+          <span class="lbl">GEAR</span>
+          <span class="gearbig" id="h-gear">1</span>
+        </div>
+        <div class="panel speedo">
+          <span class="speedbig" id="h-speed">0</span>
+          <span class="unit">KM/H</span>
+        </div>
+        <div class="panel hud-ers">
+          <span class="lbl">ERS</span>
+          <div class="ersbar"><i id="h-ers"></i></div>
+          <span class="sub" id="h-boost">BOOST</span>
+        </div>
+        <div class="panel hud-tyre">
+          <span class="lbl">TYRE</span>
+          <span class="tyrebig" id="h-tyre">M</span>
+          <div class="tyrebar"><i id="h-tyrewear"></i></div>
+          <span class="sub" id="h-tyrenext">NEXT M</span>
+        </div>
+        <div class="panel minimap-panel">
+          <canvas id="h-minimap" width="190" height="126"></canvas>
+        </div>
+      </div>
+      <div class="tower hidden" id="h-tower">
+        <div class="tower-head"><span>TIMING</span><span class="tower-live">LIVE · 2 S</span></div>
+        <div class="tower-rows" id="h-tower-rows"></div>
+      </div>
+      <div class="hud-help" id="h-help"></div>
+      <div class="toast hidden" id="h-toast"></div>
+    `;
+
+    const ids = [
+      'h-pos', 'h-total', 'h-lap', 'h-time', 'h-best', 'h-sectors', 'h-mode', 'h-track',
+      'h-extra', 'h-warning', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
+      'h-tyre', 'h-tyrewear', 'h-tyrenext', 'h-pit', 'h-toast', 'h-help',
+      'h-pitbox', 'h-pit-box', 'h-pit-dist', 'h-pit-tyres', 'h-pit-hint',
+      'h-tower', 'h-tower-rows',
+    ];
+    for (const id of ids) {
+      const el = this.root.querySelector<HTMLElement>(`#${id}`);
+      if (el) this.els[id] = el;
+    }
+    const mm = this.root.querySelector<HTMLCanvasElement>('#h-minimap');
+    if (!mm) throw new Error('minimap canvas missing');
+    this.minimap = new Minimap(mm);
+    const tyresHost = this.root.querySelector<HTMLElement>('#h-pit-tyres');
+    if (tyresHost) {
+      COMPOUND_ORDER.forEach((c, i) => {
+        const chip = document.createElement('div');
+        chip.className = 'pchip';
+        chip.style.setProperty('--tyre', TYRES[c].color);
+        chip.innerHTML =
+          `<b>${i + 1}</b><span>${TYRES[c].short}</span><em>${TYRES[c].label}</em>`;
+        tyresHost.appendChild(chip);
+        this.tyreChips.set(c, chip);
+      });
+    }
+    const lightsHost = this.root.querySelector<HTMLElement>('#h-lights');
+    this.lightsHost = lightsHost;
+    if (lightsHost) {
+      for (let i = 0; i < LIGHT_COUNT; i++) {
+        const dot = document.createElement('span');
+        dot.className = 'startlight';
+        lightsHost.appendChild(dot);
+        this.lights.push(dot);
+      }
+    }
+    this.root.classList.add('hidden');
+  }
+
+  setControls(b: Keybinds): void {
+    const el = this.els['h-help'];
+    if (!el) return;
+    el.textContent =
+      `${keyLabel(b.throttle)} / ${keyLabel(b.brake)} DRIVE · ` +
+      `${keyLabel(b.left)} / ${keyLabel(b.right)} STEER · ` +
+      `${keyLabel(b.handbrake)} HANDBRAKE · ${keyLabel(b.ers)} ERS · ` +
+      '1-5 PIT TYRES · T TIMING · C CAMERA · M SOUND · R RESET · ESC PAUSE';
+  }
+
+  setTrack(path: TrackPath, name: string, modeLabel: string, extra: string): void {
+    this.minimap.setPath(path);
+    if (this.els['h-track']) this.els['h-track'].textContent = name.toUpperCase();
+    if (this.els['h-mode']) this.els['h-mode'].textContent = modeLabel;
+    this.extraBase = extra;
+    if (this.els['h-extra']) this.els['h-extra'].textContent = extra;
+  }
+
+  show(): void {
+    this.root.classList.remove('hidden');
+  }
+
+  hide(): void {
+    this.root.classList.add('hidden');
+  }
+
+  toast(msg: string): void {
+    const el = this.els['h-toast'];
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    this.toastTimer = 2.0;
+  }
+
+  tickToast(dt: number): void {
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.els['h-toast']?.classList.add('hidden');
+    }
+  }
+
+  update(s: HudState): void {
+    const set = (id: string, text: string) => {
+      const el = this.els[id];
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    set('h-pos', `P${s.position}`);
+    set('h-total', `/ ${s.total}`);
+    set('h-lap', `${Math.min(s.totalLaps, Math.max(1, s.lap))}/${s.totalLaps}`);
+    set('h-time', formatTime(s.lapTime));
+    set('h-best', formatTime(s.bestLap));
+    set('h-speed', String(Math.round(s.speed)));
+    set('h-gear', s.speed < 1 ? 'N' : String(s.gear));
+
+    const ers = this.els['h-ers'];
+    if (ers) {
+      ers.style.width = `${Math.round(s.ers * 100)}%`;
+      ers.classList.toggle('active', s.boostActive);
+      ers.classList.toggle('low', s.ers < 0.2);
+    }
+    const tyreEl = this.els['h-tyre'];
+    if (tyreEl) {
+      if (tyreEl.textContent !== s.tyre.short) tyreEl.textContent = s.tyre.short;
+      tyreEl.style.color = s.tyre.color;
+    }
+    const wearEl = this.els['h-tyrewear'];
+    if (wearEl) {
+      wearEl.style.width = `${Math.round((1 - s.tyreWear) * 100)}%`;
+      wearEl.style.background = s.tyre.color;
+      wearEl.classList.toggle('worn', s.tyreWear > 0.72);
+    }
+    set(
+      'h-tyrenext',
+      `NEXT ${s.nextTyre.short}${s.stops ? ` · ${s.stops} STOP${s.stops > 1 ? 'S' : ''}` : ''}`,
+    );
+    const pit = this.els['h-pit'];
+    if (pit) {
+      pit.classList.toggle('hidden', !s.pitMessage);
+      if (pit.textContent !== s.pitMessage) pit.textContent = s.pitMessage;
+    }
+    const pitbox = this.els['h-pitbox'];
+    if (pitbox) {
+      pitbox.classList.toggle('hidden', !s.pit.inLane);
+      if (s.pit.inLane) {
+        set('h-pit-box', `BOX ${s.pit.box}`);
+        set(
+          'h-pit-dist',
+          s.pit.serving
+            ? 'CREW'
+            : s.pit.atBox
+              ? 'STOP'
+              : `${Math.round(s.pit.toBox)} M`,
+        );
+        for (const [compound, chip] of this.tyreChips) {
+          chip.classList.toggle('sel', compound === s.nextTyre.id);
+        }
+        set(
+          'h-pit-hint',
+          s.pit.serving ? '1-5 CHANGES TYRES' : 'AUTO STOP · 1-5 TYRES',
+        );
+      }
+    }
+
+    const sectors = this.els['h-sectors'];
+    if (sectors) {
+      const spans = sectors.querySelectorAll('span');
+      for (let i = 0; i < 3; i++) {
+        const v = s.sectors[i];
+        spans[i].textContent = `S${i + 1} ${v == null ? '--' : v.toFixed(1)}`;
+      }
+    }
+
+    const tower = this.els['h-tower'];
+    if (tower) {
+      tower.classList.toggle('hidden', !s.showTiming);
+      if (s.timing !== this.lastTiming) {
+        this.lastTiming = s.timing;
+        const rows = this.els['h-tower-rows'];
+        if (rows) {
+          rows.innerHTML = s.timing
+            .map((r) => {
+              const spec = TYRES[r.tyre];
+              const gap =
+                r.position === 1
+                  ? 'LEADER'
+                  : r.lapped
+                    ? `+${r.lapped} LAP`
+                    : r.gap != null
+                      ? `+${formatGap(r.gap)}`
+                      : '—';
+              const lap = formatTime(r.lastLap ?? r.bestLap);
+              return (
+                `<div class="tower-row${r.isPlayer ? ' me' : ''}">` +
+                `<span class="tower-pos">P${r.position}</span>` +
+                `<span class="tower-num">${escapeHtml(r.number)}</span>` +
+                `<span class="tower-name">${escapeHtml(r.name)}</span>` +
+                `<span class="tower-gap">${gap}</span>` +
+                `<span class="tower-lap">${lap}</span>` +
+                `<span class="tower-tyre" style="color:${spec.color}">${spec.short}</span>` +
+                `</div>`
+              );
+            })
+            .join('');
+        }
+      }
+    }
+
+    const warn = this.els['h-warning'];
+    if (warn) warn.classList.toggle('hidden', !s.wrongWay);
+
+    const cd = this.els['h-countdown'];
+    if (cd) {
+      const show = s.phase === 'countdown';
+      cd.classList.toggle('hidden', !show);
+      if (show) {
+        const txt = s.countdown > 0 ? String(Math.ceil(s.countdown)) : 'GO';
+        if (txt !== this.lastCount) {
+          cd.textContent = txt;
+          this.lastCount = txt;
+          cd.classList.remove('pop');
+          void cd.offsetWidth;
+          cd.classList.add('pop');
+        }
+      } else this.lastCount = '';
+    }
+
+    // the gantry lights exist for the start only: once racing they disappear
+    this.lightsHost?.classList.toggle('hidden', s.phase !== 'countdown');
+    this.lights.forEach((dot, i) => {
+      dot.classList.toggle('on', s.phase === 'countdown' && i < s.lightsOn);
+    });
+
+    const er = this.els['h-extra'];
+    if (er) er.textContent = s.offTrack ? 'OFF TRACK' : s.message || this.extraBase;
+
+    this.minimap.draw(s.cars);
+  }
+}
