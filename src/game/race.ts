@@ -469,7 +469,7 @@ export class Race {
         for (const c of this.cars) {
           c.lapStart = 0;
           if (c.isPlayer) continue;
-          c.startDelay = Math.random() * 0.6 + 0.05;
+          c.startDelay = 0.1 + Math.random() * 0.95;
         }
       }
       return;
@@ -503,7 +503,7 @@ export class Race {
     for (const car of this.cars) {
               if (car.startDelay > 0) {
         car.startDelay = Math.max(0, car.startDelay - dt);
-        return;
+        continue;
       }
       if (car.finished) continue;
       const surface = this.resolver.resolve(car.phys.pos, car.hint);

@@ -140,7 +140,7 @@ export class TrackPath {
   private findCrossings(raw: THREE.Vector3[], ramp: number): Array<{ index: number; lower: number }> {
     const res = raw.length;
     const out: Array<{ index: number; lower: number }> = [];
-    const minGap = Math.max(24, Math.ceil(120 / this.spacing));
+    const minGap = Math.max(30, Math.ceil(170 / this.spacing));
     const thresh = Math.min(6.5, Math.max(2.6, this.halfWidth * 0.85));
     const thresh2 = thresh * thresh;
     const near = (a: number, b: number) => {
@@ -173,7 +173,7 @@ export class TrackPath {
         const l2 = Math.hypot(tjx, tjz);
         if (l1 < 1e-6 || l2 < 1e-6) continue;
         // parallel stretches (hairpins, pit straights running back) are not crossings
-        if (Math.abs(tix * tjz - tiz * tjx) / (l1 * l2) < 0.32) continue;
+        if (Math.abs(tix * tjz - tiz * tjx) / (l1 * l2) < 0.48) continue;
         if (out.some((b) => near(b.index, j) < ramp * 2 || near(b.lower, i) < ramp * 2)) continue;
         if (!freshSpot(raw[j].x, raw[j].z)) continue;
         out.push({ index: j, lower: i });
