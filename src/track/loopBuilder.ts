@@ -194,7 +194,7 @@ export function buildDrawnTrack(
   pts = smoothClosed(pts, 1);
   let length = polylineLength(pts, true);
   if (targetLength && targetLength > 0) {
-    const scale = Math.max(0.25, Math.min(5.5, targetLength / Math.max(1, length)));
+    const scale = Math.max(0.25, targetLength / Math.max(1, length));
     if (Math.abs(scale - 1) > 0.01) {
       pts = pts.map((p) => ({ x: p.x * scale, z: p.z * scale }));
       length *= scale;
