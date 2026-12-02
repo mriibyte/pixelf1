@@ -10,6 +10,8 @@ export interface SurfaceInfo {
   /** true while the car is on the (drivable) pit lane concrete */
   onPitLane: boolean;
   lateral: number;
+  /** Signed road bank angle; positive rises toward the path's right edge. */
+  bankAngle: number;
   grip: number;
 }
 
@@ -43,6 +45,7 @@ export function makeSurfaceResolver(
         return {
           index: n.index,
           lateral: n.lateral,
+          bankAngle: path.bankAngleAt(n.index),
           onTrack: true,
           onKerb: false,
           onGravel: false,
@@ -59,6 +62,7 @@ export function makeSurfaceResolver(
       return {
         index: n.index,
         lateral: n.lateral,
+        bankAngle: path.bankAngleAt(n.index),
         onTrack,
         onKerb,
         onGravel,
