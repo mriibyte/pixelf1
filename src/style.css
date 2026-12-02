@@ -887,9 +887,8 @@ button.chip:hover {
 }
 
 .corner-bank {
-  --field-w: 154px;
-  --vsize: 22px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 1.5fr) auto;
   align-items: center;
   gap: 8px;
   padding: 10px 6px;
@@ -897,21 +896,24 @@ button.chip:hover {
   border: 1px solid rgba(80,150,255,0.15);
   border-radius: 14px;
   width: 100%;
+  min-width: 0;
   margin-top: 8px;
 }
 
 .corner-bank .field-label {
+  min-width: 0;
   font-size: 13px;
   color: #99ddff;
-  flex: 1;
   font-weight: 500;
   letter-spacing: 0.3px;
+  overflow-wrap: anywhere;
 }
 
 .corner-bank .range {
-  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
-
 .corner-bank b {
   font-size: 13px;
   color: #7fc8ff;
@@ -1854,6 +1856,18 @@ table.standings td.pts {
 }
 
 @media (max-width: 700px) {
+  .corner-bank {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .corner-bank .field-label {
+    grid-column: 1 / -1;
+  }
+  .corner-bank .range {
+    grid-column: 1;
+  }
+  .corner-bank b {
+    grid-column: 2;
+  }
   .ui-screen {
     padding: 10px;
   }
