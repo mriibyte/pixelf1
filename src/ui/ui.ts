@@ -975,7 +975,7 @@ export class UI {
       .map(
         (s) => `
         <tr class="${s.isPlayer ? 'me' : ''}">
-          <td class="pos">P${s.position}</td>
+          <td class="pos">P${s.position}${s.penalty > 0 && s.positionBeforePenalty !== undefined && s.positionBeforePenalty !== s.position ? `<small class="pos-change">WAS P${s.positionBeforePenalty}</small>` : ''}</td>
           <td><span class="dot" style="background:${this.teamColor(r, s)}"></span>${esc(s.name)}</td>
           <td class="team">${esc(s.team)}</td>
           <td>${s.laps}</td>
@@ -997,7 +997,7 @@ export class UI {
             <div class="hero-meta">
               <div class="hero-title">${esc(r.trackName).toUpperCase()}</div>
               <div class="hero-sub">${esc(player?.team ?? '')} · FASTEST LAP ${r.fastestLap ? `${esc(r.fastestLap.name)} ${formatTime(r.fastestLap.time)}` : '—'}</div>
-              ${player && player.penalty > 0 ? `<div class="hero-sub pen">TRACK LIMIT PENALTY +${player.penalty}S INCLUDED IN THE TOTAL TIME</div>` : ''}
+              ${player && player.penalty > 0 ? `<div class="hero-sub pen">TRACK LIMIT PENALTY +${player.penalty}S · ${player.positionBeforePenalty !== undefined && player.positionBeforePenalty !== player.position ? `POSITION REVISED P${player.positionBeforePenalty} → P${player.position}` : `FINAL POSITION P${player.position}`}</div>` : ''}
               ${o.roundInfo ? `<div class="hero-sub">ROUND ${o.roundInfo.round + 1} / ${o.roundInfo.total}</div>` : ''}
             </div>
           </div>
