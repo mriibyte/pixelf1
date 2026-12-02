@@ -622,14 +622,14 @@ export class UI {
           </label>
           <div class="draw-layout hidden" id="draw-layout">
             <div class="layout-head">
-              <span class="field-label">CORNERS & DRS · LAID OUT AUTOMATICALLY</span>
+              <span class="field-label">AUTO-NUMBERED CORNERS · SELECT ONE TO EDIT ITS BANKING</span>
               <b id="layout-len">0.00 KM</b>
             </div>
             <div class="corner-chips" id="corner-chips"></div>
             <div class="corner-bank">
-              <span class="field-label" id="corner-name">PICK A CORNER</span>
+              <span class="field-label" id="corner-name">SELECT A CORNER ABOVE</span>
               <input class="range" type="range" min="0" max="12" step="1" value="0" id="corner-bank" />
-              <b id="corner-bank-val">0°</b>
+              <b id="corner-bank-val">0° BANK</b>
             </div>
             <div class="drs-list" id="drs-list"></div>
           </div>
@@ -762,8 +762,8 @@ export class UI {
             .map(
               (c, i) =>
                 `<button class="corner-chip${i === selectedCorner ? ' active' : ''}" data-corner="${i}">` +
-                `<b>T${i + 1}</b>${UI.meterTag(c.radius)}` +
-                `<em>${UI.bankDeg(banking[i])}°</em></button>`,
+                `<b>T${i + 1}</b><span class="corner-radius">${Math.round(c.radius)} M</span>` +
+                `<em>BANK ${UI.bankDeg(banking[i])}°</em></button>`,
             )
             .join('')
         : '<div class="card-sub">NO CORNERS DETECTED</div>';
@@ -774,13 +774,13 @@ export class UI {
         });
       });
       if (corners[selectedCorner]) {
-        cornerNameEl.textContent = `T${selectedCorner + 1} · ${UI.meterTag(corners[selectedCorner].radius)} · ${corners[selectedCorner].dir > 0 ? 'RIGHT' : 'LEFT'}`;
+        cornerNameEl.textContent = `BANKING FOR T${selectedCorner + 1} · ${Math.round(corners[selectedCorner].radius)} M RADIUS · ${corners[selectedCorner].dir > 0 ? 'RIGHT' : 'LEFT'}`;
         bankEl.value = String(banking[selectedCorner] ?? 0);
-        bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner] ?? 0)}°`;
+        bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner] ?? 0)}° BANK`;
       } else {
         cornerNameEl.textContent = 'NO CORNERS DETECTED';
         bankEl.value = '';
-        bankValEl.textContent = '—';
+        bankValEl.textContent = 'NO BANK';
       }
     };
 
@@ -900,7 +900,7 @@ export class UI {
     bankEl.addEventListener('input', () => {
       if (!corners[selectedCorner]) return;
       banking[selectedCorner] = Number(bankEl.value);
-      bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner])}°`;
+      bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner])}° BANK`;
       if (built) {
         built.banking = banking.slice();
       }
