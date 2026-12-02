@@ -1402,7 +1402,7 @@ export class Race {
     const p = this.player;
     if (p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
     return {
-      trackId: this.trackName.toLowerCase().replace(/\\s+/g, '-'),
+      trackId: this.trackName.toLowerCase().replace(/\s+/g, '-'),
       trackName: this.trackName,
       mode: this.mode,
       difficulty: this.difficulty,
