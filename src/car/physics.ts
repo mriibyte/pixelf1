@@ -146,7 +146,9 @@ export class CarPhysics {
     // The bank rises toward the path's right edge, opposite the car-local
     // right axis when it is aligned with the racing line. Gravity therefore
     // contributes a signed inward/outward lateral acceleration here.
-    sr += 9.81 * Math.sin(surface.bankAngle) * dt;
+    if (surface.onTrack || surface.onKerb) {
+      sr += 9.81 * Math.sin(surface.bankAngle) * dt;
+    }
     sr *= Math.max(0, 1 - latGrip * dt);
     sr = THREE.MathUtils.clamp(sr, -30, 30);
 
