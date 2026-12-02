@@ -143,7 +143,7 @@ export class TrackPath {
       const outside = corner.dir > 0 ? -1 : 1;
       const slope = Math.tan((deg * Math.PI) / 180) * outside;
       const span = (corner.end - corner.start + res) % res;
-      const ramp = Math.max(2, Math.min(Math.round(18 / this.spacing), Math.floor(Math.max(4, span) / 3)));
+      const ramp = Math.max(2, Math.min(Math.round(30 / this.spacing), Math.floor(Math.max(6, span) / 2)));
       for (let k = -ramp; k <= span + ramp; k++) {
         const fade = Math.max(0, Math.min(1, (k + ramp) / ramp, (span + ramp - k) / ramp));
         const eased = fade * fade * (3 - 2 * fade);
