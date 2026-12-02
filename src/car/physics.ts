@@ -143,6 +143,10 @@ export class CarPhysics {
     // the car now slides and needs a lift, instead of sticking like a rail.
     const powerSlip = input.throttle > 0.6 && speedAbs < 34 ? 0.86 : 1;
     const latGrip = 3.9 * surface.grip * downforce * powerSlip * (handbrake ? 0.22 : 1);
+    // The bank rises toward the path's right edge, opposite the car-local
+    // right axis when it is aligned with the racing line. Gravity therefore
+    // contributes a signed inward/outward lateral acceleration here.
+    sr += 9.81 * Math.sin(surface.bankAngle) * dt;
     sr *= Math.max(0, 1 - latGrip * dt);
     sr = THREE.MathUtils.clamp(sr, -30, 30);
 
