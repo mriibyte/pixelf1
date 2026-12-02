@@ -1,11 +1,19 @@
 import type {
   Difficulty,
+  GraphicsSettings,
   Keybinds,
   LiveryConfig,
+  RaceRules,
   SavedTrack,
   TrackSettings,
 } from '../types';
-import { DEFAULT_KEYBINDS, DEFAULT_LIVERY, DEFAULT_SETTINGS } from '../types';
+import {
+  DEFAULT_GRAPHICS,
+  DEFAULT_KEYBINDS,
+  DEFAULT_LIVERY,
+  DEFAULT_RACE_RULES,
+  DEFAULT_SETTINGS,
+} from '../types';
 
 const KEYS = {
   tracks: 'apexf1.tracks.v1',
@@ -16,6 +24,8 @@ const KEYS = {
   settings: 'apexf1.settings.v1',
   difficulty: 'apexf1.difficulty.v1',
   keys: 'apexf1.keys.v1',
+  graphics: 'apexf1.graphics.v1',
+  rules: 'apexf1.rules.v1',
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -76,6 +86,22 @@ export function loadKeybinds(): Keybinds {
 
 export function saveKeybinds(k: Keybinds): void {
   write(KEYS.keys, k);
+}
+
+export function loadGraphics(): GraphicsSettings {
+  return { ...DEFAULT_GRAPHICS, ...read<Partial<GraphicsSettings>>(KEYS.graphics, {}) };
+}
+
+export function saveGraphics(g: GraphicsSettings): void {
+  write(KEYS.graphics, g);
+}
+
+export function loadRaceRules(): RaceRules {
+  return { ...DEFAULT_RACE_RULES, ...read<Partial<RaceRules>>(KEYS.rules, {}) };
+}
+
+export function saveRaceRules(r: RaceRules): void {
+  write(KEYS.rules, r);
 }
 
 export type BestMap = Record<string, number>;

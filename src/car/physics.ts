@@ -32,6 +32,8 @@ export class CarPhysics {
   boostActive = false;
   /** 0..1 slipstream strength, set by the race each step */
   draft = 0;
+  /** 0..1 dirty-air strength, set by the race each step */
+  dirtyAir = 0;
   readonly maxSpeed: number;
   readonly power: number;
 
@@ -49,6 +51,7 @@ export class CarPhysics {
     this.gear = 1;
     this.wallImpact = 0;
     this.draft = 0;
+    this.dirtyAir = 0;
   }
 
   step(input: DriveInput, surface: SurfaceInfo, dt: number): PhysicsEvents {
@@ -77,7 +80,9 @@ export class CarPhysics {
       Math.min(1, speedAbs / 0.8) *
       Math.min(1, 0.32 + speedAbs / 5) *
       (1 - 0.5 * Math.min(1, speedAbs / this.maxSpeed));
-    const downforce = 1 + Math.min(1.5, (speedAbs * speedAbs) / 4200);
+    // dirty air strips front downforce, so the car understeers in the wake
+    const downforce =
+      (1 + Math.min(1.5, (speedAbs * speedAbs) / 4200)) * (1 - 0.22 * this.dirtyAir);
     const turnRate =
       1.45 * authority * (0.85 + 0.15 * downforce) * (handbrake ? 1.45 : 1);
     this.yaw += this.steerSmooth * turnRate * dt * (sf < -0.4 ? -1 : 1);
@@ -160,7 +165,8 @@ export class CarPhysics {
     return (
       this.maxSpeed *
       (this.boostActive ? 1.13 : 1) *
-      (1 + 0.055 * this.draft)
+      (1 + 0.055 * this.draft) *
+      (1 - 0.02 * this.dirtyAir)
     );
   }
 

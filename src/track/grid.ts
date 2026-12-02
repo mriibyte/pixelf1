@@ -13,8 +13,10 @@ export function gridSlots(path: TrackPath, count = 10): GridSlot[] {
   for (let k = 0; k < count; k++) {
     const row = Math.floor(k / 2);
     const col = k % 2;
-    const back = 9 + row * 8.5;
-    const lateral = col === 0 ? -3.1 : 3.1;
+    // generous rows: 11 m between cars keeps the pack from concertinaing into
+    // the car in front the instant the lights go out
+    const back = 11 + row * 11;
+    const lateral = col === 0 ? -3.2 : 3.2;
     const dist = ((path.length - back) % path.length + path.length) % path.length;
     const index = path.wrap(Math.round(dist / path.spacing));
     const s = path.sample(index);

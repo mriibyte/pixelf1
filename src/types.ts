@@ -8,6 +8,23 @@ import type { TyreCompound } from './car/tyres';
 export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
 export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
 export type Difficulty = 'rookie' | 'pro' | 'ace';
+export type ResId = '320x180' | '426x240' | '640x360';
+
+export interface GraphicsSettings {
+  res: ResId;
+  crt: boolean;
+}
+
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '426x240', crt: true };
+
+export interface RaceRules {
+  /** award time penalties for running wide / cutting the circuit */
+  penalties: boolean;
+  /** car-to-car collision response */
+  collisions: boolean;
+}
+
+export const DEFAULT_RACE_RULES: RaceRules = { penalties: true, collisions: true };
 export type PatternId = 'stripes' | 'swoop' | 'twotone' | 'block';
 
 export interface TrackDef {

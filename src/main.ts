@@ -1,5 +1,15 @@
 import './style.css';
-import type { Difficulty, GameMode, Keybinds, LiveryConfig, SavedTrack, TrackDef, TrackSettings } from './types';
+import type {
+  Difficulty,
+  GameMode,
+  GraphicsSettings,
+  Keybinds,
+  LiveryConfig,
+  RaceRules,
+  SavedTrack,
+  TrackDef,
+  TrackSettings,
+} from './types';
 import { DIFFICULTY_LABEL, THEME_LABEL } from './types';
 import { PixelRenderer } from './core/renderer';
 import { getAudio } from './core/audio';
@@ -13,13 +23,17 @@ import {
   loadBest,
   loadDifficulty,
   loadGhost,
+  loadGraphics,
   loadKeybinds,
   loadLivery,
+  loadRaceRules,
   loadSavedTracks,
   loadSettings,
   saveDifficulty,
+  saveGraphics,
   saveKeybinds,
   saveLivery,
+  saveRaceRules,
   saveSavedTracks,
   saveSettings,
 } from './core/storage';
@@ -46,6 +60,8 @@ class App {
   private race: Race | null = null;
   private livery: LiveryConfig;
   private settings: TrackSettings;
+  private graphics: GraphicsSettings;
+  private raceRules: RaceRules;
   private difficulty: Difficulty;
   private keybinds: Keybinds;
   private controlsOpen = false;
@@ -65,13 +81,16 @@ class App {
     const hudRoot = document.querySelector<HTMLElement>('#hud');
     if (!canvas || !uiRoot || !hudRoot) throw new Error('Missing DOM roots');
 
-    this.renderer = new PixelRenderer(canvas);
+    this.graphics = loadGraphics();
+    this.renderer = new PixelRenderer(canvas, this.graphics.res);
+    this.applyCrt();
     this.ui = new UI(uiRoot);
     this.hud = new Hud(hudRoot);
     this.input.attach();
 
     this.livery = loadLivery();
     this.settings = loadSettings();
+    this.raceRules = loadRaceRules();
     this.difficulty = loadDifficulty();
     this.keybinds = loadKeybinds();
     this.input.setKeybinds(this.keybinds);
@@ -126,8 +145,32 @@ class App {
     this.race?.setAspect(a);
   }
 
+  private applyCrt(): void {
+    document.querySelector('#scanlines')?.classList.toggle('hidden', !this.graphics.crt);
+  }
+
+  private showSettings(): void {
+    this.disposeRace();
+    this.ui.settings({
+      graphics: this.graphics,
+      onChange: (g) => {
+        const resChanged = g.res !== this.graphics.res;
+        this.graphics = g;
+        saveGraphics(g);
+        if (resChanged) {
+          this.renderer.setResolution(g.res);
+          this.updateAspect();
+        }
+        this.applyCrt();
+      },
+      onBack: () => this.showHome(),
+    });
+  }
+
   private cycleResolution(): void {
     const name = this.renderer.cycleResolution();
+    this.graphics = { ...this.graphics, res: name };
+    saveGraphics(this.graphics);
     this.updateAspect();
     const msg = `RENDER ${name} PX`;
     if (this.race) this.hud.toast(msg);
@@ -169,17 +212,13 @@ class App {
     this.ui.home({
       livery: this.livery,
       savedCount: this.savedTracks.length,
-      resolution: this.renderer.resolutionName,
       onRace: () => this.startRace(this.selectedTrack, 'quick'),
       onCircuits: () => this.showTracks('quick'),
       onTime: () => this.showTracks('time'),
       onChamp: () => this.openChampionship(),
       onGarage: () => this.showGarage('home'),
       onDraw: () => this.showDraw(),
-      onResolution: () => {
-        this.cycleResolution();
-        this.showHome();
-      },
+      onSettings: () => this.showSettings(),
     });
   }
 
@@ -255,6 +294,8 @@ class App {
       difficulty: this.difficulty,
       ghostFrames: ghost,
       ghostTimeMs: loadBest(track.name),
+      penalties: this.raceRules.penalties,
+      collisions: this.raceRules.collisions,
       onFinish: (result) => this.onRaceFinish(result),
     });
     this.race.setAspect(this.renderer.width / this.renderer.height);
@@ -347,6 +388,18 @@ class App {
   private showPause(): void {
     if (!this.race) return;
     this.ui.pause({
+      penalties: this.raceRules.penalties,
+      collisions: this.raceRules.collisions,
+      onPenalties: (on) => {
+        this.raceRules = { ...this.raceRules, penalties: on };
+        saveRaceRules(this.raceRules);
+        this.race?.setPenalties(on);
+      },
+      onCollisions: (on) => {
+        this.raceRules = { ...this.raceRules, collisions: on };
+        saveRaceRules(this.raceRules);
+        this.race?.setCollisions(on);
+      },
       onResume: () => this.togglePause(),
       onControls: () => this.showControls('pause'),
       onRestart: () => this.startRace(this.setupTrack, this.setupMode),

@@ -11,11 +11,13 @@ export interface AIWorld {
   lateral: number;
   progress: number;
   playerProgress: number;
-  cars: Array<{ progress: number; lateral: number }>;
+  cars: Array<{ progress: number; lateral: number; speed: number }>;
   /** grip multiplier of the tyres fitted, so worn rubber costs lap time */
   grip?: number;
   /** scripted pit-lane line and speed cap, when the driver is pitting */
   pit?: AIPitTarget | null;
+  /** standing start: hold station and stay flat instead of lifting for traffic */
+  launch?: boolean;
 }
 
 export interface AIPitTarget {
@@ -40,7 +42,7 @@ export function aiSkill(difficulty: Difficulty): number {
 }
 
 export class AIDriver {
-  private offset = 0;
+  private offset: number;
   private phase = Math.random() * Math.PI * 2;
   private formPhase = Math.random() * Math.PI * 2;
   private formRate = 0.05 + Math.random() * 0.08;
@@ -48,9 +50,15 @@ export class AIDriver {
   readonly skill: number;
   /** personal pace, so the field spreads instead of running as one block */
   readonly pace: number;
+  /** stable id used to break ties, so two cars never dodge the same way */
+  readonly seed: number;
 
-  constructor(skill: number, seed = 0) {
+  constructor(skill: number, seed = 0, startOffset = 0) {
     this.skill = skill;
+    this.seed = seed;
+    // start on the car's grid slot, not on the centre line: otherwise every
+    // car pulls across at lights out and the rows drive into each other
+    this.offset = startOffset;
     this.pace = 0.945 + (seed % 7) * 0.011 + Math.random() * 0.02;
   }
 
@@ -62,26 +70,71 @@ export class AIDriver {
     this.phase += dt * (1.3 + this.skill);
     this.clock += dt;
 
-    // racing line: hug the inside of the upcoming corner
-    const aheadCurv = path.sample(idx + Math.round(14 / path.spacing)).curvature;
-    let offsetTarget = THREE.MathUtils.clamp(aheadCurv * 320, -hw + 2.6, hw - 2.6);
+    // off the line nobody lifts or changes lane: lifting for the car ahead
+    // here made the pack concertina and the player drove into the back of it
+    const launch = w.launch === true;
 
-    // overtaking: move around a slower car just ahead
+    // racing line: hug the inside of the upcoming corner. On the launch the
+    // car just holds its grid line until the field is rolling.
+    const aheadCurv = path.sample(idx + Math.round(14 / path.spacing)).curvature;
+    let offsetTarget = launch
+      ? THREE.MathUtils.clamp(w.lateral, -hw + 2.2, hw - 2.2)
+      : THREE.MathUtils.clamp(aheadCurv * 320, -hw + 2.6, hw - 2.6);
+
+    // --- traffic: keep a real gap instead of piling into the car ahead ---
     const aggro = DIFFICULTY_AGGRO[difficulty];
-    if (aggro > 0.6) {
-      for (const other of w.cars) {
-        const gapMeters =
-          (other.progress - w.progress) * path.length;
-        if (gapMeters > 1 && gapMeters < 24 && Math.abs(other.lateral - w.lateral) < 3.2) {
-          const side = other.lateral >= 0 ? -1 : 1;
-          offsetTarget = THREE.MathUtils.clamp(
-            other.lateral + side * (4.2 / aggro),
-            -hw + 2.4,
-            hw - 2.4,
-          );
+    const traffic: Array<{ gap: number; lat: number; speed: number }> = [];
+    for (const other of w.cars) {
+      const gap = (other.progress - w.progress) * path.length;
+      if (gap > -9 && gap < 34) {
+        traffic.push({ gap, lat: other.lateral, speed: other.speed });
+      }
+    }
+    let lead: { gap: number; lat: number; speed: number } | null = null;
+    for (const t of traffic) {
+      if (t.gap < 0.4) continue;
+      if (!lead || t.gap < lead.gap) lead = t;
+    }
+
+    // overtaking: pull out around a slower car, but only onto a clear side
+    if (!launch && lead && Math.abs(lead.lat - w.lateral) < 3 && speed > lead.speed + 0.5) {
+      const prefer =
+        Math.abs(lead.lat) > 0.6 ? (lead.lat > 0 ? -1 : 1) : this.seed % 2 === 0 ? -1 : 1;
+      for (const sign of [prefer, -prefer]) {
+        const cand = THREE.MathUtils.clamp(
+          lead.lat + sign * (4.4 + (1 - aggro) * 2),
+          -hw + 2.2,
+          hw - 2.2,
+        );
+        if (Math.abs(cand - lead.lat) < 3.4) continue;
+        const blocked = traffic.some(
+          (t) => Math.abs(t.lat - cand) < 2.8 && t.gap > -6 && t.gap < 15,
+        );
+        if (!blocked) {
+          offsetTarget = cand;
           break;
         }
       }
+    }
+
+    // hold a lane: never aim straight at a car running alongside
+    for (const t of traffic) {
+      if (launch) break;
+      if (Math.abs(t.gap) > 5.5) continue;
+      if (Math.abs(t.lat - offsetTarget) > 2.4) continue;
+      const dir =
+        Math.abs(t.lat - offsetTarget) > 0.4
+          ? t.lat > offsetTarget
+            ? -1
+            : 1
+          : this.seed % 2 === 0
+            ? -1
+            : 1;
+      offsetTarget = THREE.MathUtils.clamp(
+        t.lat + dir * 3.6,
+        -hw + 2.2,
+        hw - 2.2,
+      );
     }
     const pit = w.pit ?? null;
     if (pit?.offset !== undefined) offsetTarget = pit.offset;
@@ -95,7 +148,9 @@ export class AIDriver {
       const s = path.sample(idx + Math.round((k * 8) / path.spacing));
       maxCurv = Math.max(maxCurv, Math.abs(s.curvature));
     }
-    const cornerAccel = 25 + this.skill * 17;
+    // dirty air costs front downforce, so the driver must slow for corners
+    const cornerAccel =
+      (25 + this.skill * 17) * (1 - 0.16 * phys.dirtyAir);
     // corner speed falls with tyre grip, so compounds and wear change lap time
     let targetSpeed =
       maxCurv > 1e-5 ? Math.sqrt((cornerAccel * (w.grip ?? 1)) / maxCurv) : 1e4;
@@ -111,6 +166,22 @@ export class AIDriver {
     targetSpeed *= 1 + THREE.MathUtils.clamp(gap * 1.6, -0.04, 0.05);
     targetSpeed *= 1 + 0.045 * phys.draft;
     if (pit) targetSpeed = Math.min(targetSpeed, pit.targetSpeed);
+
+    // following: match the car ahead rather than driving through it. Only
+    // while still lined up behind it, so a completed pass is not braked.
+    if (lead && !pit && !launch) {
+      const latDiff = Math.abs(lead.lat - this.offset);
+      if (latDiff < 2.7) {
+        const follow = 6 + speed * 0.16 + (1 - this.skill) * 5;
+        if (lead.gap < follow) {
+          const close = 1 - lead.gap / follow;
+          targetSpeed = Math.min(
+            targetSpeed,
+            Math.max(4, lead.speed * (1 - 0.08 - close * 0.22)),
+          );
+        }
+      }
+    }
 
     // following the pit line: aim close in, so the car actually crosses over
     // instead of drifting out over a hundred metres

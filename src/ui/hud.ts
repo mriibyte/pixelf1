@@ -17,6 +17,8 @@ export interface TimingRow {
   bestLap: number | null;
   tyre: TyreCompound;
   stops: number;
+  /** track-limit time penalty, in seconds */
+  penalty: number;
 }
 
 function escapeHtml(s: string): string {
@@ -37,6 +39,10 @@ export interface HudState {
   gear: number;
   ers: number;
   boostActive: boolean;
+  /** 0..1 slipstream strength */
+  tow: number;
+  /** 0..1 dirty-air wake strength */
+  dirtyAir: number;
   tyre: TyreSpec;
   nextTyre: TyreSpec;
   tyreWear: number;
@@ -57,6 +63,14 @@ export interface HudState {
   lightsOn: number;
   phase: 'countdown' | 'racing' | 'finished';
   offTrack: boolean;
+  /** seconds of track-limit penalties collected so far */
+  penalty: number;
+  limitsWarning: boolean;
+  flag: 'none' | 'yellow' | 'red';
+  /** 1..3 while a yellow flag is out */
+  flagSector: number;
+  /** seconds left of a red-flag stoppage */
+  redCountdown: number;
   wrongWay: boolean;
   sectors: Array<number | null>;
   cars: MiniCar[];
@@ -112,6 +126,8 @@ export class Hud {
       </div>
       <div class="hud-mid">
         <div class="warning hidden" id="h-warning">WRONG WAY</div>
+        <div class="warning limits hidden" id="h-limits">TRACK LIMITS</div>
+        <div class="flag-banner hidden" id="h-flag"></div>
         <div class="countdown hidden" id="h-countdown"></div>
         <div class="startlights" id="h-lights"></div>
         <div class="pitbanner hidden" id="h-pit"></div>
@@ -153,16 +169,25 @@ export class Hud {
         <div class="tower-head"><span>TIMING</span><span class="tower-live">LIVE · 2 S</span></div>
         <div class="tower-rows" id="h-tower-rows"></div>
       </div>
+      <div class="hud-air" id="h-air">
+        <span class="air-lbl" id="h-air-label">CLEAN AIR</span>
+        <div class="airbar">
+          <i class="air-dirty" id="h-air-dirty"></i>
+          <span class="air-zero"></span>
+          <i class="air-tow" id="h-air-tow"></i>
+        </div>
+      </div>
       <div class="hud-help" id="h-help"></div>
       <div class="toast hidden" id="h-toast"></div>
     `;
 
     const ids = [
       'h-pos', 'h-total', 'h-lap', 'h-time', 'h-best', 'h-sectors', 'h-mode', 'h-track',
-      'h-extra', 'h-warning', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
+      'h-extra', 'h-warning', 'h-limits', 'h-flag', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
       'h-tyre', 'h-tyrewear', 'h-tyrenext', 'h-pit', 'h-toast', 'h-help',
       'h-pitbox', 'h-pit-box', 'h-pit-dist', 'h-pit-tyres', 'h-pit-hint',
       'h-tower', 'h-tower-rows',
+      'h-air', 'h-air-label', 'h-air-tow', 'h-air-dirty',
     ];
     for (const id of ids) {
       const el = this.root.querySelector<HTMLElement>(`#${id}`);
@@ -322,18 +347,16 @@ export class Hud {
                 r.position === 1
                   ? 'LEADER'
                   : r.lapped
-                    ? `+${r.lapped} LAP`
+                    ? `+${r.lapped}L`
                     : r.gap != null
                       ? `+${formatGap(r.gap)}`
                       : '—';
-              const lap = formatTime(r.lastLap ?? r.bestLap);
+              const pen = r.penalty > 0 ? `<em class="tower-pen">+${r.penalty}</em>` : '';
               return (
                 `<div class="tower-row${r.isPlayer ? ' me' : ''}">` +
                 `<span class="tower-pos">P${r.position}</span>` +
-                `<span class="tower-num">${escapeHtml(r.number)}</span>` +
-                `<span class="tower-name">${escapeHtml(r.name)}</span>` +
+                `<span class="tower-name">${escapeHtml(r.name)}${pen}</span>` +
                 `<span class="tower-gap">${gap}</span>` +
-                `<span class="tower-lap">${lap}</span>` +
                 `<span class="tower-tyre" style="color:${spec.color}">${spec.short}</span>` +
                 `</div>`
               );
@@ -345,6 +368,47 @@ export class Hud {
 
     const warn = this.els['h-warning'];
     if (warn) warn.classList.toggle('hidden', !s.wrongWay);
+    const limits = this.els['h-limits'];
+    if (limits) limits.classList.toggle('hidden', !s.limitsWarning);
+
+    const flag = this.els['h-flag'];
+    if (flag) {
+      flag.classList.toggle('hidden', s.flag === 'none');
+      flag.classList.toggle('yellow', s.flag === 'yellow');
+      flag.classList.toggle('red', s.flag === 'red');
+      const label =
+        s.flag === 'red'
+          ? `RED FLAG · ${Math.ceil(s.redCountdown)}`
+          : s.flag === 'yellow'
+            ? `YELLOW · SECTOR ${s.flagSector}`
+            : '';
+      if (flag.textContent !== label) flag.textContent = label;
+    }
+
+    const air = this.els['h-air'];
+    if (air) {
+      const tow = Math.max(0, Math.min(1, s.tow));
+      const dirty = Math.max(0, Math.min(1, s.dirtyAir));
+      const towEl = this.els['h-air-tow'];
+      const dirtyEl = this.els['h-air-dirty'];
+      if (towEl) towEl.style.width = `${Math.round(tow * 50)}%`;
+      if (dirtyEl) dirtyEl.style.width = `${Math.round(dirty * 50)}%`;
+      air.classList.toggle('active', Math.max(tow, dirty) > 0.06);
+      air.classList.toggle('tow', tow > dirty + 0.06);
+      air.classList.toggle('dirty', dirty > tow + 0.06);
+      const label = this.els['h-air-label'];
+      if (label) {
+        const text =
+          dirty > tow + 0.06
+            ? `DIRTY AIR ${Math.round(dirty * 100)}%`
+            : tow > dirty + 0.06
+              ? `SLIPSTREAM ${Math.round(tow * 100)}%`
+              : tow > 0.06
+                ? 'IN THE WAKE'
+                : 'CLEAN AIR';
+        if (label.textContent !== text) label.textContent = text;
+      }
+    }
 
     const cd = this.els['h-countdown'];
     if (cd) {
@@ -369,7 +433,13 @@ export class Hud {
     });
 
     const er = this.els['h-extra'];
-    if (er) er.textContent = s.offTrack ? 'OFF TRACK' : s.message || this.extraBase;
+    if (er) {
+      er.textContent = s.offTrack
+        ? 'OFF TRACK'
+        : s.penalty > 0
+          ? `PENALTY +${s.penalty}S`
+          : s.message || this.extraBase;
+    }
 
     this.minimap.draw(s.cars);
   }
