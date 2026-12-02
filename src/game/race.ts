@@ -681,9 +681,16 @@ export class Race {
       else car.wrongWay = Math.max(0, car.wrongWay - dt * 3);
       car.visX = car.phys.pos.x;
       car.visZ = car.phys.pos.z;
-      car.visY += (s.pos.y - car.visY) * Math.min(1, dt * 16);
+      // Place the car on the same banked cross-section used by the asphalt.
+      // Resolve its current lateral position after movement so it cannot sink
+      // through the raised edge or hover when crossing the cambered surface.
+      const visualNear = this.path.nearest(car.phys.pos, car.index);
+      const visualSample = this.path.sample(visualNear.index);
+      const roadY = visualSample.pos.y + this.path.bankHeight(visualNear.index, visualNear.lateral);
+      car.visY += (roadY - car.visY) * Math.min(1, dt * 20);
       car.visual.group.position.set(car.visX, car.visY, car.visZ);
-      car.visual.group.rotation.y = car.phys.yaw;
+      car.visual.group.rotation.order = 'YXZ';
+      car.visual.group.rotation.set(0, car.phys.yaw, -this.path.bankAngleAt(visualNear.index));
       const spin = car.phys.wheelDistance / 0.37;
       for (const w of car.visual.wheelSpins) w.rotation.x = spin;
       for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
