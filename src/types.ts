@@ -96,7 +96,7 @@ export const DEFAULT_LIVERY: LiveryConfig = {
 };
 
 export const DEFAULT_SETTINGS: TrackSettings = {
-  width: 14,
+  width: 18,
   kerb: 'redwhite',
   laps: 3,
   theme: 'daylight',
