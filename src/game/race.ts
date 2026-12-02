@@ -1362,26 +1362,37 @@ export class Race {
   }
 
   private buildResult(): RaceResult {
-    this.updatePositions();
-    const standings: RaceStanding[] = [...this.cars]
-      .sort((a, b) => a.position - b.position)
-      .map((c) => ({
-        name: c.name,
-        team: c.team,
-        number: c.number,
-        isPlayer: c.isPlayer,
-        position: c.position,
-        laps: Math.max(0, c.crossings - 1),
-        bestLap: c.bestLap,
-        totalTime: c.retired
-          ? null
-          : c.finished
-            ? c.finishTime
-            : this.projectFinish(c) + c.penalty,
-        finished: c.finished && !c.retired,
-        penalty: c.penalty,
-        retired: c.retired,
-      }));
+    // Final classification is based on penalty-adjusted elapsed time, not the
+    // live on-track order. This matters when a time penalty drops a driver
+    // behind another car, including cars that are still completing the race.
+    const classification = this.cars
+      .map((car) => ({
+        car,
+        totalTime: car.retired
+          ? Number.POSITIVE_INFINITY
+          : car.finished
+            ? car.finishTime
+            : this.projectFinish(car) + car.penalty,
+      }))
+      .sort((a, b) => {
+        if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
+        if (a.totalTime !== b.totalTime) return a.totalTime - b.totalTime;
+        return b.car.progress - a.car.progress;
+      });
+
+    const standings: RaceStanding[] = classification.map(({ car, totalTime }, index) => ({
+      name: car.name,
+      team: car.team,
+      number: car.number,
+      isPlayer: car.isPlayer,
+      position: index + 1,
+      laps: Math.max(0, car.crossings - 1),
+      bestLap: car.bestLap,
+      totalTime: car.retired ? null : totalTime,
+      finished: car.finished && !car.retired,
+      penalty: car.penalty,
+      retired: car.retired,
+    }));
     let fastest: { name: string; time: number } | null = null;
     for (const c of this.cars) {
       if (c.bestLap && (!fastest || c.bestLap < fastest.time)) {
@@ -1391,7 +1402,7 @@ export class Race {
     const p = this.player;
     if (p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
     return {
-      trackId: this.trackName.toLowerCase().replace(/\s+/g, '-'),
+      trackId: this.trackName.toLowerCase().replace(/\\s+/g, '-'),
       trackName: this.trackName,
       mode: this.mode,
       difficulty: this.difficulty,
