@@ -654,6 +654,7 @@ export class UI {
     let built: TrackDef | null = null;
     let banking: number[] = [];
     let corners: CornerInfo[] = [];
+    let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
     let selectedCorner = 0;
 
     const layoutEl = this.root.querySelector<HTMLElement>('#draw-layout')!;
@@ -686,6 +687,7 @@ export class UI {
       built = null;
       banking = [];
       corners = [];
+      cornerMarkerPoints = [];
       layoutEl.classList.add('hidden');
       saveBtn.classList.add('hidden');
       buildBtn.classList.remove('hidden');
@@ -748,6 +750,27 @@ export class UI {
         g.fillStyle = '#ff3d81';
         g.fillRect(first.x - 4, first.y - 4, 8, 8);
       }
+
+      // Number each detected corner directly on the drawing. These markers
+      // use the same apex samples and order as the selectable T1/T2/T3 chips.
+      if (!drawing && cornerMarkerPoints.length) {
+        cornerMarkerPoints.forEach((corner, i) => {
+          const x = ((corner.x + 1) / 2) * w;
+          const y = ((corner.z + 1) / 2) * h;
+          g.beginPath();
+          g.arc(x, y, 14, 0, Math.PI * 2);
+          g.fillStyle = i === selectedCorner ? '#ff3d81' : '#101a2c';
+          g.fill();
+          g.lineWidth = 2;
+          g.strokeStyle = '#ffffff';
+          g.stroke();
+          g.fillStyle = '#ffffff';
+          g.font = 'bold 13px monospace';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(String(i + 1), x, y + 0.5);
+        });
+      }
     };
 
     // handlers (merged from the broken draw-screen rewrite)
@@ -782,6 +805,7 @@ export class UI {
         bankEl.value = '';
         bankValEl.textContent = '—';
       }
+      paint();
     };
 
     const renderLayout = (path: TrackPath): void => {
@@ -800,6 +824,10 @@ export class UI {
       if (force) {
         const path = new TrackPath(res.def.points, 7, 0.55);
         corners = path.corners;
+        cornerMarkerPoints = corners.map((corner) => ({
+          x: path.samples[corner.apex].pos.x,
+          z: path.samples[corner.apex].pos.z,
+        }));
         if (banking.length !== corners.length) banking = corners.map((c) => autoBankFor(c.radius));
         renderLayoutImpl(path);
       }
@@ -873,6 +901,10 @@ export class UI {
       previous = banking;
       const path = new TrackPath(def.points, 7, def.elevation);
       corners = path.corners;
+      cornerMarkerPoints = corners.map((corner) => ({
+        x: path.samples[corner.apex].pos.x,
+        z: path.samples[corner.apex].pos.z,
+      }));
       banking = corners.map((c, i) => previous[i] ?? autoBankFor(c.radius));
       def.banking = banking.slice();
       built = def;
