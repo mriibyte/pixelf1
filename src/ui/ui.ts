@@ -713,6 +713,9 @@ export class UI {
       banking = [];
       corners = [];
       cornerMarkerPoints = [];
+      activePath = null;
+      selectedCorner = -1;
+      cornerPanelEl.classList.add('hidden');
       layoutEl.classList.add('hidden');
       saveBtn.classList.add('hidden');
       buildBtn.classList.remove('hidden');
