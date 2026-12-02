@@ -301,6 +301,26 @@ export class TrackPath {
   }
 }
 
+/** Distance to the nearest non-adjacent part of the lap at every sample. */
+export function lateralClearance(path: TrackPath): Float32Array {
+  const n = path.count;
+  const skip = Math.max(10, Math.round(26 / path.spacing));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = path.samples[i].pos;
+    let best = Infinity;
+    for (let j = 0; j < n; j++) {
+      const gap = Math.abs(i - j);
+      if (Math.min(gap, n - gap) < skip) continue;
+      const b = path.samples[j].pos;
+      const dist = Math.hypot(a.x - b.x, a.z - b.z);
+      if (dist < best) best = dist;
+    }
+    out[i] = best;
+  }
+  return out;
+}
+
 /** Average of the signed curvature over a small window, to ignore pixel noise. */
 function smoothCurvature(samples: PathSample[]): Float32Array {
   const n = samples.length;
