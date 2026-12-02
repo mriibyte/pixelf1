@@ -785,8 +785,8 @@ export class UI {
             .map(
               (c, i) =>
                 `<button class="corner-chip${i === selectedCorner ? ' active' : ''}" data-corner="${i}">` +
-                `<b>T${i + 1}</b>${UI.meterTag(c.radius)}` +
-                `<em>${UI.bankDeg(banking[i])}°</em></button>`,
+                `<b>T${i + 1}</b><span class="corner-radius">R ${UI.meterTag(c.radius)}</span>` +
+                `<em>${UI.bankDeg(banking[i])}° BANK</em></button>`,
             )
             .join('')
         : '<div class="card-sub">NO CORNERS DETECTED</div>';
@@ -797,7 +797,7 @@ export class UI {
         });
       });
       if (corners[selectedCorner]) {
-        cornerNameEl.textContent = `T${selectedCorner + 1} · ${UI.meterTag(corners[selectedCorner].radius)} · ${corners[selectedCorner].dir > 0 ? 'RIGHT' : 'LEFT'}`;
+        cornerNameEl.textContent = `CORNER T${selectedCorner + 1} · ${corners[selectedCorner].dir > 0 ? 'RIGHT' : 'LEFT'} · R ${UI.meterTag(corners[selectedCorner].radius)}`;
         bankEl.value = String(banking[selectedCorner] ?? 0);
         bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner] ?? 0)}°`;
       } else {
@@ -1245,7 +1245,9 @@ export class UI {
     return `${m / 1000}`.padStart(4, '0').slice(0, 4) + ' KM';
   }
   static meterTag(m: number): string {
-    return `<span>${Math.round(m)} M</span>`;
+    // This helper is also used in textContent labels, so it must return text,
+    // never an HTML fragment.
+    return `${Math.round(m)} M`;
   }
   static bankDeg(v: number): string {
     return v.toFixed(v % 1 ? 1 : 0);
