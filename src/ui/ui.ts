@@ -657,6 +657,30 @@ export class UI {
     let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
     let selectedCorner = 0;
 
+    // TrackPath works in metres (roughly a 400 m drawing extent), while the
+    // editor canvas uses the original pointer coordinates in [-1, 1].
+    // Convert the apexes back into the drawing's coordinate space.
+    const updateCornerMarkers = (path: TrackPath): void => {
+      if (!pts.length || !corners.length) {
+        cornerMarkerPoints = [];
+        return;
+      }
+      const drawMinX = Math.min(...pts.map((p) => p.x));
+      const drawMaxX = Math.max(...pts.map((p) => p.x));
+      const drawMinZ = Math.min(...pts.map((p) => p.z));
+      const drawMaxZ = Math.max(...pts.map((p) => p.z));
+      const bounds = path.bounds();
+      const worldWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
+      const worldDepth = Math.max(1e-6, bounds.maxZ - bounds.minZ);
+      cornerMarkerPoints = corners.map((corner) => {
+        const apex = path.samples[corner.apex].pos;
+        return {
+          x: drawMinX + ((apex.x - bounds.minX) / worldWidth) * (drawMaxX - drawMinX),
+          z: drawMinZ + ((apex.z - bounds.minZ) / worldDepth) * (drawMaxZ - drawMinZ),
+        };
+      });
+    };
+
     const layoutEl = this.root.querySelector<HTMLElement>('#draw-layout')!;
     const chipsEl = this.root.querySelector<HTMLElement>('#corner-chips')!;
     const cornerNameEl = this.root.querySelector<HTMLElement>('#corner-name')!;
@@ -824,10 +848,7 @@ export class UI {
       if (force) {
         const path = new TrackPath(res.def.points, 7, 0.55);
         corners = path.corners;
-        cornerMarkerPoints = corners.map((corner) => ({
-          x: path.samples[corner.apex].pos.x,
-          z: path.samples[corner.apex].pos.z,
-        }));
+        updateCornerMarkers(path);
         if (banking.length !== corners.length) banking = corners.map((c) => autoBankFor(c.radius));
         renderLayoutImpl(path);
       }
@@ -901,10 +922,7 @@ export class UI {
       previous = banking;
       const path = new TrackPath(def.points, 7, def.elevation);
       corners = path.corners;
-      cornerMarkerPoints = corners.map((corner) => ({
-        x: path.samples[corner.apex].pos.x,
-        z: path.samples[corner.apex].pos.z,
-      }));
+      updateCornerMarkers(path);
       banking = corners.map((c, i) => previous[i] ?? autoBankFor(c.radius));
       def.banking = banking.slice();
       built = def;
