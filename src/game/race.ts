@@ -98,6 +98,8 @@ export interface RaceStanding {
   number: string;
   isPlayer: boolean;
   position: number;
+  /** Position the driver would have held before time penalties were applied. */
+  positionBeforePenalty?: number;
   laps: number;
   bestLap: number | null;
   totalTime: number | null;
@@ -1380,12 +1382,24 @@ export class Race {
         return b.car.progress - a.car.progress;
       });
 
+    const prePenaltyPositions = new Map(
+      [...classification]
+        .sort((a, b) => {
+          if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
+          const aTime = a.totalTime - a.car.penalty;
+          const bTime = b.totalTime - b.car.penalty;
+          if (aTime !== bTime) return aTime - bTime;
+          return b.car.progress - a.car.progress;
+        })
+        .map(({ car }, index) => [car, index + 1] as const),
+    );
     const standings: RaceStanding[] = classification.map(({ car, totalTime }, index) => ({
       name: car.name,
       team: car.team,
       number: car.number,
       isPlayer: car.isPlayer,
       position: index + 1,
+      positionBeforePenalty: prePenaltyPositions.get(car) ?? index + 1,
       laps: Math.max(0, car.crossings - 1),
       bestLap: car.bestLap,
       totalTime: car.retired ? null : totalTime,
