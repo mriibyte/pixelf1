@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TrackDef, TrackSettings } from '../types';
-import { TrackPath, type PathSample } from './path';
+import { TrackPath, lateralClearance, type PathSample } from './path';
 import { gridSlots } from './grid';
 import {
   PIT_BAYS,
@@ -92,30 +92,6 @@ function buildStrip(seq: PathSample[], plan: StripPlan): THREE.BufferGeometry {
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
-}
-
-/**
- * How far the lap is from the nearest other part of itself at each sample.
- * Scenery offsets are clamped to this so barriers, gravel and supports cannot
- * run across the road where the circuit doubles back on itself.
- */
-function lateralClearance(path: TrackPath): Float32Array {
-  const n = path.count;
-  const skip = Math.max(10, Math.round(26 / path.spacing));
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = path.samples[i].pos;
-    let best = Infinity;
-    for (let j = 0; j < n; j++) {
-      const gap = Math.abs(i - j);
-      if (Math.min(gap, n - gap) < skip) continue;
-      const b = path.samples[j].pos;
-      const dist = Math.hypot(a.x - b.x, a.z - b.z);
-      if (dist < best) best = dist;
-    }
-    out[i] = best;
-  }
-  return out;
 }
 
 function rangeSamples(path: TrackPath, from: number, to: number): PathSample[] {
