@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TrackDef, TrackSettings } from '../types';
-import { TrackPath, autoBankFor, type PathSample } from './path';
+import { TrackPath, type PathSample } from './path';
 import { gridSlots } from './grid';
 import {
   PIT_BAYS,
