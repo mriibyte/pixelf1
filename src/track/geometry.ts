@@ -784,14 +784,22 @@ export function buildCircuit(
       // Check the entire stand frontage, not just its centre. The old single
       // point test could miss a crossing beneath either end of a long stand.
       let frontageClear = true;
-      const samples = Math.max(5, Math.ceil(length / 7));
-      for (let j = 0; j <= samples; j++) {
-        const along = (j / samples - 0.5) * length;
-        const fx = px + s.tangent.x * along;
-        const fz = pz + s.tangent.z * along;
-        if (minDistanceToTrack(path, fx, fz) < hw + 9) {
-          frontageClear = false;
-          break;
+      const alongSamples = Math.max(7, Math.ceil(length / 5));
+      const standDepth = tiers * 1.7 + 1.5;
+      const depthSamples = Math.max(3, Math.ceil(standDepth / 3));
+      // Check the complete rotated footprint, including the rear of the
+      // stepped seating and roof. A crossing can otherwise pass through the
+      // stand's depth even when its front edge is clear.
+      for (let j = 0; j <= alongSamples && frontageClear; j++) {
+        const along = (j / alongSamples - 0.5) * length;
+        for (let k = 0; k <= depthSamples; k++) {
+          const depth = -1.2 + (k / depthSamples) * (standDepth + 1.2);
+          const fx = px + s.tangent.x * along - s.right.x * sign * depth;
+          const fz = pz + s.tangent.z * along - s.right.z * sign * depth;
+          if (minDistanceToTrack(path, fx, fz) < hw + 9) {
+            frontageClear = false;
+            break;
+          }
         }
       }
       if (!frontageClear || !spotClear(path, px, pz, 21, idx, 30)) continue;
