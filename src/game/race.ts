@@ -98,6 +98,8 @@ export interface RaceStanding {
   number: string;
   isPlayer: boolean;
   position: number;
+  /** Position the driver would have held before time penalties were applied. */
+  positionBeforePenalty?: number;
   laps: number;
   bestLap: number | null;
   totalTime: number | null;
@@ -681,9 +683,16 @@ export class Race {
       else car.wrongWay = Math.max(0, car.wrongWay - dt * 3);
       car.visX = car.phys.pos.x;
       car.visZ = car.phys.pos.z;
-      car.visY += (s.pos.y - car.visY) * Math.min(1, dt * 16);
+      // Place the car on the same banked cross-section used by the asphalt.
+      // Resolve its current lateral position after movement so it cannot sink
+      // through the raised edge or hover when crossing the cambered surface.
+      const visualNear = this.path.nearest(car.phys.pos, car.index);
+      const visualSample = this.path.sample(visualNear.index);
+      const roadY = visualSample.pos.y + this.path.bankHeight(visualNear.index, visualNear.lateral);
+      car.visY += (roadY - car.visY) * Math.min(1, dt * 20);
       car.visual.group.position.set(car.visX, car.visY, car.visZ);
-      car.visual.group.rotation.y = car.phys.yaw;
+      car.visual.group.rotation.order = 'YXZ';
+      car.visual.group.rotation.set(0, car.phys.yaw, -this.path.bankAngleAt(visualNear.index));
       const spin = car.phys.wheelDistance / 0.37;
       for (const w of car.visual.wheelSpins) w.rotation.x = spin;
       for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
@@ -901,7 +910,7 @@ export class Race {
 
   private handleWalls(car: Car, dt: number): void {
     const near = this.path.nearest(car.phys.pos, car.hint);
-    const limit = this.resolver.barrierOffset - CAR_HALF;
+    const limit = this.resolver.barrierOffsetAt(near.index) - CAR_HALF;
     const lat = Math.abs(near.lateral);
     const s = this.path.sample(near.index);
     const sign = Math.sign(near.lateral) || 1;
@@ -1355,26 +1364,49 @@ export class Race {
   }
 
   private buildResult(): RaceResult {
-    this.updatePositions();
-    const standings: RaceStanding[] = [...this.cars]
-      .sort((a, b) => a.position - b.position)
-      .map((c) => ({
-        name: c.name,
-        team: c.team,
-        number: c.number,
-        isPlayer: c.isPlayer,
-        position: c.position,
-        laps: Math.max(0, c.crossings - 1),
-        bestLap: c.bestLap,
-        totalTime: c.retired
-          ? null
-          : c.finished
-            ? c.finishTime
-            : this.projectFinish(c) + c.penalty,
-        finished: c.finished && !c.retired,
-        penalty: c.penalty,
-        retired: c.retired,
-      }));
+    // Final classification is based on penalty-adjusted elapsed time, not the
+    // live on-track order. This matters when a time penalty drops a driver
+    // behind another car, including cars that are still completing the race.
+    const classification = this.cars
+      .map((car) => ({
+        car,
+        totalTime: car.retired
+          ? Number.POSITIVE_INFINITY
+          : car.finished
+            ? car.finishTime
+            : this.projectFinish(car) + car.penalty,
+      }))
+      .sort((a, b) => {
+        if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
+        if (a.totalTime !== b.totalTime) return a.totalTime - b.totalTime;
+        return b.car.progress - a.car.progress;
+      });
+
+    const prePenaltyPositions = new Map(
+      [...classification]
+        .sort((a, b) => {
+          if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
+          const aTime = a.totalTime - a.car.penalty;
+          const bTime = b.totalTime - b.car.penalty;
+          if (aTime !== bTime) return aTime - bTime;
+          return b.car.progress - a.car.progress;
+        })
+        .map(({ car }, index) => [car, index + 1] as const),
+    );
+    const standings: RaceStanding[] = classification.map(({ car, totalTime }, index) => ({
+      name: car.name,
+      team: car.team,
+      number: car.number,
+      isPlayer: car.isPlayer,
+      position: index + 1,
+      positionBeforePenalty: prePenaltyPositions.get(car) ?? index + 1,
+      laps: Math.max(0, car.crossings - 1),
+      bestLap: car.bestLap,
+      totalTime: car.retired ? null : totalTime,
+      finished: car.finished && !car.retired,
+      penalty: car.penalty,
+      retired: car.retired,
+    }));
     let fastest: { name: string; time: number } | null = null;
     for (const c of this.cars) {
       if (c.bestLap && (!fastest || c.bestLap < fastest.time)) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ThemeId } from '../types';
-import type { TrackPath } from '../track/path';
+import { lateralClearance, type TrackPath } from '../track/path';
 import { inPitWindow, type PitLane } from '../track/pit';
 
 export interface SurfaceInfo {
@@ -10,11 +10,13 @@ export interface SurfaceInfo {
   /** true while the car is on the (drivable) pit lane concrete */
   onPitLane: boolean;
   lateral: number;
+  /** Signed road bank angle; positive rises toward the path's right edge. */
+  bankAngle: number;
   grip: number;
 }
 
 export interface SurfaceResolver {
-  barrierOffset: number;
+  barrierOffsetAt(index: number): number;
   resolve(pos: THREE.Vector3, hint: number): SurfaceInfo & { index: number };
 }
 
@@ -28,8 +30,15 @@ export function makeSurfaceResolver(
   pit: PitLane | null = null,
 ): SurfaceResolver {
   const baseGrip = theme === 'wet' ? 0.8 : 1;
+  const clearance = lateralClearance(path);
   return {
-    barrierOffset: path.halfWidth + 9.2,
+    // Match the exact per-sample offset used to build the visible guardrails.
+    // On tight sections those rails are pulled inward to avoid another stretch
+    // of track; the collision boundary must follow them rather than stay fixed.
+    barrierOffsetAt(index) {
+      const hw = path.halfWidth;
+      return Math.max(hw + 2, Math.min(hw + 9.2, clearance[path.wrap(index)] - hw - 1));
+    },
     resolve(pos, hint) {
       const n = path.nearest(pos, hint);
       const hw = path.halfWidth;
@@ -43,6 +52,7 @@ export function makeSurfaceResolver(
         return {
           index: n.index,
           lateral: n.lateral,
+          bankAngle: path.bankAngleAt(n.index),
           onTrack: true,
           onKerb: false,
           onGravel: false,
@@ -59,6 +69,7 @@ export function makeSurfaceResolver(
       return {
         index: n.index,
         lateral: n.lateral,
+        bankAngle: path.bankAngleAt(n.index),
         onTrack,
         onKerb,
         onGravel,

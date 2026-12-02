@@ -1079,7 +1079,16 @@ table.standings tr.me td {
   color: #fff;
 }
 
-table.standings td.pos {
+table.standings td.pos-change {
+  display: block;
+  margin-top: 3px;
+  color: #ff9bb9;
+  font-size: 0.62rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pos {
   font-weight: 700;
   color: var(--cyan);
 }

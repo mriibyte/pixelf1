@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TrackDef, TrackSettings } from '../types';
-import { TrackPath, autoBankFor, type PathSample } from './path';
+import { TrackPath, lateralClearance, type PathSample } from './path';
 import { gridSlots } from './grid';
 import {
   PIT_BAYS,
@@ -92,30 +92,6 @@ function buildStrip(seq: PathSample[], plan: StripPlan): THREE.BufferGeometry {
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
-}
-
-/**
- * How far the lap is from the nearest other part of itself at each sample.
- * Scenery offsets are clamped to this so barriers, gravel and supports cannot
- * run across the road where the circuit doubles back on itself.
- */
-function lateralClearance(path: TrackPath): Float32Array {
-  const n = path.count;
-  const skip = Math.max(10, Math.round(26 / path.spacing));
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = path.samples[i].pos;
-    let best = Infinity;
-    for (let j = 0; j < n; j++) {
-      const gap = Math.abs(i - j);
-      if (Math.min(gap, n - gap) < skip) continue;
-      const b = path.samples[j].pos;
-      const dist = Math.hypot(a.x - b.x, a.z - b.z);
-      if (dist < best) best = dist;
-    }
-    out[i] = best;
-  }
-  return out;
 }
 
 function rangeSamples(path: TrackPath, from: number, to: number): PathSample[] {
@@ -289,7 +265,7 @@ export function buildCircuit(
   theme: ThemeConfig,
 ): BuiltCircuit {
   const group = new THREE.Group();
-  const path = new TrackPath(def.points, settings.width / 2, def.elevation, 2);
+  const path = new TrackPath(def.points, settings.width / 2, def.elevation, 2, def.banking);
   const hw = path.halfWidth;
   const N = path.count;
   /** distance to the nearest other stretch of the lap, per sample */
@@ -307,28 +283,10 @@ export function buildCircuit(
   );
   const scatter = Math.max(1250, worldRadius * 2.6);
 
-  // ---- banking ----------------------------------------------------------
-  // Auto-detected corners get a little banking by default; a drawn circuit
-  // can override any corner's angle. The outer edge of the bend is raised.
-  const bankSlope = new Float32Array(N);
-  for (let ci = 0; ci < path.corners.length; ci++) {
-    const corner = path.corners[ci];
-    const asked = def.banking?.[ci];
-    const deg = Math.max(0, Math.min(12, asked ?? autoBankFor(corner.radius)));
-    if (deg < 0.25) continue;
-    const outside = corner.dir > 0 ? -1 : 1;
-    const slope = Math.tan((deg * Math.PI) / 180) * outside;
-    const span = (corner.end - corner.start + N) % N;
-    const ramp = Math.max(2, Math.round(12 / path.spacing));
-    for (let k = 0; k <= span; k++) {
-      const fade = Math.min(1, (k + 1) / ramp, (span - k) / ramp);
-      const ease = 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, fade));
-      const i = path.wrap(corner.start + k);
-      bankSlope[i] = Math.max(bankSlope[i], slope * ease);
-    }
-  }
+  // Banking is authored once by TrackPath and shared by the road mesh,
+  // scenery placement and car visuals. Do not maintain a second local profile.
   const lift = (sampleIndex: number, lateral: number): number =>
-    bankSlope[path.wrap(sampleIndex)] * Math.max(-hw, Math.min(hw, lateral));
+    path.bankHeight(sampleIndex, lateral);
   const disposables: Array<{ dispose(): void }> = [];
   const track = <T extends { dispose(): void }>(x: T): T => {
     disposables.push(x);
@@ -799,7 +757,28 @@ export function buildCircuit(
     for (const sign of sides) {
       const px = s.pos.x + s.right.x * sign * off;
       const pz = s.pos.z + s.right.z * sign * off;
-      if (!spotClear(path, px, pz, 21, idx, 30)) continue;
+      // Check the entire stand frontage, not just its centre. The old single
+      // point test could miss a crossing beneath either end of a long stand.
+      let frontageClear = true;
+      const alongSamples = Math.max(7, Math.ceil(length / 5));
+      const standDepth = tiers * 1.7 + 1.5;
+      const depthSamples = Math.max(3, Math.ceil(standDepth / 3));
+      // Check the complete rotated footprint, including the rear of the
+      // stepped seating and roof. A crossing can otherwise pass through the
+      // stand's depth even when its front edge is clear.
+      for (let j = 0; j <= alongSamples && frontageClear; j++) {
+        const along = (j / alongSamples - 0.5) * length;
+        for (let k = 0; k <= depthSamples; k++) {
+          const depth = -1.2 + (k / depthSamples) * (standDepth + 1.2);
+          const fx = px + s.tangent.x * along - s.right.x * sign * depth;
+          const fz = pz + s.tangent.z * along - s.right.z * sign * depth;
+          if (minDistanceToTrack(path, fx, fz) < hw + 9) {
+            frontageClear = false;
+            break;
+          }
+        }
+      }
+      if (!frontageClear || !spotClear(path, px, pz, 21, idx, 30)) continue;
       const stand = buildGrandstand(length, tiers, standMats);
       stand.position.set(px, GROUND_Y, pz);
       stand.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);

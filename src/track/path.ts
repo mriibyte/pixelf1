@@ -64,8 +64,10 @@ export class TrackPath {
   readonly bridges: BridgeSpan[] = [];
   readonly corners: CornerInfo[];
   readonly drsZones: DrsZone[];
+  /** Signed cross-slope (rise per metre to the path's right) at each sample. */
+  readonly bankSlopes: Float32Array;
 
-  constructor(points: Pt[], halfWidth: number, elevation = 0, waves = 2) {
+  constructor(points: Pt[], halfWidth: number, elevation = 0, waves = 2, banking: number[] = []) {
     const n = points.length;
     const ctrl: THREE.Vector3[] = [];
     for (let i = 0; i < n; i++) {
@@ -129,6 +131,29 @@ export class TrackPath {
     }
 
     this.corners = findCorners(this.samples, this.spacing);
+    this.bankSlopes = new Float32Array(res);
+    // Extend the banking profile beyond each detected corner and blend it
+    // smoothly. This gives the full bend a stable camber instead of a short,
+    // randomly truncated patch. Resolve overlaps by strongest magnitude while
+    // retaining the sign, so left-hand banking is not discarded.
+    for (let ci = 0; ci < this.corners.length; ci++) {
+      const corner = this.corners[ci];
+      const deg = Math.max(0, Math.min(12, banking[ci] ?? autoBankFor(corner.radius)));
+      if (deg < 0.25) continue;
+      const outside = corner.dir > 0 ? -1 : 1;
+      const slope = Math.tan((deg * Math.PI) / 180) * outside;
+      const span = (corner.end - corner.start + res) % res;
+      const ramp = Math.max(2, Math.min(Math.round(30 / this.spacing), Math.floor(Math.max(6, span) / 2)));
+      for (let k = -ramp; k <= span + ramp; k++) {
+        const fade = Math.max(0, Math.min(1, (k + ramp) / ramp, (span + ramp - k) / ramp));
+        const eased = fade * fade * (3 - 2 * fade);
+        const index = this.wrap(corner.start + k);
+        const candidate = slope * eased;
+        if (Math.abs(candidate) > Math.abs(this.bankSlopes[index])) {
+          this.bankSlopes[index] = candidate;
+        }
+      }
+    }
     this.drsZones = findDrsZones(this.samples, this.corners, this.spacing);
   }
 
@@ -185,6 +210,16 @@ export class TrackPath {
 
   wrap(i: number): number {
     return ((i % this.count) + this.count) % this.count;
+  }
+
+  /** Height offset of the banked road at a signed lateral distance. */
+  bankHeight(index: number, lateral: number): number {
+    return this.bankSlopes[this.wrap(index)] * THREE.MathUtils.clamp(lateral, -this.halfWidth, this.halfWidth);
+  }
+
+  /** Signed roll angle of the road cross-section at a sample. */
+  bankAngleAt(index: number): number {
+    return Math.atan(this.bankSlopes[this.wrap(index)]);
   }
 
   sample(i: number): PathSample {
@@ -264,6 +299,26 @@ export class TrackPath {
     }
     return { minX, maxX, minZ, maxZ };
   }
+}
+
+/** Distance to the nearest non-adjacent part of the lap at every sample. */
+export function lateralClearance(path: TrackPath): Float32Array {
+  const n = path.count;
+  const skip = Math.max(10, Math.round(26 / path.spacing));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = path.samples[i].pos;
+    let best = Infinity;
+    for (let j = 0; j < n; j++) {
+      const gap = Math.abs(i - j);
+      if (Math.min(gap, n - gap) < skip) continue;
+      const b = path.samples[j].pos;
+      const dist = Math.hypot(a.x - b.x, a.z - b.z);
+      if (dist < best) best = dist;
+    }
+    out[i] = best;
+  }
+  return out;
 }
 
 /** Average of the signed curvature over a small window, to ignore pixel noise. */

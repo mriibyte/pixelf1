@@ -415,7 +415,7 @@ export class UI {
             <div class="setup-col">
               <label class="field">
                 <span class="field-label">TRACK WIDTH <b id="val-width">${settings.width} M</b></span>
-                <input class="range" type="range" min="10" max="20" step="1" value="${settings.width}" data-range="width" />
+                <input class="range" type="range" min="14" max="24" step="1" value="${settings.width}" data-range="width" />
               </label>
               <label class="field">
                 <span class="field-label">RACE DISTANCE <b id="val-laps">${settings.laps} LAPS</b></span>
@@ -616,17 +616,16 @@ export class UI {
             <div class="draw-error hidden" id="draw-error"></div>
           </div>
           <label class="field draw-length">
-            <span class="field-label">TRACK LENGTH <b id="draw-len-val">2.20 KM</b></span>
-            <input class="range" type="range" min="0.8" max="5" step="0.05" value="2.2" id="draw-len" />
-            <span class="card-sub" id="draw-len-note">FOLLOWS YOUR LINE · DRAG TO STRETCH OR SHRINK IT · UP TO 5 KM</span>
+            <span class="field-label">TRACK LENGTH <b id="draw-len-val">3.00 KM</b></span>
+            <input class="range" type="range" min="1" max="6" step="0.05" value="3" id="draw-len" />
+            <span class="card-sub" id="draw-len-note">1–6 KM · DEFAULT 3 KM · DRAG TO STRETCH OR SHRINK IT</span>
           </label>
           <div class="draw-layout hidden" id="draw-layout">
             <div class="layout-head">
               <span class="field-label">CORNERS & DRS · LAID OUT AUTOMATICALLY</span>
               <b id="layout-len">0.00 KM</b>
             </div>
-            <div class="corner-chips" id="corner-chips"></div>
-            <div class="corner-bank">
+            <div class="corner-bank hidden" id="corner-bank-panel">
               <span class="field-label" id="corner-name">PICK A CORNER</span>
               <input class="range" type="range" min="0" max="12" step="1" value="0" id="corner-bank" />
               <b id="corner-bank-val">0°</b>
@@ -650,14 +649,41 @@ export class UI {
     const errEl = this.root.querySelector<HTMLElement>('#draw-error')!;
     let pts: Array<{ x: number; z: number }> = [];
     let drawing = false;
-    let lengthM = 2200;
+    let lengthM = 3000;
     let built: TrackDef | null = null;
     let banking: number[] = [];
     let corners: CornerInfo[] = [];
-    let selectedCorner = 0;
+    let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
+    let selectedCorner = -1;
+    let activePath: TrackPath | null = null;
+    let selectingCorner = false;
+
+    // TrackPath works in metres (roughly a 400 m drawing extent), while the
+    // editor canvas uses the original pointer coordinates in [-1, 1].
+    // Convert the apexes back into the drawing's coordinate space.
+    const updateCornerMarkers = (path: TrackPath): void => {
+      if (!pts.length || !corners.length) {
+        cornerMarkerPoints = [];
+        return;
+      }
+      const drawMinX = Math.min(...pts.map((p) => p.x));
+      const drawMaxX = Math.max(...pts.map((p) => p.x));
+      const drawMinZ = Math.min(...pts.map((p) => p.z));
+      const drawMaxZ = Math.max(...pts.map((p) => p.z));
+      const bounds = path.bounds();
+      const worldWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
+      const worldDepth = Math.max(1e-6, bounds.maxZ - bounds.minZ);
+      cornerMarkerPoints = corners.map((corner) => {
+        const apex = path.samples[corner.apex].pos;
+        return {
+          x: drawMinX + ((apex.x - bounds.minX) / worldWidth) * (drawMaxX - drawMinX),
+          z: drawMinZ + ((apex.z - bounds.minZ) / worldDepth) * (drawMaxZ - drawMinZ),
+        };
+      });
+    };
 
     const layoutEl = this.root.querySelector<HTMLElement>('#draw-layout')!;
-    const chipsEl = this.root.querySelector<HTMLElement>('#corner-chips')!;
+    const cornerPanelEl = this.root.querySelector<HTMLElement>('#corner-bank-panel')!;
     const cornerNameEl = this.root.querySelector<HTMLElement>('#corner-name')!;
     const bankEl = this.root.querySelector<HTMLInputElement>('#corner-bank')!;
     const bankValEl = this.root.querySelector<HTMLElement>('#corner-bank-val')!;
@@ -673,8 +699,8 @@ export class UI {
 
 
     const showLength = (metres: number, note: string): void => {
-      const lo = (Number(lenInput.min) || 0.8) * 1000;
-      const hi = (Number(lenInput.max) || 4) * 1000;
+      const lo = 1000;
+      const hi = 6000;
       lengthM = Math.max(lo, Math.min(hi, metres));
       lenInput.value = (lengthM / 1000).toFixed(2);
       lenVal.textContent = `${(lengthM / 1000).toFixed(2)} KM`;
@@ -686,6 +712,10 @@ export class UI {
       built = null;
       banking = [];
       corners = [];
+      cornerMarkerPoints = [];
+      activePath = null;
+      selectedCorner = -1;
+      cornerPanelEl.classList.add('hidden');
       layoutEl.classList.add('hidden');
       saveBtn.classList.add('hidden');
       buildBtn.classList.remove('hidden');
@@ -748,6 +778,27 @@ export class UI {
         g.fillStyle = '#ff3d81';
         g.fillRect(first.x - 4, first.y - 4, 8, 8);
       }
+
+      // Number each detected corner directly on the drawing. These markers
+      // use the same apex samples and order as the selectable T1/T2/T3 chips.
+      if (!drawing && cornerMarkerPoints.length) {
+        cornerMarkerPoints.forEach((corner, i) => {
+          const x = ((corner.x + 1) / 2) * w;
+          const y = ((corner.z + 1) / 2) * h;
+          g.beginPath();
+          g.arc(x, y, 14, 0, Math.PI * 2);
+          g.fillStyle = i === selectedCorner ? '#ff3d81' : '#101a2c';
+          g.fill();
+          g.lineWidth = 2;
+          g.strokeStyle = '#ffffff';
+          g.stroke();
+          g.fillStyle = '#ffffff';
+          g.font = 'bold 13px monospace';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(String(i + 1), x, y + 0.5);
+        });
+      }
     };
 
     // handlers (merged from the broken draw-screen rewrite)
@@ -756,32 +807,20 @@ export class UI {
     let lastPreview = 0;
 
     const renderLayoutImpl = (path: TrackPath): void => {
+      activePath = path;
       lenEl.textContent = `${UI.fmtKm(path.length)} · ${corners.length} CORNERS`;
-      chipsEl.innerHTML = corners.length
-        ? corners
-            .map(
-              (c, i) =>
-                `<button class="corner-chip${i === selectedCorner ? ' active' : ''}" data-corner="${i}">` +
-                `<b>T${i + 1}</b>${UI.meterTag(c.radius)}` +
-                `<em>${UI.bankDeg(banking[i])}°</em></button>`,
-            )
-            .join('')
-        : '<div class="card-sub">NO CORNERS DETECTED</div>';
-      chipsEl.querySelectorAll<HTMLElement>('[data-corner]').forEach((el) => {
-        el.addEventListener('click', () => {
-          selectedCorner = Number(el.dataset.corner);
-          renderLayoutImpl(path);
-        });
-      });
       if (corners[selectedCorner]) {
-        cornerNameEl.textContent = `T${selectedCorner + 1} · ${UI.meterTag(corners[selectedCorner].radius)} · ${corners[selectedCorner].dir > 0 ? 'RIGHT' : 'LEFT'}`;
+        cornerPanelEl.classList.remove('hidden');
+        cornerNameEl.textContent = `T${selectedCorner + 1}  R ${Math.round(corners[selectedCorner].radius)}M  ${UI.bankDeg(banking[selectedCorner] ?? 0)}° BANK`;
         bankEl.value = String(banking[selectedCorner] ?? 0);
         bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner] ?? 0)}°`;
       } else {
-        cornerNameEl.textContent = 'NO CORNERS DETECTED';
+        cornerPanelEl.classList.add('hidden');
+        cornerNameEl.textContent = corners.length ? 'TAP A NUMBERED CORNER ON THE MAP' : 'NO CORNERS DETECTED';
         bankEl.value = '';
         bankValEl.textContent = '—';
       }
+      paint();
     };
 
     const renderLayout = (path: TrackPath): void => {
@@ -800,17 +839,13 @@ export class UI {
       if (force) {
         const path = new TrackPath(res.def.points, 7, 0.55);
         corners = path.corners;
+        updateCornerMarkers(path);
         if (banking.length !== corners.length) banking = corners.map((c) => autoBankFor(c.radius));
         renderLayoutImpl(path);
       }
-      const minKm = Math.max(0.5, Math.ceil(((natural * 0.55) / 1000) * 20) / 20);
-      const maxKm = Math.max(
-        minKm + 0.1,
-        Math.min(5, Math.floor(((natural * 2.8) / 1000) * 20) / 20),
-      );
-      lenInput.min = minKm.toFixed(2);
-      lenInput.max = maxKm.toFixed(2);
-      showLength(metres, 'FOLLOWS YOUR LINE · DRAG TO STRETCH OR SHRINK IT');
+      lenInput.min = '1';
+      lenInput.max = '6';
+      showLength(3000, '1–6 KM · DEFAULT 3 KM · ADJUST TO YOUR PREFERRED CIRCUIT LENGTH');
     };
 
     const addPoint = (ev: PointerEvent) => {
@@ -827,6 +862,29 @@ export class UI {
     };
 
     canvas.addEventListener('pointerdown', (ev) => {
+      if (!drawing && activePath && cornerMarkerPoints.length) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+        const y = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+        let hit = -1;
+        let bestDistance = 20 * 20;
+        cornerMarkerPoints.forEach((corner, i) => {
+          const dx = ((corner.x + 1) / 2) * canvas.width - x;
+          const dy = ((corner.z + 1) / 2) * canvas.height - y;
+          const distance = dx * dx + dy * dy;
+          if (distance <= bestDistance) {
+            bestDistance = distance;
+            hit = i;
+          }
+        });
+        if (hit >= 0) {
+          selectingCorner = true;
+          selectedCorner = hit;
+          renderLayoutImpl(activePath);
+          ev.preventDefault();
+          return;
+        }
+      }
       drawing = true;
       pts = [];
       invalidate();
@@ -839,11 +897,16 @@ export class UI {
     });
 
     const stop = () => {
+      if (selectingCorner) {
+        selectingCorner = false;
+        return;
+      }
       drawing = false;
       if (pts.length) {
         paint();
         previewLength(true);
         layoutEl.classList.remove('hidden');
+        hint.textContent = 'TAP A NUMBERED CORNER ON THE TRACK MAP TO ADJUST ITS BANKING';
         lastPt = pts[pts.length - 1];
       }
     };
@@ -873,10 +936,11 @@ export class UI {
       previous = banking;
       const path = new TrackPath(def.points, 7, def.elevation);
       corners = path.corners;
+      updateCornerMarkers(path);
       banking = corners.map((c, i) => previous[i] ?? autoBankFor(c.radius));
       def.banking = banking.slice();
       built = def;
-      if (selectedCorner >= corners.length) selectedCorner = 0;
+      if (selectedCorner >= corners.length) selectedCorner = -1;
       renderLayout(path);
       return true;
     };
@@ -894,7 +958,7 @@ export class UI {
     });
 
     lenInput.addEventListener('input', () => {
-      lengthM = Number(lenInput.value) * 1000;
+      lengthM = Math.max(1000, Math.min(6000, Number(lenInput.value) * 1000));
       lenVal.textContent = `${(lengthM / 1000).toFixed(2)} KM`;
     });
     bankEl.addEventListener('input', () => {
@@ -925,7 +989,7 @@ export class UI {
       .map(
         (s) => `
         <tr class="${s.isPlayer ? 'me' : ''}">
-          <td class="pos">P${s.position}</td>
+          <td class="pos">P${s.position}${s.penalty > 0 && s.positionBeforePenalty !== undefined && s.positionBeforePenalty !== s.position ? `<small class="pos-change">WAS P${s.positionBeforePenalty}</small>` : ''}</td>
           <td><span class="dot" style="background:${this.teamColor(r, s)}"></span>${esc(s.name)}</td>
           <td class="team">${esc(s.team)}</td>
           <td>${s.laps}</td>
@@ -947,7 +1011,7 @@ export class UI {
             <div class="hero-meta">
               <div class="hero-title">${esc(r.trackName).toUpperCase()}</div>
               <div class="hero-sub">${esc(player?.team ?? '')} · FASTEST LAP ${r.fastestLap ? `${esc(r.fastestLap.name)} ${formatTime(r.fastestLap.time)}` : '—'}</div>
-              ${player && player.penalty > 0 ? `<div class="hero-sub pen">TRACK LIMIT PENALTY +${player.penalty}S INCLUDED IN THE TOTAL TIME</div>` : ''}
+              ${player && player.penalty > 0 ? `<div class="hero-sub pen">TRACK LIMIT PENALTY +${player.penalty}S · ${player.positionBeforePenalty !== undefined && player.positionBeforePenalty !== player.position ? `POSITION REVISED P${player.positionBeforePenalty} → P${player.position}` : `FINAL POSITION P${player.position}`}</div>` : ''}
               ${o.roundInfo ? `<div class="hero-sub">ROUND ${o.roundInfo.round + 1} / ${o.roundInfo.total}</div>` : ''}
             </div>
           </div>
@@ -1213,7 +1277,9 @@ export class UI {
     return `${m / 1000}`.padStart(4, '0').slice(0, 4) + ' KM';
   }
   static meterTag(m: number): string {
-    return `<span>${Math.round(m)} M</span>`;
+    // This helper is also used in textContent labels, so it must return text,
+    // never an HTML fragment.
+    return `${Math.round(m)} M`;
   }
   static bankDeg(v: number): string {
     return v.toFixed(v % 1 ? 1 : 0);
