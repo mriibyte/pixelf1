@@ -838,7 +838,7 @@ button.chip:hover {
   appearance: none;
   border: 1px solid rgba(80,150,255,0.4);
   border-radius: 12px;
-  padding: 10px 14px;
+  padding: 10px 12px;
   background: rgba(12,24,52,0.9);
   color: rgba(170,226,255,0.75);
   text-align: left;
@@ -846,7 +846,11 @@ button.chip:hover {
   transition: all 0.25s;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  flex-wrap: wrap;
   font-weight: 500;
+  min-width: 124px;
 }
 
 .corner-chip:hover {
@@ -881,9 +885,17 @@ button.chip:hover {
 }
 
 .corner-chip em {
-  font-size: 12px;
+  font-size: 10px;
   color: #7fc8ff;
-  font-weight: 500;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.corner-chip .corner-radius {
+  font-size: 11px;
+  color: rgba(170,226,255,0.68);
+  white-space: nowrap;
 }
 
 .corner-bank {
@@ -902,11 +914,12 @@ button.chip:hover {
 
 .corner-bank .field-label {
   min-width: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: #99ddff;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.3px;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  line-height: 1.4;
 }
 
 .corner-bank .range {
