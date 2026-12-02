@@ -910,7 +910,7 @@ export class Race {
 
   private handleWalls(car: Car, dt: number): void {
     const near = this.path.nearest(car.phys.pos, car.hint);
-    const limit = this.resolver.barrierOffset - CAR_HALF;
+    const limit = this.resolver.barrierOffsetAt(near.index) - CAR_HALF;
     const lat = Math.abs(near.lateral);
     const s = this.path.sample(near.index);
     const sign = Math.sign(near.lateral) || 1;
