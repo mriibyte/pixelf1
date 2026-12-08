@@ -1382,7 +1382,7 @@ export class Race {
     // per-second chance of a mechanical failure, worse on a damaged car
     // Reliability is a per-second hazard rate. Keep failures uncommon for
     // healthy cars, but let a full field produce the occasional believable DNF.
-    const p = (1 - car.ai.reliability) * 0.055 * (1 + car.phys.damage * 6) * dt;
+    const p = (1 - car.ai.reliability) * 0.02 * (1 + car.phys.damage * 6) * dt;
     if (Math.random() < p) {
       car.phys.addDamage(1);
       this.message = `${car.name} · MECHANICAL FAILURE`;
@@ -1500,7 +1500,6 @@ export class Race {
             this.player.shake = Math.min(1, 0.3 + severity / 18);
             getAudio().impact(Math.min(1, 0.2 + severity / 20));
           }
-          this.control.notifyCollision(severity);
         }
       }
     }
