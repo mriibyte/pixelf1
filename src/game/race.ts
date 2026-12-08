@@ -673,6 +673,42 @@ export class Race {
             Math.min(1, (car.phys.speed - controlCap) / 7 + 0.2),
           );
         }
+        // Under a local yellow, the player must not use the reduced speed
+        // limit to pass a slower car. Match a nearby car ahead in the same lane.
+        if (
+          car.isPlayer &&
+          this.control.zones.length > 0 &&
+          !this.control.overtakingAllowed(surface.index, this.path.count)
+        ) {
+          let nearestAhead: Car | null = null;
+          let nearestGap = Infinity;
+          for (const other of this.cars) {
+            if (other === car || other.finished || other.retired) continue;
+            const gap = this.gapAhead(surface.index, other.index);
+            if (
+              gap > 1 &&
+              gap < 24 &&
+              Math.abs(other.lateral - car.lateral) < 4.5 &&
+              gap < nearestGap
+            ) {
+              nearestAhead = other;
+              nearestGap = gap;
+            }
+          }
+          if (nearestAhead && car.phys.speed > nearestAhead.phys.speed + 0.5) {
+            drive.throttle = 0;
+            const closingSpeed = car.phys.speed - nearestAhead.phys.speed;
+            drive.brake = Math.max(
+              drive.brake,
+              THREE.MathUtils.clamp(
+                closingSpeed / 9 + (24 - nearestGap) / 30,
+                0.12,
+                1,
+              ),
+            );
+          }
+        }
+
         // blue flag: a car about to be lapped lifts and holds its line
         if (this.control.isBlue(car.id) && car.phys.speed > 14) {
           drive.throttle = Math.min(drive.throttle, 0.7);
@@ -1176,9 +1212,12 @@ export class Race {
     const control = this.control;
     if (!this.scActive && control.scPhase === 'deploying') {
       const leader = this.leader();
-      this.scIndexF = leader.index + Math.round(55 / this.path.spacing);
+      // Deploy just ahead of the leader so the field can catch and queue
+      // behind it promptly. A 55m gap put it outside the player's camera view
+      // on most grid positions, making deployment look like a no-op.
+      this.scIndexF = leader.index + Math.round(20 / this.path.spacing);
       this.scIndex = this.path.wrap(Math.round(this.scIndexF));
-      this.scSpeed = Math.max(10, leader.phys.speed * 0.45);
+      this.scSpeed = Math.max(12, leader.phys.speed * 0.6);
       this.scActive = true;
       this.scLaneTimer = 0;
       if (this.scVisual) this.scVisual.group.visible = true;
@@ -1341,6 +1380,8 @@ export class Race {
   private tickReliability(car: Car, dt: number): void {
     if (this.phase !== 'racing' || car.retired || !car.ai) return;
     // per-second chance of a mechanical failure, worse on a damaged car
+    // Reliability is a per-second hazard rate. Keep failures uncommon for
+    // healthy cars, but let a full field produce the occasional believable DNF.
     const p = (1 - car.ai.reliability) * 0.02 * (1 + car.phys.damage * 6) * dt;
     if (Math.random() < p) {
       car.phys.addDamage(1);
@@ -1358,16 +1399,10 @@ export class Race {
     car.phys.vel.set(0, 0, 0);
     car.phys.speed = 0;
     car.phys.yawRate = 0;
-    // park a retired car off the racing line so it is not left in the road
-    const near = this.path.nearest(car.phys.pos, car.hint);
-    const s = this.path.sample(near.index);
-    const side = near.lateral >= 0 ? 1 : -1;
-    const off = this.path.halfWidth + 3.4;
-    car.phys.pos.set(
-      s.pos.x + s.right.x * side * off,
-      s.pos.y,
-      s.pos.z + s.right.z * side * off,
-    );
+    // Keep the car where the failure happened. Moving it straight to the
+    // gravel makes a DNF look like a teleport and hides the actual incident
+    // location from race control. A stopped retired car remains a track hazard
+    // until the race-control system clears it or the session ends.
     car.visual.group.position.set(car.phys.pos.x, car.visY, car.phys.pos.z);
     this.control.forget(car.id);
     this.message = car.isPlayer ? 'RETIRED · DNF' : `${car.name} · RETIRED`;
@@ -1465,7 +1500,6 @@ export class Race {
             this.player.shake = Math.min(1, 0.3 + severity / 18);
             getAudio().impact(Math.min(1, 0.2 + severity / 20));
           }
-          this.control.notifyCollision(severity);
         }
       }
     }

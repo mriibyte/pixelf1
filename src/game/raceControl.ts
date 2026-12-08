@@ -104,11 +104,19 @@ export class RaceControl {
     this.zones = [];
     this.scPhase = 'none';
     this.scTimer = 0;
+    this.scDeployTime = -1;
     this.suspended = false;
+    this.restartCountdown = 0;
     this.blue.clear();
     this.hazard.clear();
     this.messages = [];
+    this.scCount = 0;
+    this.redCount = 0;
+    this.deployCooldown = 0;
+    this.redCooldown = 0;
+    this.clearTime = 0;
     this.pending = [];
+    this.sinceUpdate = 0;
   }
 
   /** Race tells control when a car has been lapped so it can show blue. */
@@ -121,14 +129,10 @@ export class RaceControl {
     return this.blue.has(id);
   }
 
-  notifyCollision(severity: number): void {
-    // a heavy hit is an incident, but race control never panics over one tap
-    if (severity < 9) return;
-    if (this.scPhase !== 'none' || this.scCount >= MAX_SC) return;
-    if (this.deployCooldown > 0) return;
-    this.pending.push({ kind: 'sc-deploy', reason: 'COLLISION' });
-    this.deployCooldown = SC_COOLDOWN;
-  }
+  // Collision callbacks deliberately do not deploy a safety car. A brief
+  // contact can have a high relative speed without leaving either car stranded.
+  // The sustained-hazard logic in update() is the sole collision-independent
+  // route to yellow / safety-car deployment.
 
   /** Clear the hazard record for a car that has retired. */
   forget(id: number): void {
@@ -177,7 +181,9 @@ export class RaceControl {
 
     for (const car of cars) {
       seen.add(car.id);
-      if (car.retired || car.finished) {
+      // A retired car is stationary at the incident site and must still
+      // count as a hazard. Only normally finished cars leave hazard tracking.
+      if (car.finished && !car.retired) {
         this.hazard.delete(car.id);
         continue;
       }
@@ -344,7 +350,7 @@ export class RaceControl {
    */
   speedFactorAt(index: number, count: number): number {
     if (this.suspended) return 0;
-    if (this.scPhase !== 'none') return 0.4;
+    if (this.scPhase !== 'none') return 0.68;
     const sector = sectorOf(index, count);
     const zone = this.zones.find((z) => z.sector === sector);
     if (!zone) return 1;
