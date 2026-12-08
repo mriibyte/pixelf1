@@ -133,7 +133,10 @@ export class RaceControl {
     // A heavy impact is an immediate safety-car trigger. Set the phase here,
     // rather than only queueing an event, so the physical SC can deploy on the
     // next simulation step.
-    if (severity < 9) return;
+    // resolveCarCollisions only reports impacts above 6 m/s. Treat a
+    // genuinely hard reported impact as a deployment trigger; the previous
+    // 9 m/s cutoff let many heavy shunts produce only a yellow flag.
+    if (severity < 7) return;
     if (this.scPhase !== 'none' || this.scCount >= MAX_SC) return;
     if (this.deployCooldown > 0) return;
     this.scPhase = 'deploying';
@@ -191,7 +194,9 @@ export class RaceControl {
 
     for (const car of cars) {
       seen.add(car.id);
-      if (car.retired || car.finished) {
+      // A retired car is stationary at the incident site and must still
+      // count as a hazard. Only normally finished cars leave hazard tracking.
+      if (car.finished && !car.retired) {
         this.hazard.delete(car.id);
         continue;
       }
