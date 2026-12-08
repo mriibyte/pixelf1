@@ -18,6 +18,10 @@ export interface AIWorld {
   pit?: AIPitTarget | null;
   /** standing start: hold station and stay flat instead of lifting for traffic */
   launch?: boolean;
+  /** race-control speed cap for the sector the car is in */
+  speedLimit?: number;
+  /** no overtaking: yellow flag or safety car */
+  noOvertake?: boolean;
 }
 
 export interface AIPitTarget {
@@ -52,10 +56,16 @@ export class AIDriver {
   readonly pace: number;
   /** stable id used to break ties, so two cars never dodge the same way */
   readonly seed: number;
+  /** 0..1 chance this car's machinery survives a second of running */
+  readonly reliability: number;
+  /** accumulates hazard exposure until the driver actually makes a mistake */
+  private mistakeRisk = 0;
+  private mistake: { kind: 'wide' | 'lift' | 'spin'; timer: number } | null = null;
 
   constructor(skill: number, seed = 0, startOffset = 0) {
     this.skill = skill;
     this.seed = seed;
+    this.reliability = 0.985 + Math.random() * 0.013;
     // start on the car's grid slot, not on the centre line: otherwise every
     // car pulls across at lights out and the rows drive into each other
     this.offset = startOffset;
@@ -97,7 +107,13 @@ export class AIDriver {
     }
 
     // overtaking: pull out around a slower car, but only onto a clear side
-    if (!launch && lead && Math.abs(lead.lat - w.lateral) < 3 && speed > lead.speed + 0.5) {
+    if (
+      !launch &&
+      !w.noOvertake &&
+      lead &&
+      Math.abs(lead.lat - w.lateral) < 3 &&
+      speed > lead.speed + 0.5
+    ) {
       const prefer =
         Math.abs(lead.lat) > 0.6 ? (lead.lat > 0 ? -1 : 1) : this.seed % 2 === 0 ? -1 : 1;
       for (const sign of [prefer, -prefer]) {
@@ -143,17 +159,65 @@ export class AIDriver {
 
     // corner speed from the tightest bend in the next ~100m. Looking too far
     // ahead made the pack crawl at 50-80 km/h on twisty drawn circuits.
+    // Look far enough ahead to cover the braking zone at speed, not just the
+    // next hundred metres.
     let maxCurv = 0;
-    for (let k = 1; k <= 12; k++) {
+    const scan = Math.max(12, Math.round(14 + (speed * speed) / 90));
+    for (let k = 1; k <= scan; k++) {
       const s = path.sample(idx + Math.round((k * 8) / path.spacing));
       maxCurv = Math.max(maxCurv, Math.abs(s.curvature));
     }
+
+    // --- mistakes emerge from the simulation -------------------------
+    // A driver's exposure to error rises with corner load, worn or cold
+    // rubber, dirty air and a car right behind, and falls with their skill.
+    const cornerLoad = Math.min(1, maxCurv * 160);
+    const pressured = lead && lead.gap > -1 && lead.gap < 12 ? 1 : 0;
+    const gripLoss = Math.max(0, 1 - (w.grip ?? 1));
+    const riskRate =
+      (1 - this.skill) *
+      (0.5 + cornerLoad * 1.6 + pressured * 0.8 + gripLoss * 2.4) *
+      (1 + 0.55 * phys.dirtyAir) *
+      DIFFICULTY_AGGRO[difficulty] *
+      0.055;
+    if (!this.mistake) {
+      this.mistakeRisk += riskRate * dt;
+      if (this.mistakeRisk >= 1) {
+        this.mistakeRisk = 0;
+        const roll = Math.random();
+        const kind: 'spin' | 'wide' | 'lift' =
+          roll < 0.26 && speed > 12 ? 'spin' : roll < 0.62 ? 'wide' : 'lift';
+        this.mistake = { kind, timer: kind === 'lift' ? 1.1 : 2.2 };
+        if (kind === 'spin') {
+          // a real slide, but not a full spin: the car can catch it
+          phys.yawRate += (Math.random() < 0.5 ? -1 : 1) * (0.3 + 0.35 * (1 - this.skill));
+        }
+      }
+    } else {
+      this.mistake.timer -= dt;
+      if (this.mistake.timer <= 0) this.mistake = null;
+    }
+    // running wide: the car's line drifts toward the outside of the road
+    if (this.mistake?.kind === 'wide') {
+      const outward = this.offset >= 0 ? 1 : -1;
+      offsetTarget = THREE.MathUtils.clamp(
+        offsetTarget + outward * 3.4,
+        -hw + 1.2,
+        hw - 1.2,
+      );
+    }
+
     // dirty air costs front downforce, so the driver must slow for corners
-    const cornerAccel =
-      (25 + this.skill * 17) * (1 - 0.16 * phys.dirtyAir);
-    // corner speed falls with tyre grip, so compounds and wear change lap time
+    // Corner speed from the same grip budget the physics uses: downforce grows
+    // with the square of speed, so a fast corner carries more lateral load.
+    // A safety margin keeps the car off the very edge of the tyres.
+    const mu = 1.62 * 0.78 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
+    const DOWN_FORCE = 2.1 / 780;
+    const denom = maxCurv - mu * DOWN_FORCE;
     let targetSpeed =
-      maxCurv > 1e-5 ? Math.sqrt((cornerAccel * (w.grip ?? 1)) / maxCurv) : 1e4;
+      maxCurv > 1e-5 && denom > 1e-5
+        ? Math.sqrt((mu * 9.81) / denom)
+        : 1e4;
     targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.86 + 0.14 * this.skill));
 
     // each driver carries its own pace and slowly drifting form: some pull
@@ -165,14 +229,16 @@ export class AIDriver {
     const gap = w.playerProgress - w.progress;
     targetSpeed *= 1 + THREE.MathUtils.clamp(gap * 1.6, -0.04, 0.05);
     targetSpeed *= 1 + 0.045 * phys.draft;
+    if (this.mistake) targetSpeed *= this.mistake.kind === 'spin' ? 0.74 : 0.9;
     if (pit) targetSpeed = Math.min(targetSpeed, pit.targetSpeed);
+    if (w.speedLimit !== undefined) targetSpeed = Math.min(targetSpeed, w.speedLimit);
 
     // following: match the car ahead rather than driving through it. Only
     // while still lined up behind it, so a completed pass is not braked.
     if (lead && !pit && !launch) {
       const latDiff = Math.abs(lead.lat - this.offset);
       if (latDiff < 2.7) {
-        const follow = 6 + speed * 0.16 + (1 - this.skill) * 5;
+        const follow = 9 + speed * 0.22 + (1 - this.skill) * 5;
         if (lead.gap < follow) {
           const close = 1 - lead.gap / follow;
           targetSpeed = Math.min(
@@ -194,9 +260,16 @@ export class AIDriver {
     const desiredYaw = Math.atan2(target.x - phys.pos.x, target.z - phys.pos.z);
     const err = wrapAngle(desiredYaw - phys.yaw);
     const wobble = Math.sin(this.phase) * 0.035 * (1.2 - this.skill);
-    const steer = THREE.MathUtils.clamp(err * 2.6 + wobble, -1, 1);
+    // yaw-rate damping: with real tyre forces the car needs a stabilising
+    // term, or a small heading error becomes an oscillation
+    const steer = THREE.MathUtils.clamp(
+      err * 2.6 - phys.yawRate * 0.36 + wobble,
+      -1,
+      1,
+    );
 
-    const throttle = speed < targetSpeed ? 1 : 0;
+    let throttle = speed < targetSpeed ? 1 : 0;
+    if (this.mistake?.kind === 'lift') throttle *= 0.25;
     const brake =
       speed > targetSpeed * 1.02
         ? THREE.MathUtils.clamp((speed - targetSpeed) / 9, 0, 1)

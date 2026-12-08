@@ -448,25 +448,36 @@ export function buildCircuit(
   // A compact pit lane: at the limit a lap-long lane made every stop cost
   // more than a lap of race time. It opens on the last stretch of the lap and
   // rejoins just after the start/finish line.
-  const pitFrom = N - 52;
-  const pitTo = 14;
+  // A full-length pit lane: a genuine service road alongside the circuit,
+  // wide enough to drive through and long enough for ten spaced boxes.
+  const pitFrom = N - 78;
+  const pitTo = 24;
+  const pitSpan = N - pitFrom + pitTo;
+  let pitClear = Infinity;
+  for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
+    pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
+  }
+  const pitOuter = Math.max(hw + 5.5, Math.min(hw + 13.5, pitClear - hw - 2.5));
   const pitLane: PitLane = {
     entry: pitFrom,
-    span: N - pitFrom + pitTo,
+    span: pitSpan,
     boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
-    inner: hw + 1.7,
-    outer: hw + 9.2,
+    inner: hw + 2.2,
+    outer: pitOuter,
   };
   // the lane concrete, its walls and its bays all run entry..entry+span
   const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
   const barrierTex = track(barrierTexture());
   const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
+  // along the pit lane the barrier is pushed out to make room for the lane
+  const outerBarrier = (i: number): number =>
+    clearOffset(i, inPitWindow(pitLane, i, N) ? pitLane.outer + 2.4 : hw + 9.2, 0.8);
   const barrierPlan = (
     sign: 1 | -1,
     sampleIndexAt?: (i: number) => number,
   ): StripPlan => ({
-    aOff: (i: number) => sign * clearOffset(i, hw + 9.2),
-    bOff: (i: number) => sign * clearOffset(i, hw + 9.2),
+    aOff: (i: number) => sign * outerBarrier(i),
+    bOff: (i: number) => sign * outerBarrier(i),
     // on a flyover the barrier is a guardrail along the deck, not a wall
     // running all the way down to the ground
     aY: (c) => Math.max(GROUND_Y + 0.05, c.y - 1.45),
@@ -624,6 +635,42 @@ export function buildCircuit(
   pitTex.repeat.set(2, 1);
   group.add(pit);
 
+  // painted lane edges and a dashed centre line, so the lane reads as a road
+  const laneLineMat = track(new THREE.MeshBasicMaterial({ color: 0xf4f6fa }));
+  for (const off of [pitLane.inner + 0.55, pitLane.outer - 1.15]) {
+    group.add(
+      new THREE.Mesh(
+        buildStrip(pitSamples, {
+          aOff: off,
+          bOff: off + 0.3,
+          aY: (c) => c.y + 0.03,
+          bY: (c) => c.y + 0.03,
+          along: 'v',
+          alongScale: 1 / 6,
+          acrossMin: 0,
+          acrossMax: 1,
+          closed: false,
+        }),
+        laneLineMat,
+      ),
+    );
+  }
+  for (let i = 4; i < pitSamples.length - 4; i += 6) {
+    const s = pitSamples[i];
+    const dash = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.28, 3.2),
+      laneLineMat,
+    );
+    dash.position.set(
+      s.pos.x + s.right.x * (pitLane.inner + pitLane.outer) * 0.5,
+      s.pos.y + 0.03,
+      s.pos.z + s.right.z * (pitLane.inner + pitLane.outer) * 0.5,
+    );
+    dash.rotation.x = -Math.PI / 2;
+    dash.rotation.z = -Math.atan2(s.tangent.x, s.tangent.z);
+    group.add(dash);
+  }
+
   // pit walls are solid blocks rather than flat strips, so they read as walls
   // from the cockpit, with a red cap along the top edge
   const wallCapMat = track(
@@ -667,12 +714,9 @@ export function buildCircuit(
     wallGroup.add(body, cap);
     return wallGroup;
   };
-  // a wall along the garages, and the one separating lane from circuit: the
-  // inner wall stops short at each end, where cars cross in and out
-  const wallMat = track(
-    new THREE.MeshPhongMaterial({ map: barrierTexture(), flatShading: true }),
-  );
-  group.add(buildPitWall(pitSamples, pitLane.outer + 1, wallMat));
+  // the circuit barrier forms the outer wall of the lane, so only the wall
+  // separating lane from circuit is built here: it stops short at each end,
+  // where cars cross in and out
   const pitInnerMat = track(
     new THREE.MeshPhongMaterial({ color: 0xe4e9f2, flatShading: true }),
   );
@@ -688,15 +732,16 @@ export function buildCircuit(
     ),
   );
 
-  // one garage shared by every pair of bays
-  for (let j = 0; j < 5; j++) {
-    const idx = pitLane.boxIndex + j * PIT_BAY_GAP * 2;
+  // a garage building behind every bay, in team order along the lane
+  const garageOff = pitLane.outer + 8.5;
+  for (let j = 0; j < PIT_BAYS; j++) {
+    const idx = pitBay(pitLane, j, N);
     const s = path.sample(idx);
-    const garage = buildGarage(13, 9);
+    const garage = buildGarage(11.5, 8);
     garage.position.set(
-      s.pos.x + s.right.x * (hw + 17),
+      s.pos.x + s.right.x * garageOff,
       GROUND_Y,
-      s.pos.z + s.right.z * (hw + 17),
+      s.pos.z + s.right.z * garageOff,
     );
     garage.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     group.add(garage);
@@ -725,9 +770,9 @@ export function buildCircuit(
       pitMarker.add(post);
     }
     pitMarker.position.set(
-      s.pos.x + s.right.x * (hw + 17),
+      s.pos.x + s.right.x * garageOff,
       GROUND_Y,
-      s.pos.z + s.right.z * (hw + 17),
+      s.pos.z + s.right.z * garageOff,
     );
     pitMarker.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     pitMarker.visible = false;
@@ -932,9 +977,9 @@ export function buildCircuit(
     const boxTex = track(pitBoxTexture(colour, `P${j + 1}`));
     const holder = new THREE.Group();
     holder.position.set(
-      s.pos.x + s.right.x * (hw + 5.4),
+      s.pos.x + s.right.x * (pitLane.inner + pitLane.outer) * 0.5,
       s.pos.y + 0.04,
-      s.pos.z + s.right.z * (hw + 5.4),
+      s.pos.z + s.right.z * (pitLane.inner + pitLane.outer) * 0.5,
     );
     holder.rotation.y = yaw;
     const box = new THREE.Mesh(
@@ -949,7 +994,7 @@ export function buildCircuit(
     const trolleyMat = track(new THREE.MeshPhongMaterial({ color: 0x2a3242, flatShading: true }));
     for (let c = 0; c < 3; c++) {
       const along = (c - 1) * 1.9;
-      const off = hw + 8.6;
+      const off = pitLane.outer - 2.6;
       const body = new THREE.Mesh(crewGeo, crewMat);
       body.position.set(
         s.pos.x + s.right.x * off + s.tangent.x * along,
@@ -963,17 +1008,17 @@ export function buildCircuit(
     }
     const trolley = new THREE.Mesh(toolboxGeo, trolleyMat);
     trolley.position.set(
-      s.pos.x + s.right.x * (hw + 8.2) - s.tangent.x * 3.2,
+      s.pos.x + s.right.x * (pitLane.outer - 3.2) - s.tangent.x * 3.2,
       s.pos.y + 0.28,
-      s.pos.z + s.right.z * (hw + 8.2) - s.tangent.z * 3.2,
+      s.pos.z + s.right.z * (pitLane.outer - 3.2) - s.tangent.z * 3.2,
     );
     trolley.rotation.y = yaw;
     group.add(trolley);
     for (let h = 0; h < 3; h++) {
       tyreDummy.position.set(
-        s.pos.x + s.right.x * (hw + 8.2) + s.tangent.x * 3.2,
+        s.pos.x + s.right.x * (pitLane.outer - 3.2) + s.tangent.x * 3.2,
         s.pos.y + 0.2 + h * 0.42,
-        s.pos.z + s.right.z * (hw + 8.2) + s.tangent.z * 3.2,
+        s.pos.z + s.right.z * (pitLane.outer - 3.2) + s.tangent.z * 3.2,
       );
       tyreDummy.rotation.set(0, 0, 0);
       tyreDummy.updateMatrix();
@@ -1054,8 +1099,8 @@ export function buildCircuit(
   for (let j = 0; j < 4; j++) {
     const idx = pitFrom + 8 + j * 10;
     const s = path.sample(idx);
-    const px = s.pos.x + s.right.x * (hw + 31);
-    const pz = s.pos.z + s.right.z * (hw + 31);
+    const px = s.pos.x + s.right.x * (pitLane.outer + 22);
+    const pz = s.pos.z + s.right.z * (pitLane.outer + 22);
     if (!spotClear(path, px, pz, 13, idx, 30)) continue;
     const unit = new THREE.Group();
     const body = new THREE.Mesh(unitBox, hospitalMat);
@@ -1080,8 +1125,8 @@ export function buildCircuit(
   for (let j = 0; j < 6; j++) {
     const idx = pitFrom + 6 + j * 11;
     const s = path.sample(idx);
-    const px = s.pos.x + s.right.x * (hw + 24);
-    const pz = s.pos.z + s.right.z * (hw + 24);
+    const px = s.pos.x + s.right.x * (pitLane.outer + 16);
+    const pz = s.pos.z + s.right.z * (pitLane.outer + 16);
     if (!spotClear(path, px, pz, 10, idx, 20)) continue;
     const truck = new THREE.Group();
     const trailer = new THREE.Mesh(unitBox, hospitalMat);

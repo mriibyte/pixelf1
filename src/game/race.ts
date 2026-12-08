@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Difficulty, GameMode, LiveryConfig, TrackDef, TrackSettings } from '../types';
+import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings } from '../types';
 import type { GhostFrame } from '../core/storage';
 import { saveBest, saveGhost } from '../core/storage';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
@@ -25,6 +25,7 @@ import { getAudio } from '../core/audio';
 import { CameraRig } from './camera';
 import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
 import { ROSTER } from './roster';
+import { RaceControl, type FlagState } from './raceControl';
 import type { Input } from '../core/input';
 import type { HudState, TimingRow } from '../ui/hud';
 import { formatTime } from '../core/format';
@@ -90,6 +91,12 @@ interface Car {
   recoveries: number;
   /** retired: classified as a DNF rather than a projected finish */
   retired: boolean;
+  /** accumulated crash damage, 0..1; heavy damage retires the car */
+  damage: number;
+  /** the next line crossing only restarts timing, it does not complete a lap */
+  restartPending: boolean;
+  /** progress and position when the car left the circuit, for track limits */
+  offProgress: { progress: number; place: number } | null;
 }
 
 export interface RaceStanding {
@@ -153,7 +160,7 @@ export class Race {
   readonly totalLaps: number;
   readonly cars: Car[] = [];
   readonly player: Car;
-  phase: 'countdown' | 'racing' | 'finished' = 'countdown';
+  phase: 'countdown' | 'racing' | 'suspended' | 'finished' = 'countdown';
   countdown = 4.2;
   lightsOn = 0;
   time = 0;
@@ -181,10 +188,20 @@ export class Race {
   private historyClock = 0;
   private penaltiesEnabled = true;
   private collisionsEnabled = true;
-  private flag: 'none' | 'yellow' | 'red' = 'none';
-  private flagSector = 1;
-  /** seconds left of a red-flag stoppage */
-  private redTimer = 0;
+  /** race control owns flags, the safety car decision and suspensions */
+  private control = new RaceControl();
+  /** physical safety-car entity, driven along the circuit */
+  private scVisual: CarVisual | null = null;
+  private scIndex = 0;
+  private scIndexF = 0;
+  private scSpeed = 0;
+  private scActive = false;
+  private scLaneTimer = 0;
+  private message = '';
+  private messageTimer = 0;
+  private suspendedFor = 0;
+  /** true while the countdown after a red flag is running */
+  private resuming = false;
 
   constructor(opts: RaceOptions) {
     this.trackName = opts.trackDef.name;
@@ -270,7 +287,7 @@ export class Race {
             // only the soft runners are committed to a stop; the harder
             // compounds stay out unless the tyres actually go off
             pitLap:
-              this.totalLaps >= 4 && i % 3 === 0
+              this.totalLaps >= 3 && i % 3 === 0
                 ? Math.max(
                     1,
                     Math.min(
@@ -294,6 +311,20 @@ export class Race {
       this.ghostVisual.group.visible = false;
       this.scene.add(this.ghostVisual.group);
     }
+
+    // the safety car is a real car on the circuit, not a banner
+    this.scVisual = createCarVisual({
+      ...DEFAULT_LIVERY,
+      teamName: 'RACE CONTROL',
+      driverName: 'SAFETY CAR',
+      number: 'SC',
+      primary: '#e8ebf1',
+      secondary: '#161a22',
+      accent: '#ff8a00',
+      pattern: 'twotone',
+    });
+    this.scVisual.group.visible = false;
+    this.scene.add(this.scVisual.group);
 
     this.cameraRig = new CameraRig(16 / 9);
     this.cameraRig.snap(this.camPosOf(this.player), this.player.phys.yaw);
@@ -385,6 +416,9 @@ export class Race {
       incident: 0,
       recoveries: 0,
       retired: false,
+      damage: 0,
+      restartPending: false,
+      offProgress: null,
     };
     return car;
   }
@@ -498,16 +532,25 @@ export class Race {
       this.applyStartLights();
       if (this.lightsOn > previousLights) getAudio().countdown(false);
       if (this.countdown <= 0) {
+        const resumed = this.resuming;
+        this.resuming = false;
         this.phase = 'racing';
         this.lightsOn = 0;
         this.applyStartLights();
         getAudio().countdown(true);
-        this.time = 0;
         for (const c of this.cars) {
-          c.lapStart = 0;
           // the whole field launches together: a random delay let the cars
           // ahead sit still while the ones behind piled into them
           c.startDelay = 0;
+          c.stuck = 0;
+          c.lapStart = resumed ? this.time : 0;
+        }
+        if (resumed) {
+          this.control.onRestarted();
+          this.message = 'GREEN FLAG · RACE RESUMED';
+          this.messageTimer = 4;
+        } else {
+          this.time = 0;
         }
       }
       return;
@@ -518,7 +561,9 @@ export class Race {
       // the classification is made of real finishers rather than DNF rows
       if (
         !this.resultSent &&
-        (this.finishTimer > 12 || this.cars.every((c) => c.finished))
+        (this.player.retired ||
+          this.finishTimer > 12 ||
+          this.cars.every((c) => c.finished))
       ) {
         this.resultSent = true;
         this.onFinish(this.buildResult());
@@ -527,20 +572,15 @@ export class Race {
     }
     if (this.resultSent) return;
 
-    if (this.redTimer > 0) {
-      // red flag: the clock and the whole field are held while the circuit
-      // is cleared, then racing resumes from the positions on track
-      this.redTimer = Math.max(0, this.redTimer - dt);
-      for (const car of this.cars) {
-        if (car.finished) continue;
-        car.phys.vel.set(0, 0, 0);
-        car.phys.speed = 0;
-      }
-      if (this.redTimer <= 0) this.flag = 'none';
+    if (this.phase === 'suspended') {
+      this.tickSuspension(dt);
       return;
     }
 
     this.time += dt;
+    this.messageTimer = Math.max(0, this.messageTimer - dt);
+    if (this.messageTimer <= 0) this.message = '';
+    this.updateSafetyCar(dt);
     this.updateProgresses();
     this.historyClock += dt;
     if (this.historyClock >= 0.4) {
@@ -589,8 +629,19 @@ export class Race {
               lateral: surface.lateral,
               progress: car.progress,
               playerProgress: this.player.progress,
-              grip: this.tyreGripOf(car),
+              // the AI plans its corner speeds on the grip it actually has:
+              // rain and worn tyres both shorten the braking zone
+              grip: this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
               pit: this.aiPitTarget(car, surface),
+              // race control also talks to the AI: local yellows, the safety
+              // car and no-overtaking zones arrive as a speed cap
+              speedLimit:
+                this.control.speedFactorAt(surface.index, this.path.count) *
+                car.phys.maxSpeed,
+              noOvertake: !this.control.overtakingAllowed(
+                surface.index,
+                this.path.count,
+              ),
               launch: this.time < 2.2,
               cars: this.cars
                 .filter((c) => c.id !== car.id)
@@ -610,12 +661,25 @@ export class Race {
         if (this.time < 1.2) {
           drive.throttle *= Math.min(1, 0.42 + this.time * 0.55);
         }
-        if (!car.isPlayer && this.flag === 'yellow') {
-          const sector = Math.min(3, Math.floor((car.index / this.path.count) * 3) + 1);
-          if (sector === this.flagSector) {
-            drive.throttle = Math.min(drive.throttle, 0.55);
-            if (drive.throttle < 0.1) drive.brake = Math.max(drive.brake, 0.1);
-          }
+        // Race control caps the whole field, the player included: a yellow
+        // zone, a double yellow or the safety car is not advisory.
+        const controlCap =
+          this.control.speedFactorAt(surface.index, this.path.count) *
+          car.phys.maxSpeed;
+        if (this.control.busy && car.phys.speed > controlCap) {
+          drive.throttle = 0;
+          drive.brake = Math.max(
+            drive.brake,
+            Math.min(1, (car.phys.speed - controlCap) / 7 + 0.2),
+          );
+        }
+        // blue flag: a car about to be lapped lifts and holds its line
+        if (this.control.isBlue(car.id) && car.phys.speed > 14) {
+          drive.throttle = Math.min(drive.throttle, 0.7);
+        }
+        // queue behind the safety car, no overtaking
+        if (this.scActive && this.control.scPhase !== 'in-lap') {
+          this.holdBehindSafetyCar(car, drive);
         }
 
         const gripBoost = car.isPlayer && this.difficulty === 'rookie' ? 1.06 : 1;
@@ -658,15 +722,26 @@ export class Race {
           ev.offTrack ? 0.5 : ev.kerb ? 0.28 : 0,
         );
 
+        // a destroyed car retires, whoever is driving it
+        if (car.phys.damage >= 1) this.retire(car);
+
         if (!car.isPlayer) {
-          if (car.phys.speed < 3 && !car.finished) car.stuck += dt;
+          this.tickReliability(car, dt);
+          if (
+            car.phys.speed < 1.2 &&
+            !car.finished &&
+            !surface.onPitLane &&
+            this.time > 4
+          ) {
+            car.stuck += dt;
+          }
           else car.stuck = 0;
           if (car.stuck > 2.5) {
-            // a third recovery ends the car's race, so a hopelessly stranded
-            // driver becomes a DNF instead of teleporting forever
+            // A car that never gets going again eventually retires: one
+            // recovery, then a DNF rather than teleporting forever.
             car.recoveries++;
             car.stuck = 0;
-            if (car.recoveries >= 3) this.retire(car);
+            if (car.recoveries >= 2 || car.phys.damage > 0.7) this.retire(car);
             else this.recoverCar(car);
           }
         }
@@ -674,7 +749,7 @@ export class Race {
 
     }
     this.resolveCarCollisions();
-    this.updateFlags(dt);
+    this.updateControl(dt);
     for (const car of this.cars) {
       if (car.finished) continue;
       const s = this.path.sample(car.index);
@@ -928,8 +1003,21 @@ export class Race {
         car.phys.vel.z -= s.right.z * vn * 1.25;
         const loss = Math.max(0.45, 1 - (0.3 + Math.abs(vn) * 1.2) * dt);
         car.phys.vel.multiplyScalar(loss);
+        // a hard barrier hit bends the car and kicks it off line, not just
+        // scrubs its speed
+        const hit = Math.abs(vn);
+        if (hit > 6) {
+          car.phys.addDamage(Math.max(0, hit - 6) / 240);
+          const dirSign = s.right.x + s.right.z >= 0 ? 1 : -1;
+          car.phys.yawRate = THREE.MathUtils.clamp(
+            car.phys.yawRate + dirSign * Math.min(0.5, hit * 0.02),
+            -2.4,
+            2.4,
+          );
+        }
         car.shake = Math.min(1, car.shake + (car.isPlayer ? Math.min(1, 0.35 + Math.abs(vn) * 0.14) : 0.35));
         if (car.isPlayer) getAudio().impact(0.35 + Math.abs(vn) * 0.14);
+        if (hit > 9) this.control.notifyCollision(hit);
       }
     }
     this.handlePitWall(car, near, dt);
@@ -980,66 +1068,318 @@ export class Race {
    * half a second costs a second, with a short cooldown so one long excursion
    * cannot stack itself into a drive-through.
    */
+  /**
+   * Track limits no longer cost a second for every second off the road. A
+   * penalty is only applied when a car leaves the circuit and rejoins having
+   * gained a place it did not hold when it went off.
+   */
   private applyTrackLimits(car: Car, dt: number): void {
     if (!this.penaltiesEnabled || this.phase !== 'racing') {
       car.offTimer = 0;
+      car.offProgress = null;
       return;
     }
     car.limitsCooldown = Math.max(0, car.limitsCooldown - dt);
-    if (car.offTrack && car.phys.speed > 7) {
+    if (car.offTrack && car.phys.speed > 6) {
       car.offTimer += dt;
-      if (car.offTimer >= 0.5 && car.limitsCooldown <= 0) {
-        car.penalty += 1;
-        car.offTimer = 0;
-        car.limitsCooldown = 1.5;
+      if (!car.offProgress) {
+        car.offProgress = { progress: car.progress, place: car.position };
       }
-    } else {
-      car.offTimer = 0;
+      return;
+    }
+    if (car.offProgress && car.offTimer > 1.2) {
+      const gained = car.offProgress.place - car.position;
+      const kept = car.progress - car.offProgress.progress;
+      if (gained > 0 && kept > 0.0004 && car.limitsCooldown <= 0) {
+        car.penalty += 5;
+        car.limitsCooldown = 3;
+        this.message = `${car.name} · 5s PENALTY · GAINED ADVANTAGE`;
+        this.messageTimer = 4;
+      }
+    }
+    car.offTimer = 0;
+    car.offProgress = null;
+  }
+
+  // ------------------------------------------------------------ race control
+  /** Signed metres from one sample to another, shortest way round the lap. */
+  private gapAhead(from: number, to: number): number {
+    const N = this.path.count;
+    let d = (to - from + N) % N;
+    if (d > N / 2) d -= N;
+    return d * this.path.spacing;
+  }
+
+  private leader(): Car {
+    let best = this.player;
+    for (const c of this.cars) {
+      if (c.finished) continue;
+      if (c.progress > best.progress) best = c;
+    }
+    return best;
+  }
+
+  private updateControl(dt: number): void {
+    // blue flag: a car at least a lap down is shown blue when a faster car
+    // is closing on it from behind
+    for (const car of this.cars) {
+      if (car.finished) {
+        this.control.setBlue(car.id, false);
+        continue;
+      }
+      let blue = false;
+      for (const other of this.cars) {
+        if (other === car || other.finished) continue;
+        if (other.progress - car.progress < 0.9) continue;
+        const gap = this.gapAhead(car.index, other.index);
+        if (gap > -320 && gap < -2) {
+          blue = true;
+          break;
+        }
+      }
+      this.control.setBlue(car.id, blue);
+    }
+
+    this.control.update(
+      dt,
+      this.cars.map((c) => ({
+        id: c.id,
+        index: c.index,
+        speed: c.phys.speed,
+        progress: c.progress,
+        offTrack: c.offTrack,
+        onTrack: !c.offTrack,
+        inPit: c.isPlayer
+          ? this.playerInPit
+          : inPitWindow(this.circuit.pitLane, c.index, this.path.count),
+        retired: c.retired,
+        finished: c.finished,
+        damage: c.phys.damage,
+      })),
+      {
+        count: this.path.count,
+        lapsLeft: this.totalLaps - Math.max(0, this.player.crossings - 1),
+        racing: this.phase === 'racing',
+        scOnTrack: this.scActive,
+        scTime: this.control.scTimer,
+        raceTime: this.time,
+      },
+    );
+    for (const ev of this.control.takeEvents()) {
+      if (ev === 'green' || ev === 'sc-ended') continue;
+      if (ev.kind === 'red-flag') this.suspendRace();
     }
   }
 
+  /** The safety car leads the field at a controlled pace. */
+  private updateSafetyCar(dt: number): void {
+    const control = this.control;
+    if (!this.scActive && control.scPhase === 'deploying') {
+      const leader = this.leader();
+      this.scIndexF = leader.index + Math.round(55 / this.path.spacing);
+      this.scIndex = this.path.wrap(Math.round(this.scIndexF));
+      this.scSpeed = Math.max(10, leader.phys.speed * 0.45);
+      this.scActive = true;
+      this.scLaneTimer = 0;
+      if (this.scVisual) this.scVisual.group.visible = true;
+      this.message = 'SAFETY CAR DEPLOYED · NO OVERTAKING';
+      this.messageTimer = 5;
+    }
+    if (!this.scActive) return;
+    const top = control.scPhase === 'in-lap' ? PIT_LIMIT : 27;
+    this.scSpeed = Math.max(
+      0,
+      this.scSpeed + Math.max(-7 * dt, Math.min(3 * dt, top - this.scSpeed)),
+    );
+    this.scIndexF += (this.scSpeed * dt) / this.path.spacing;
+    const N = this.path.count;
+    this.scIndexF = ((this.scIndexF % N) + N) % N;
+    this.scIndex = this.path.wrap(Math.round(this.scIndexF));
+    const s = this.path.sample(this.scIndex);
+    if (this.scVisual) {
+      const g = this.scVisual.group;
+      g.position.set(s.pos.x, s.pos.y + 0.02, s.pos.z);
+      g.rotation.order = 'YXZ';
+      g.rotation.set(0, Math.atan2(s.tangent.x, s.tangent.z), -this.path.bankAngleAt(this.scIndex));
+      for (const w of this.scVisual.wheelSpins) w.rotation.x += (this.scSpeed * dt) / 0.37;
+    }
+    if (control.scPhase === 'deploying' && control.scTimer > 2.5) {
+      control.markLeading();
+    }
+    if (control.scPhase === 'in-lap') {
+      this.scLaneTimer += dt;
+      if (this.scLaneTimer > 8) this.endSafetyCar();
+    }
+  }
+
+  private endSafetyCar(): void {
+    this.scActive = false;
+    this.scIndexF = 0;
+    if (this.scVisual) this.scVisual.group.visible = false;
+    this.control.scEnded();
+  }
+
   /**
-   * Race control. A car stopped or off the circuit raises a local yellow that
-   * makes the field lift in that sector; if it stays there the race is red
-   * flagged and held until the track is clear.
+   * Queue discipline behind the safety car: every car keeps a gap to the car
+   * (or the SC) directly ahead and is not allowed to close up and pass.
    */
-  private updateFlags(dt: number): void {
-    if (this.phase !== 'racing' || this.redTimer > 0) return;
-    const pit = this.circuit.pitLane;
-    let worst: Car | null = null;
-    for (const car of this.cars) {
-      if (car.finished || car.retired) {
-        car.incident = 0;
-        continue;
+  private holdBehindSafetyCar(car: Car, drive: DriveInput): void {
+    let gap = Infinity;
+    const scGap = this.gapAhead(car.index, this.scIndex);
+    if (scGap > -8 && scGap < 160) gap = scGap;
+    for (const other of this.cars) {
+      if (other === car || other.finished) continue;
+      const g = this.gapAhead(car.index, other.index);
+      if (g > -8 && g < gap) gap = g;
+    }
+    if (!Number.isFinite(gap)) return;
+    const speed = car.phys.speed;
+    const target = 10 + speed * 0.5;
+    if (gap < target) {
+      const close = 1 - Math.max(0, gap) / target;
+      if (gap < target * 0.55) {
+        drive.throttle = 0;
+        drive.brake = Math.max(drive.brake, Math.min(1, 0.1 + close * 0.95));
+      } else {
+        // caught up to the queue: hold station rather than stopping dead
+        drive.throttle = Math.min(drive.throttle, 0.5);
       }
-      const inPit = car.isPlayer
-        ? this.playerInPit
-        : inPitWindow(pit, car.index, this.path.count);
-      const incident = !inPit && (car.offTrack || car.phys.speed < 4);
-      car.incident = incident ? car.incident + dt : Math.max(0, car.incident - dt * 2);
-      if (car.incident > 0.9 && (!worst || car.incident > worst.incident)) worst = car;
     }
-    if (!worst) {
-      if (this.cars.every((c) => c.incident < 0.4)) this.flag = 'none';
-      return;
+    if (gap < 3 && speed > this.scSpeed + 0.5) {
+      car.phys.vel.multiplyScalar(0.94);
     }
-    this.flag = 'yellow';
-    this.flagSector = Math.min(3, Math.floor((worst.index / this.path.count) * 3) + 1);
-    if (worst.incident > 6) {
-      this.flag = 'red';
-      this.redTimer = 4;
-      for (const c of this.cars) c.incident = 0;
-      getAudio().impact(0.6);
+  }
+
+  private suspendRace(): void {
+    if (this.phase !== 'racing') return;
+    this.phase = 'suspended';
+    this.suspendedFor = 0;
+    this.resuming = false;
+    this.scActive = false;
+    if (this.scVisual) this.scVisual.group.visible = false;
+    this.control.scPhase = 'none';
+    for (const car of this.cars) {
+      if (car.finished) continue;
+      car.phys.vel.set(0, 0, 0);
+      car.phys.speed = 0;
+      car.phys.yawRate = 0;
+      car.phys.steerSmooth = 0;
+      car.stuck = 0;
+      car.incident = 0;
+      car.pitService = 0;
+    }
+    this.playerInPit = false;
+    this.playerAtBox = false;
+    this.control.flag = 'red';
+    this.message = 'RED FLAG · RACE SUSPENDED';
+    this.messageTimer = 8;
+    getAudio().impact(0.6);
+  }
+
+  /** The clock and the field are held until the restart grid is set. */
+  private tickSuspension(dt: number): void {
+    this.suspendedFor += dt;
+    for (const car of this.cars) {
+      if (car.finished) continue;
+      car.phys.vel.set(0, 0, 0);
+      car.phys.speed = 0;
+      car.phys.yawRate = 0;
+    }
+    if (this.suspendedFor > 4.5 && !this.resuming) this.gridRestart();
+  }
+
+  /**
+   * Red-flag restart: the field lines up in current classification order and
+   * restarts from the grid with the race clock and lap count preserved.
+   */
+  private gridRestart(): void {
+    const order = this.cars
+      .filter((c) => !c.retired && !c.finished)
+      .sort((a, b) => b.progress - a.progress);
+    const slots = gridSlots(this.path, 10);
+    order.forEach((car, i) => {
+      const slot = slots[Math.min(i, slots.length - 1)];
+      car.phys.reset(slot.pos, slot.yaw);
+      car.hint = slot.index;
+      car.index = slot.index;
+      car.lateral = 0;
+      car.crossings = Math.max(1, car.crossings);
+      car.restartPending = true;
+      car.lapStart = this.time;
+      car.sectors = [null, null, null];
+      car.lapTrace = [];
+      // progress is carried over untouched: the grid order is the standing
+      // order and the restart must not shuffle the classification
+      car.history = [{ t: this.time, progress: car.progress }];
+      car.pitService = 0;
+      car.pitExit = false;
+      car.pitArmed = true;
+      car.stuck = 0;
+      car.incident = 0;
+      car.offTimer = 0;
+      car.offProgress = null;
+      car.tyreWear = Math.min(0.9, car.tyreWear);
+      car.visual.group.position.copy(slot.pos);
+      car.visual.group.rotation.set(0, slot.yaw, 0);
+    });
+    this.playerInPit = false;
+    this.playerAtBox = false;
+    this.updatePositions();
+    this.refreshTiming();
+    this.refreshCamPos();
+    this.cameraRig.snap(this.camPosOf(this.player), this.player.phys.yaw);
+    this.phase = 'countdown';
+    this.resuming = true;
+    this.suspendedFor = 0;
+    this.countdown = 4.2;
+    this.lightsOn = 0;
+    this.applyStartLights();
+    this.message = 'RESTART · GRID FORMATION';
+    this.messageTimer = 4;
+  }
+
+  private tickReliability(car: Car, dt: number): void {
+    if (this.phase !== 'racing' || car.retired || !car.ai) return;
+    // per-second chance of a mechanical failure, worse on a damaged car
+    const p = (1 - car.ai.reliability) * 0.02 * (1 + car.phys.damage * 6) * dt;
+    if (Math.random() < p) {
+      car.phys.addDamage(1);
+      this.message = `${car.name} · MECHANICAL FAILURE`;
+      this.messageTimer = 4;
+      this.control.forget(car.id);
     }
   }
 
   private retire(car: Car): void {
-    if (car.retired || car.isPlayer) return;
+    if (car.retired) return;
     car.retired = true;
     car.finished = true;
     car.finishTime = Number.POSITIVE_INFINITY;
     car.phys.vel.set(0, 0, 0);
     car.phys.speed = 0;
+    car.phys.yawRate = 0;
+    // park a retired car off the racing line so it is not left in the road
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    const s = this.path.sample(near.index);
+    const side = near.lateral >= 0 ? 1 : -1;
+    const off = this.path.halfWidth + 3.4;
+    car.phys.pos.set(
+      s.pos.x + s.right.x * side * off,
+      s.pos.y,
+      s.pos.z + s.right.z * side * off,
+    );
+    car.visual.group.position.set(car.phys.pos.x, car.visY, car.phys.pos.z);
+    this.control.forget(car.id);
+    this.message = car.isPlayer ? 'RETIRED · DNF' : `${car.name} · RETIRED`;
+    this.messageTimer = 4;
+    if (car.isPlayer) {
+      this.phase = 'finished';
+      this.finishTimer = 0;
+      this.resultSent = false;
+      this.control.finish();
+      this.scActive = false;
+      if (this.scVisual) this.scVisual.group.visible = false;
+    }
   }
 
   setPenalties(on: boolean): void {
@@ -1070,6 +1410,8 @@ export class Race {
         let bestPen = 0;
         let nx = 0;
         let nz = 0;
+        let cx = 0;
+        let cz = 0;
         for (const p of ca) {
           for (const q of cb) {
             const dx = q.x - p.x;
@@ -1082,10 +1424,13 @@ export class Race {
               bestPen = pen;
               nx = dx / d;
               nz = dz / d;
+              cx = (p.x + q.x) * 0.5;
+              cz = (p.z + q.z) * 0.5;
             }
           }
         }
         if (bestPen <= 0) continue;
+        // separate first so the cars never overlap, then exchange momentum
         const push = bestPen * 0.5;
         a.phys.pos.x -= nx * push;
         a.phys.pos.z -= nz * push;
@@ -1094,21 +1439,33 @@ export class Race {
         const rvx = b.phys.vel.x - a.phys.vel.x;
         const rvz = b.phys.vel.z - a.phys.vel.z;
         const vn = rvx * nx + rvz * nz;
-        if (vn < 0) {
-          // only the closing velocity is exchanged: a rear-end tag nudges the
-          // car ahead forward instead of scrubbing both cars down to a crawl
-          const imp = vn * 0.45;
-          a.phys.vel.x += nx * imp;
-          a.phys.vel.z += nz * imp;
-          b.phys.vel.x -= nx * imp;
-          b.phys.vel.z -= nz * imp;
+        if (vn >= 0) continue;
+        // equal masses: an equal and opposite velocity change, with a little
+        // restitution so the cars bounce apart instead of merging
+        const severity = -vn;
+        const jv = ((1 + 0.18) * severity) / 2;
+        // contact offset from each car's centre: a hit on a corner spins the
+        // car, a square hit on the side pushes it sideways
+        const arm = 0.18;
+        const rax = (cx - a.phys.pos.x) * arm;
+        const raz = (cz - a.phys.pos.z) * arm;
+        const rbx = (cx - b.phys.pos.x) * arm;
+        const rbz = (cz - b.phys.pos.z) * arm;
+        a.phys.applyImpulse(-nx * jv, -nz * jv, rax, raz);
+        b.phys.applyImpulse(nx * jv, nz * jv, rbx, rbz);
+        // damage grows with the square of the closing speed: a light rub is
+        // harmless, a 250 km/h impact is not
+        const dmg = Math.max(0, severity - 4) ** 2 / 2200;
+        a.phys.addDamage(dmg);
+        b.phys.addDamage(dmg);
+        if (severity > 6) {
+          a.shake = Math.min(1, severity / 22);
+          b.shake = Math.min(1, severity / 22);
           if (a.isPlayer || b.isPlayer) {
-            this.player.shake = Math.max(
-              this.player.shake,
-              Math.min(1, 0.25 + Math.abs(vn) * 0.09),
-            );
-            getAudio().impact(0.25 + Math.abs(vn) * 0.09);
+            this.player.shake = Math.min(1, 0.3 + severity / 18);
+            getAudio().impact(Math.min(1, 0.2 + severity / 20));
           }
+          this.control.notifyCollision(severity);
         }
       }
     }
@@ -1120,30 +1477,43 @@ export class Race {
     const cur = newIndex;
     const dp = (0 - prev + N) % N;
     const dc = (cur - prev + N) % N;
+    // signed distance moved this step, in laps: continuous through restarts
+    const signed = dc > N / 2 ? dc - N : dc;
+    car.progress += (signed * this.path.spacing) / this.path.length;
     const crossedLine = dc > 0 && dc < N / 2 && dp > 0 && dp <= dc;
 
     if (crossedLine) {
-      car.crossings++;
-      if (car.crossings > 1) {
-        const lapTime = this.time - car.lapStart;
-        car.lastLap = lapTime;
-        if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
-        if (car.isPlayer) this.onPlayerLap(lapTime, car);
+      if (car.restartPending) {
+        // the first crossing after a red-flag restart merely begins the lap
+        car.restartPending = false;
+        car.lapStart = this.time;
+      } else {
+        car.crossings++;
+        if (car.crossings > 1) {
+          const lapTime = this.time - car.lapStart;
+          car.lastLap = lapTime;
+          if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
+          if (car.isPlayer) this.onPlayerLap(lapTime, car);
+        }
+        car.lapStart = this.time;
+        if (car.crossings > this.totalLaps) {
+          car.finished = true;
+          car.finishTime = this.time + car.penalty;
+          if (car.isPlayer) {
+            this.phase = 'finished';
+            this.finishTimer = 0;
+            car.visual.group.visible = true;
+            this.control.finish();
+            this.scActive = false;
+            if (this.scVisual) this.scVisual.group.visible = false;
+            this.message = 'CHEQUERED FLAG';
+            this.messageTimer = 6;
+          }
+        }
       }
-      car.lapStart = this.time;
       car.sectors = [null, null, null];
       car.lapTrace = [];
       car.traceClock = 0;
-      if (car.crossings > this.totalLaps) {
-        car.finished = true;
-        car.finishTime = this.time + car.penalty;
-        if (car.isPlayer) {
-          this.phase = 'finished';
-          this.finishTimer = 0;
-          this.flag = 'none';
-          car.visual.group.visible = true;
-        }
-      }
     }
 
     for (let k = 0; k < 2; k++) {
@@ -1155,7 +1525,6 @@ export class Race {
     }
 
     car.index = cur;
-    car.progress = car.crossings - 1 + cur / N;
     this.updatePositions();
   }
 
@@ -1226,11 +1595,8 @@ export class Race {
   }
 
   private updateProgresses(): void {
-    for (const car of this.cars) {
-      if (!car.finished) {
-        car.progress = car.crossings - 1 + car.index / this.path.count;
-      }
-    }
+    // Progress is integrated from distance travelled, not rebuilt from the lap
+    // counter, so a red-flag re-grid can never reorder the classification.
     this.updatePositions();
   }
 
@@ -1306,14 +1672,16 @@ export class Race {
       phase: this.phase,
       offTrack: p.offTrack,
       penalty: p.penalty,
-      flag: this.flag,
-      flagSector: this.flagSector,
-      redCountdown: this.redTimer,
+      flag: this.control.flag,
+      flagSector: this.control.zones[0]?.sector ?? 1,
+      redCountdown:
+        this.phase === 'suspended' ? Math.max(0, 6 - this.suspendedFor) : 0,
+      scActive: this.scActive,
+      scPhase: this.control.scPhase,
+      blueFlag: this.control.isBlue(this.player.id),
+      raceMessage: this.message,
       limitsWarning:
-        this.penaltiesEnabled &&
-        this.phase === 'racing' &&
-        p.offTrack &&
-        p.phys.speed > 7,
+        this.phase === 'racing' && p.offTrack && p.offTimer > 0.9,
       tow: p.phys.draft,
       dirtyAir: p.phys.dirtyAir,
       wrongWay: p.wrongWay > 0.55,
@@ -1354,12 +1722,15 @@ export class Race {
       })),
       message:
         this.phase === 'finished'
-          ? 'CHEQUERED FLAG · FIELD FINISHING'
-          : this.mode === 'time'
-            ? best
-              ? `GHOST ${formatTime(best)}`
-              : 'NO GHOST YET'
-            : '',
+          ? this.player.retired
+            ? 'RETIRED · DNF'
+            : 'CHEQUERED FLAG · FIELD FINISHING'
+          : this.message ||
+            (this.mode === 'time'
+              ? best
+                ? `GHOST ${formatTime(best)}`
+                : 'NO GHOST YET'
+              : ''),
     };
   }
 
@@ -1424,7 +1795,7 @@ export class Race {
       standings,
       bestLap: p.bestLap,
       fastestLap: fastest,
-      playerFinished: p.finished,
+      playerFinished: p.finished && !p.retired,
     };
   }
 

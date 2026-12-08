@@ -8,7 +8,7 @@ export interface PitLane {
   boxIndex: number;
   /** lateral offset of the lane's inner edge, where its wall stands */
   inner: number;
-  /** lateral offset of the lane's outer edge, along the circuit barrier */
+  /** lateral offset of the lane's outer edge, along the garages */
   outer: number;
 }
 
@@ -16,11 +16,11 @@ export interface PitLane {
 export const PIT_LIMIT = 80 / 3.6;
 
 /** Stationary time for a tyre change, in seconds. */
-export const PIT_SERVICE_TIME = 1.4;
+export const PIT_SERVICE_TIME = 2.1;
 
 /** Samples at each end of the lane where the separating wall is open. */
-export const PIT_ENTRY_GAP = 24;
-export const PIT_EXIT_GAP = 12;
+export const PIT_ENTRY_GAP = 34;
+export const PIT_EXIT_GAP = 14;
 
 /**
  * How early a car has to commit to a stop. Before the opening it brakes on the
@@ -30,19 +30,19 @@ export const PIT_EXIT_GAP = 12;
 export const PIT_COMMIT = PIT_ENTRY_GAP - 2;
 
 /** The first bay sits this far past the opening, clear of the wall. */
-export const PIT_BOX_AFTER_ENTRY = PIT_ENTRY_GAP + 2;
+export const PIT_BOX_AFTER_ENTRY = PIT_ENTRY_GAP + 4;
 
 /** Height and thickness of the solid pit wall, in metres. */
 export const PIT_WALL_HEIGHT = 1.15;
 export const PIT_WALL_THICKNESS = 0.55;
 
 /** Samples between neighbouring bays. Ten bays fill the space between the two
- *  wall openings. */
-export const PIT_BAY_GAP = 3;
+ *  wall openings with enough room to drive in and out of each box. */
+export const PIT_BAY_GAP = 5;
 export const PIT_BAYS = 10;
 
 /** How far from a bay's centre a car still counts as stopped in it (metres). */
-export const PIT_BOX_RADIUS = 9;
+export const PIT_BOX_RADIUS = 7;
 
 export function inPitWindow(pit: PitLane, index: number, count: number): boolean {
   return ((index - pit.entry + count) % count) < pit.span;

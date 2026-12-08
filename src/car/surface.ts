@@ -65,7 +65,7 @@ export function makeSurfaceResolver(
       const onKerb = lat > hw && lat <= hw + 1.7;
       const onGravel = lat > hw + 1.7 && lat <= hw + 7;
       let grip = baseGrip;
-      if (!onTrack) grip *= onKerb ? 0.92 : 0.55;
+      if (!onTrack) grip *= onKerb ? 0.92 : 0.64;
       return {
         index: n.index,
         lateral: n.lateral,

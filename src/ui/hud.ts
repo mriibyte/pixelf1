@@ -61,16 +61,23 @@ export interface HudState {
   };
   countdown: number;
   lightsOn: number;
-  phase: 'countdown' | 'racing' | 'finished';
+  phase: 'countdown' | 'racing' | 'suspended' | 'finished';
   offTrack: boolean;
   /** seconds of track-limit penalties collected so far */
   penalty: number;
   limitsWarning: boolean;
-  flag: 'none' | 'yellow' | 'red';
+  flag: 'none' | 'green' | 'yellow' | 'double-yellow' | 'red' | 'chequered';
   /** 1..3 while a yellow flag is out */
   flagSector: number;
   /** seconds left of a red-flag stoppage */
   redCountdown: number;
+  /** the safety car is physically on the circuit */
+  scActive: boolean;
+  scPhase: 'none' | 'deploying' | 'leading' | 'in-lap';
+  /** the player is being shown a blue flag */
+  blueFlag: boolean;
+  /** race-control broadcast line, if any */
+  raceMessage: string;
   wrongWay: boolean;
   sectors: Array<number | null>;
   cars: MiniCar[];
@@ -373,15 +380,29 @@ export class Hud {
 
     const flag = this.els['h-flag'];
     if (flag) {
-      flag.classList.toggle('hidden', s.flag === 'none');
-      flag.classList.toggle('yellow', s.flag === 'yellow');
-      flag.classList.toggle('red', s.flag === 'red');
-      const label =
-        s.flag === 'red'
-          ? `RED FLAG · ${Math.ceil(s.redCountdown)}`
-          : s.flag === 'yellow'
-            ? `YELLOW · SECTOR ${s.flagSector}`
-            : '';
+      const red = s.flag === 'red';
+      const yellow = s.flag === 'yellow' || s.flag === 'double-yellow';
+      const visible = red || yellow || s.blueFlag;
+      flag.classList.toggle('hidden', !visible);
+      flag.classList.toggle('yellow', !red && yellow);
+      flag.classList.toggle('red', red);
+      flag.classList.toggle('blue', !red && !yellow && s.blueFlag);
+      flag.classList.toggle('sc', !red && s.scActive && !s.blueFlag);
+      const label = red
+        ? s.phase === 'suspended'
+          ? 'RED FLAG · RACE SUSPENDED'
+          : 'RED FLAG'
+        : s.scActive
+          ? s.scPhase === 'in-lap'
+            ? 'SAFETY CAR · IN THIS LAP'
+            : 'SAFETY CAR · NO OVERTAKING'
+          : s.blueFlag && !yellow
+            ? 'BLUE FLAG · LET LEADER THROUGH'
+            : s.flag === 'double-yellow'
+              ? `DOUBLE YELLOW · SECTOR ${s.flagSector}`
+              : s.flag === 'yellow'
+                ? `YELLOW · SECTOR ${s.flagSector}`
+                : '';
       if (flag.textContent !== label) flag.textContent = label;
     }
 
