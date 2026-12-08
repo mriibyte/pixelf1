@@ -104,11 +104,19 @@ export class RaceControl {
     this.zones = [];
     this.scPhase = 'none';
     this.scTimer = 0;
+    this.scDeployTime = -1;
     this.suspended = false;
+    this.restartCountdown = 0;
     this.blue.clear();
     this.hazard.clear();
     this.messages = [];
+    this.scCount = 0;
+    this.redCount = 0;
+    this.deployCooldown = 0;
+    this.redCooldown = 0;
+    this.clearTime = 0;
     this.pending = [];
+    this.sinceUpdate = 0;
   }
 
   /** Race tells control when a car has been lapped so it can show blue. */
@@ -122,12 +130,18 @@ export class RaceControl {
   }
 
   notifyCollision(severity: number): void {
-    // a heavy hit is an incident, but race control never panics over one tap
+    // A heavy impact is an immediate safety-car trigger. Set the phase here,
+    // rather than only queueing an event, so the physical SC can deploy on the
+    // next simulation step.
     if (severity < 9) return;
     if (this.scPhase !== 'none' || this.scCount >= MAX_SC) return;
     if (this.deployCooldown > 0) return;
-    this.pending.push({ kind: 'sc-deploy', reason: 'COLLISION' });
+    this.scPhase = 'deploying';
+    this.scTimer = 0;
+    this.scCount++;
     this.deployCooldown = SC_COOLDOWN;
+    this.push('SAFETY CAR DEPLOYED', 'yellow');
+    this.pending.push({ kind: 'sc-deploy', reason: 'COLLISION' });
   }
 
   /** Clear the hazard record for a car that has retired. */
