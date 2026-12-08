@@ -1212,9 +1212,12 @@ export class Race {
     const control = this.control;
     if (!this.scActive && control.scPhase === 'deploying') {
       const leader = this.leader();
-      this.scIndexF = leader.index + Math.round(55 / this.path.spacing);
+      // Deploy just ahead of the leader so the field can catch and queue
+      // behind it promptly. A 55m gap put it outside the player's camera view
+      // on most grid positions, making deployment look like a no-op.
+      this.scIndexF = leader.index + Math.round(20 / this.path.spacing);
       this.scIndex = this.path.wrap(Math.round(this.scIndexF));
-      this.scSpeed = Math.max(10, leader.phys.speed * 0.45);
+      this.scSpeed = Math.max(12, leader.phys.speed * 0.6);
       this.scActive = true;
       this.scLaneTimer = 0;
       if (this.scVisual) this.scVisual.group.visible = true;
@@ -1396,16 +1399,10 @@ export class Race {
     car.phys.vel.set(0, 0, 0);
     car.phys.speed = 0;
     car.phys.yawRate = 0;
-    // park a retired car off the racing line so it is not left in the road
-    const near = this.path.nearest(car.phys.pos, car.hint);
-    const s = this.path.sample(near.index);
-    const side = near.lateral >= 0 ? 1 : -1;
-    const off = this.path.halfWidth + 3.4;
-    car.phys.pos.set(
-      s.pos.x + s.right.x * side * off,
-      s.pos.y,
-      s.pos.z + s.right.z * side * off,
-    );
+    // Keep the car where the failure happened. Moving it straight to the
+    // gravel makes a DNF look like a teleport and hides the actual incident
+    // location from race control. A stopped retired car remains a track hazard
+    // until the race-control system clears it or the session ends.
     car.visual.group.position.set(car.phys.pos.x, car.visY, car.phys.pos.z);
     this.control.forget(car.id);
     this.message = car.isPlayer ? 'RETIRED · DNF' : `${car.name} · RETIRED`;
