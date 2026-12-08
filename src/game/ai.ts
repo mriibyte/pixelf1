@@ -154,6 +154,18 @@ export class AIDriver {
     }
     const pit = w.pit ?? null;
     if (pit?.offset !== undefined) offsetTarget = pit.offset;
+
+    // Apply a running-wide mistake before smoothing the target. Previously this
+    // adjustment happened after this.offset had already been updated, so the
+    // AI never actually moved toward the outside line.
+    if (this.mistake?.kind === 'wide') {
+      const outward = this.offset >= 0 ? 1 : -1;
+      offsetTarget = THREE.MathUtils.clamp(
+        offsetTarget + outward * 3.4,
+        -hw + 1.2,
+        hw - 1.2,
+      );
+    }
     this.offset +=
       (offsetTarget - this.offset) * Math.min(1, dt * (pit ? 3.4 : 2.4));
 
@@ -197,16 +209,6 @@ export class AIDriver {
       this.mistake.timer -= dt;
       if (this.mistake.timer <= 0) this.mistake = null;
     }
-    // running wide: the car's line drifts toward the outside of the road
-    if (this.mistake?.kind === 'wide') {
-      const outward = this.offset >= 0 ? 1 : -1;
-      offsetTarget = THREE.MathUtils.clamp(
-        offsetTarget + outward * 3.4,
-        -hw + 1.2,
-        hw - 1.2,
-      );
-    }
-
     // dirty air costs front downforce, so the driver must slow for corners
     // Corner speed from the same grip budget the physics uses: downforce grows
     // with the square of speed, so a fast corner carries more lateral load.
