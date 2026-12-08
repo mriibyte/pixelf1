@@ -158,7 +158,7 @@ export class AIDriver {
     // Apply a running-wide mistake before smoothing the target. Previously this
     // adjustment happened after this.offset had already been updated, so the
     // AI never actually moved toward the outside line.
-    if (this.mistake?.kind === 'wide') {
+    if (!pit && this.mistake?.kind === 'wide') {
       const outward = this.offset >= 0 ? 1 : -1;
       offsetTarget = THREE.MathUtils.clamp(
         offsetTarget + outward * 3.4,
