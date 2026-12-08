@@ -129,23 +129,10 @@ export class RaceControl {
     return this.blue.has(id);
   }
 
-  notifyCollision(severity: number): void {
-    // A heavy impact is an immediate safety-car trigger. Set the phase here,
-    // rather than only queueing an event, so the physical SC can deploy on the
-    // next simulation step.
-    // resolveCarCollisions only reports impacts above 6 m/s. Treat a
-    // genuinely hard reported impact as a deployment trigger; the previous
-    // 9 m/s cutoff let many heavy shunts produce only a yellow flag.
-    if (severity < 7) return;
-    if (this.scPhase !== 'none' || this.scCount >= MAX_SC) return;
-    if (this.deployCooldown > 0) return;
-    this.scPhase = 'deploying';
-    this.scTimer = 0;
-    this.scCount++;
-    this.deployCooldown = SC_COOLDOWN;
-    this.push('SAFETY CAR DEPLOYED', 'yellow');
-    this.pending.push({ kind: 'sc-deploy', reason: 'COLLISION' });
-  }
+  // Collision callbacks deliberately do not deploy a safety car. A brief
+  // contact can have a high relative speed without leaving either car stranded.
+  // The sustained-hazard logic in update() is the sole collision-independent
+  // route to yellow / safety-car deployment.
 
   /** Clear the hazard record for a car that has retired. */
   forget(id: number): void {
@@ -363,7 +350,7 @@ export class RaceControl {
    */
   speedFactorAt(index: number, count: number): number {
     if (this.suspended) return 0;
-    if (this.scPhase !== 'none') return 0.4;
+    if (this.scPhase !== 'none') return 0.68;
     const sector = sectorOf(index, count);
     const zone = this.zones.find((z) => z.sector === sector);
     if (!zone) return 1;
