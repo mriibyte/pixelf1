@@ -673,6 +673,42 @@ export class Race {
             Math.min(1, (car.phys.speed - controlCap) / 7 + 0.2),
           );
         }
+        // Under a local yellow, the player must not use the reduced speed
+        // limit to pass a slower car. Match a nearby car ahead in the same lane.
+        if (
+          car.isPlayer &&
+          this.control.zones.length > 0 &&
+          !this.control.overtakingAllowed(surface.index, this.path.count)
+        ) {
+          let nearestAhead: Car | null = null;
+          let nearestGap = Infinity;
+          for (const other of this.cars) {
+            if (other === car || other.finished || other.retired) continue;
+            const gap = this.gapAhead(surface.index, other.index);
+            if (
+              gap > 1 &&
+              gap < 24 &&
+              Math.abs(other.lateral - car.lateral) < 4.5 &&
+              gap < nearestGap
+            ) {
+              nearestAhead = other;
+              nearestGap = gap;
+            }
+          }
+          if (nearestAhead && car.phys.speed > nearestAhead.phys.speed + 0.5) {
+            drive.throttle = 0;
+            const closingSpeed = car.phys.speed - nearestAhead.phys.speed;
+            drive.brake = Math.max(
+              drive.brake,
+              THREE.MathUtils.clamp(
+                closingSpeed / 9 + (24 - nearestGap) / 30,
+                0.12,
+                1,
+              ),
+            );
+          }
+        }
+
         // blue flag: a car about to be lapped lifts and holds its line
         if (this.control.isBlue(car.id) && car.phys.speed > 14) {
           drive.throttle = Math.min(drive.throttle, 0.7);
@@ -1341,7 +1377,9 @@ export class Race {
   private tickReliability(car: Car, dt: number): void {
     if (this.phase !== 'racing' || car.retired || !car.ai) return;
     // per-second chance of a mechanical failure, worse on a damaged car
-    const p = (1 - car.ai.reliability) * 0.02 * (1 + car.phys.damage * 6) * dt;
+    // Reliability is a per-second hazard rate. Keep failures uncommon for
+    // healthy cars, but let a full field produce the occasional believable DNF.
+    const p = (1 - car.ai.reliability) * 0.055 * (1 + car.phys.damage * 6) * dt;
     if (Math.random() < p) {
       car.phys.addDamage(1);
       this.message = `${car.name} · MECHANICAL FAILURE`;
