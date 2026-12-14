@@ -38,7 +38,7 @@ const DIFFICULTY_AGGRO: Record<Difficulty, number> = {
 };
 
 export function aiMaxSpeed(difficulty: Difficulty): number {
-  return difficulty === 'rookie' ? 80 : difficulty === 'pro' ? 87 : 93;
+  return difficulty === 'rookie' ? 84 : difficulty === 'pro' ? 91 : 97;
 }
 
 export function aiSkill(difficulty: Difficulty): number {
@@ -90,6 +90,9 @@ export class AIDriver {
     let offsetTarget = launch
       ? THREE.MathUtils.clamp(w.lateral, -hw + 2.2, hw - 2.2)
       : THREE.MathUtils.clamp(aheadCurv * 320, -hw + 2.6, hw - 2.6);
+    // off the road: aim back at the centreline instead of following the
+    // racing line off into the gravel
+    if (Math.abs(w.lateral) > hw * 0.85) offsetTarget = 0;
 
     // --- traffic: keep a real gap instead of piling into the car ahead ---
     const aggro = DIFFICULTY_AGGRO[difficulty];
@@ -190,7 +193,7 @@ export class AIDriver {
         this.mistake = { kind, timer: kind === 'lift' ? 1.1 : 2.2 };
         if (kind === 'spin') {
           // a real slide, but not a full spin: the car can catch it
-          phys.yawRate += (Math.random() < 0.5 ? -1 : 1) * (0.3 + 0.35 * (1 - this.skill));
+          phys.yawRate += (Math.random() < 0.5 ? -1 : 1) * (0.15 + 0.2 * (1 - this.skill));
         }
       }
     } else {
@@ -211,7 +214,7 @@ export class AIDriver {
     // Corner speed from the same grip budget the physics uses: downforce grows
     // with the square of speed, so a fast corner carries more lateral load.
     // A safety margin keeps the car off the very edge of the tyres.
-    const mu = 1.62 * 0.6 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
+    const mu = 1.62 * 0.75 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
     const DOWN_FORCE = 2.1 / 780;
     const denom = maxCurv - mu * DOWN_FORCE;
     let targetSpeed =
@@ -219,8 +222,8 @@ export class AIDriver {
         ? Math.sqrt((mu * 9.81) / denom)
         : 1e4;
 
-    targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.86 + 0.14 * this.skill));
-    targetSpeed *= 0.67;
+    targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.9 + 0.12 * this.skill));
+    targetSpeed *= 0.82;
 
     // each driver carries its own pace and slowly drifting form: some pull
     // away, some have a bad stint, so the pack strings out over a race
@@ -231,16 +234,17 @@ export class AIDriver {
     const gap = w.playerProgress - w.progress;
     targetSpeed *= 1 + THREE.MathUtils.clamp(gap * 1.6, -0.04, 0.05);
     targetSpeed *= 1 + 0.045 * phys.draft;
-    if (this.mistake) targetSpeed *= this.mistake.kind === 'spin' ? 0.74 : 0.9;
+    if (this.mistake) targetSpeed *= this.mistake.kind === 'spin' ? 0.82 : 0.92;
     if (pit) targetSpeed = Math.min(targetSpeed, pit.targetSpeed);
     if (w.speedLimit !== undefined) targetSpeed = Math.min(targetSpeed, w.speedLimit);
+    targetSpeed = Math.max(8, targetSpeed);
 
     // following: match the car ahead rather than driving through it. Only
     // while still lined up behind it, so a completed pass is not braked.
     if (lead && !pit && !launch) {
       const latDiff = Math.abs(lead.lat - this.offset);
       if (latDiff < 2.7) {
-        const follow = 9 + speed * 0.22 + (1 - this.skill) * 5;
+        const follow = 12 + speed * 0.28 + (1 - this.skill) * 6;
         if (lead.gap < follow) {
           const close = 1 - lead.gap / follow;
           targetSpeed = Math.min(
@@ -265,7 +269,7 @@ export class AIDriver {
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 1.2 - phys.yawRate * 0.7 + wobble,
+      err * 2.0 - phys.yawRate * 0.45 + wobble,
       -1,
       1,
     );

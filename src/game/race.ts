@@ -148,7 +148,7 @@ export interface RaceOptions {
   onFinish: (result: RaceResult) => void;
 }
 
-const PLAYER_MAX_SPEED = 92;
+const PLAYER_MAX_SPEED = 95;
 /** Car half-width used against the barriers and the pit wall, in metres. */
 const CAR_HALF = 0.95;
 const DRAFT_RANGE = 24;
@@ -264,7 +264,7 @@ export class Race {
       number: opts.livery.number,
       livery: opts.livery,
       maxSpeed: PLAYER_MAX_SPEED,
-      power: 30,
+      power: 32,
       skill: 1,
       slot: playerSlot,
       tyre: startTyre,
@@ -771,12 +771,12 @@ export class Race {
             car.stuck += dt * (this.queueHeld.get(car.id) ?? 1);
           }
           else car.stuck = 0;
-          if (car.stuck > 2.5) {
+          if (car.stuck > 4) {
             // A car that never gets going again eventually retires: one
             // recovery, then a DNF rather than teleporting forever.
             car.recoveries++;
             car.stuck = 0;
-            if (car.recoveries >= 2 || car.phys.damage > 0.7) this.retire(car);
+            if (car.recoveries >= 3 || car.phys.damage > 0.85) this.retire(car);
             else this.recoverCar(car);
           }
         }
@@ -1690,7 +1690,7 @@ export class Race {
         // equal masses: an equal and opposite velocity change, with a little
         // restitution so the cars bounce apart instead of merging
         const severity = -vn;
-        const jv = ((1 + 0.18) * severity) / 2;
+        const jv = ((1 + 0.1) * severity) / 2;
         // contact offset from each car's centre: a hit on a corner spins the
         // car, a square hit on the side pushes it sideways
         const arm = 0.18;
@@ -1702,7 +1702,7 @@ export class Race {
         b.phys.applyImpulse(nx * jv, nz * jv, rbx, rbz);
         // damage grows with the square of the closing speed: a light rub is
         // harmless, a 250 km/h impact is not
-        const dmg = Math.max(0, severity - 4) ** 2 / 2200;
+        const dmg = Math.max(0, severity - 6) ** 2 / 4000;
         a.phys.addDamage(dmg);
         b.phys.addDamage(dmg);
         if (severity > 6) {

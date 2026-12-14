@@ -148,7 +148,7 @@ export class CarPhysics {
       slide: 0,
     };
 
-    this.steerSmooth += (input.steer - this.steerSmooth) * Math.min(1, dt * 12);
+    this.steerSmooth += (input.steer - this.steerSmooth) * Math.min(1, dt * 16);
 
     const speed = this.speed;
     const offTrack = !surface.onTrack;
@@ -194,7 +194,7 @@ export class CarPhysics {
     const fzRear = load - fzFront;
 
     // ---- steering: lock tightens as speed rises -------------------------
-    const lock = 0.33 / (1 + speed * 0.055);
+    const lock = 0.45 / (1 + speed * 0.045);
     const steerAngle = this.steerSmooth * lock * (offTrack ? 1.1 : 1);
 
     // ---- tyre slip angles ----------------------------------------------
@@ -278,7 +278,7 @@ export class CarPhysics {
     // tyre relaxation: a light stabilising term only. The lateral forces
     // already damp yaw, and a large artificial damper would steal the front
     // axle's yaw moment and make every car understeer off the circuit.
-    yawAcc -= this.yawRate * 1.9;
+    yawAcc -= this.yawRate * 0.9;
     this.lastAx += (ax - this.lastAx) * Math.min(1, dt * 10);
 
     // body-frame equations of motion (rotating reference frame)
@@ -359,7 +359,7 @@ const TYRE_PEAK_X = Math.tan(Math.PI / (2 * TYRE_SHAPE));
  */
 function tyreLateral(alpha: number, stiffness: number, peak: number): number {
   if (peak <= 1) return 0;
-  const slipAtPeak = (3.2 * peak) / stiffness;
+  const slipAtPeak = (2.6 * peak) / stiffness;
   const b = TYRE_PEAK_X / slipAtPeak;
   return -peak * Math.sin(TYRE_SHAPE * Math.atan(b * alpha));
 }
