@@ -925,8 +925,24 @@ export class Race {
     return { offset: serviceLane, targetSpeed: Math.min(PIT_LIMIT, approach) };
   }
 
+  /** "PIT ENTRY IN…" banner on the straight before the lane opens. */
+  private pitApproach(): string {
+    const p = this.player;
+    if (p.finished || p.retired) return '';
+    const count = this.path.count;
+    const pit = this.circuit.pitLane;
+    const toEntry =
+      ((pit.entry - p.index) % count + count) % count;
+    const metres = toEntry * this.path.spacing;
+    if (metres > 150) return '';
+    return `PIT ENTRY IN ${Math.round(metres)} M · KEEP RIGHT`;
+  }
+
   private applyPitLimit(car: Car, surface: SurfaceInfo): void {
     if (!surface.onPitLane) return;
+    // The limiter starts at the pit line, not on the wide apron that joins the
+    // lane to the circuit, so running wide there does not cost a car its speed.
+    if (surface.lateral < this.circuit.pitLane.inner - 0.1) return;
     if (car.phys.speed > PIT_LIMIT) car.phys.limitSpeed(PIT_LIMIT);
   }
 
@@ -955,15 +971,26 @@ export class Race {
     const toBox =
       -boxDistance(surface.index, this.path.count, car.pitBox) *
       this.path.spacing;
-    // past the bay: leave the driver to rejoin rather than reversing them
-    if (toBox <= 0) return;
+    // a little past the marks still counts, so a long brake does not lose the
+    // stop; only well beyond the bay does the driver take over again
+    const half = this.bayHalf * this.path.spacing;
+    if (toBox < -half) return;
+    const stop = Math.max(0, toBox);
     const v = car.phys.speed;
-    if (toBox <= (v * v) / (2 * 8) + 1.5) {
+    // the speed the car may still carry and stop on the marks
+    const allow = Math.sqrt(2 * 7 * stop) + 0.5;
+    if (v > allow + 1.2) {
       drive.throttle = 0;
       drive.ers = false;
-      drive.brake = Math.max(drive.brake, 0.9);
+      drive.brake = Math.max(drive.brake, Math.min(1, 0.2 + (v - allow) * 0.12));
+    } else if (v < allow - 0.8 && stop > 1.2) {
+      // stopped short of the marks: creep up to them instead of waiting there
+      drive.brake = 0;
+      drive.throttle = Math.min(0.7, Math.max(0.22, (allow - v) * 0.5));
+    } else {
+      drive.throttle = 0;
     }
-    if (toBox < 4 && v < 2.5) {
+    if (Math.abs(toBox) < half && v < 3.2) {
       car.phys.vel.set(0, 0, 0);
       car.phys.speed = 0;
     }
@@ -1650,15 +1677,19 @@ export class Race {
     for (let i = 0; i < this.cars.length; i++) {
       const a = this.cars[i];
       if (a.finished) continue;
-      // pit lane is narrow and cars are separated by lane; skip collisions
-      // there so a passing car does not bump a car that is pitting
+      // Two cars in the pit lane only pass each other when they are in
+      // different lanes, or when one sits being serviced. Cars in the same
+      // lane still touch instead of driving through one another.
       const aInPit = inPitWindow(this.circuit.pitLane, a.index, this.path.count);
       const ca = this.carCircles(a);
       for (let j = i + 1; j < this.cars.length; j++) {
         const b = this.cars[j];
         if (b.finished) continue;
         const bInPit = inPitWindow(this.circuit.pitLane, b.index, this.path.count);
-        if (aInPit || bInPit) continue;
+        if (aInPit || bInPit) {
+          const apart = Math.abs(a.lateral - b.lateral) > 2.2;
+          if (apart || a.pitService > 0 || b.pitService > 0) continue;
+        }
         const far = 6.6;
         const dx0 = b.phys.pos.x - a.phys.pos.x;
         const dz0 = b.phys.pos.z - a.phys.pos.z;
@@ -1974,7 +2005,7 @@ export class Race {
             ? 'STOP IN BOX'
             : this.playerInPit
               ? `PIT LANE · LIMITER ${Math.round(PIT_LIMIT * 3.6)}`
-              : '',
+              : this.pitApproach(),
       pit: {
         inLane: this.playerInPit,
         atBox: this.playerAtBox,

@@ -53,6 +53,8 @@ export interface BridgeSpan {
 
 const UP = new THREE.Vector3(0, 1, 0);
 const BRIDGE_HEIGHT = 6.4;
+/** Lowest road height allowed. Keeps the lap above the flat ground plane. */
+const MIN_ROAD_Y = -0.45;
 
 export class TrackPath {
   readonly curve: THREE.CatmullRomCurve3;
@@ -102,6 +104,14 @@ export class TrackPath {
         heights[this.wrap(deck.index + k)] += BRIDGE_HEIGHT * bump;
       }
     }
+
+    // Lift the whole lap so its lowest point stays clear of the flat grass
+    // plane the scenery stands on (y = -0.9). Without this the road, kerbs
+    // and gravel sinks under that plane on the low half of an elevation wave.
+    let lowest = Infinity;
+    for (let i = 0; i < res; i++) lowest = Math.min(lowest, heights[i]);
+    const raiseBy = Math.max(0, MIN_ROAD_Y - lowest);
+    if (raiseBy > 0) for (let i = 0; i < res; i++) heights[i] += raiseBy;
 
     for (let i = 0; i < res; i++) {
       const pos = raw[i].clone();

@@ -427,14 +427,20 @@ export function buildCircuit(
         buildStrip(seq, {
           aOff: sign * (hw + 1.65),
           bOff: (i: number) => sign * clearOffset(i, hw + 8.5, 0.8),
-          aY: (c) => c.y - 0.03,
-          bY: (c) => (c.y > GROUND_Y + 1.2 ? c.y - 0.32 : GROUND_Y + 0.02),
+          // Flat and just clear of the grass apron across its whole width.
+          // The apron skins the whole run-off, so any part of the gravel
+          // below it lets the grass cut into the trap at the corners where
+          // the apron falls away fastest.
+          aY: (c) => c.y + 0.01,
+          bY: (c) => c.y + 0.005,
           along: 'v',
           alongScale: 1 / 7,
           acrossMin: 0,
           acrossMax: 1,
           closed: false,
           sampleIndexAt: (k) => path.wrap(a + k),
+          // the gravel must follow the camber like the kerb and the apron,
+          // otherwise the banked grass rises through it in fast corners
           lift,
         }),
         gravelMat,
@@ -642,6 +648,35 @@ export function buildCircuit(
   );
   pitTex.repeat.set(2, 1);
   group.add(pit);
+
+  // Entry and exit aprons: at each open end of the wall the concrete runs back
+  // to the racing surface, so a car crosses a smooth painted join instead of a
+  // strip of grass on the way into its box.
+  for (const [from, to] of [
+    [pitFrom, pitFrom + PIT_ENTRY_GAP] as [number, number],
+    [
+      pitFrom + pitLane.span - PIT_EXIT_GAP,
+      pitFrom + pitLane.span,
+    ] as [number, number],
+  ]) {
+    group.add(
+      new THREE.Mesh(
+        buildStrip(rangeSamples(path, from, to + 1), {
+          aOff: hw - 0.4,
+          bOff: pitLane.inner + 0.3,
+          aY: (c) => c.y + 0.012,
+          bY: (c) => c.y + 0.012,
+          along: 'v',
+          alongScale: 1 / 6,
+          acrossMin: 0,
+          acrossMax: 1,
+          closed: false,
+          sampleIndexAt: (k) => path.wrap(from + k),
+        }),
+        pitMat,
+      ),
+    );
+  }
 
   // painted lane edges and a dashed centre line, so the lane reads as a road.
   // Two lanes: a fast through lane on the wall side and a service lane on the

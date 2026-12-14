@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ThemeId } from '../types';
 import { lateralClearance, type TrackPath } from '../track/path';
-import { inPitWindow, type PitLane } from '../track/pit';
+import { inPitWall, inPitWindow, type PitLane } from '../track/pit';
 
 export interface SurfaceInfo {
   onTrack: boolean;
@@ -46,10 +46,15 @@ export function makeSurfaceResolver(
       const n = path.nearest(pos, hint);
       const hw = path.halfWidth;
       const right = path.sample(n.index).right;
+      // Along the wall the lane starts behind the wall. At each open end the
+      // concrete joins the circuit, so anything over the white line there is
+      // already lane and the car never rolls onto grass on the way in.
+      const laneInner =
+        pit && inPitWall(pit, n.index, path.count) ? pit.inner : hw + 0.3;
       const onPitLane =
         !!pit &&
         inPitWindow(pit, n.index, path.count) &&
-        n.lateral > pit.inner &&
+        n.lateral > laneInner &&
         n.lateral <= pit.outer + 1.2;
       if (onPitLane) {
         // pit concrete is drivable, not a gravel trap
