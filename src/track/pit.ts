@@ -46,7 +46,7 @@ export const PIT_BAY_GAP = 5;
 export const PIT_BAYS = 10;
 
 /** How far from a bay's centre a car still counts as stopped in it (metres). */
-export const PIT_BOX_RADIUS = 7;
+export const PIT_BOX_RADIUS = 4;
 
 export function inPitWindow(pit: PitLane, index: number, count: number): boolean {
   return ((index - pit.entry + count) % count) < pit.span;

@@ -210,7 +210,7 @@ export class AIDriver {
     // Corner speed from the same grip budget the physics uses: downforce grows
     // with the square of speed, so a fast corner carries more lateral load.
     // A safety margin keeps the car off the very edge of the tyres.
-    const mu = 1.62 * 0.75 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
+    const mu = 1.4 * 0.75 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
     const DOWN_FORCE = 2.1 / 780;
     const denom = maxCurv - mu * DOWN_FORCE;
     let targetSpeed =
@@ -219,7 +219,7 @@ export class AIDriver {
         : 1e4;
 
     targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.9 + 0.12 * this.skill));
-    targetSpeed *= 0.82;
+    targetSpeed *= 0.75;
 
     // each driver carries its own pace and slowly drifting form: some pull
     // away, some have a bad stint, so the pack strings out over a race
@@ -265,7 +265,7 @@ export class AIDriver {
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 1.6 - phys.yawRate * 0.5 + wobble,
+      err * 1.8 - phys.yawRate * 0.6 + wobble,
       -1,
       1,
     );

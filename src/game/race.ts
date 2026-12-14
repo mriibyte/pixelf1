@@ -962,7 +962,7 @@ export class Race {
       drive.ers = false;
       drive.brake = Math.max(drive.brake, 0.9);
     }
-    if (toBox < 3 && v < 3.2) {
+    if (toBox < 2 && v < 1.5) {
       car.phys.vel.set(0, 0, 0);
       car.phys.speed = 0;
     }
@@ -974,7 +974,7 @@ export class Race {
       car.pitArmed = true;
       return;
     }
-    if (!car.pitArmed || car.phys.speed > 4) return;
+    if (!car.pitArmed || car.phys.speed > 1.2) return;
     car.pitArmed = false;
     car.pitService = PIT_SERVICE_TIME;
     if (car.isPlayer) getAudio().pitStop();
