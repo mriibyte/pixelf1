@@ -464,7 +464,7 @@ export function buildCircuit(
     boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
     inner: pitInner,
     outer: pitOuter,
-    fastLane: pitInner + (pitOuter - pitInner) * 0.25,
+    fastLane: pitInner + (pitOuter - pitInner) * 0.16,
     serviceLane: (pitInner + pitOuter) * 0.5,
   };
   // the lane concrete, its walls and its bays all run entry..entry+span

@@ -68,18 +68,18 @@ export type ControlEvent =
   | 'green';
 
 /** Seconds a stranded car needs before its sector goes yellow. */
-const YELLOW_AFTER = 1.1;
+const YELLOW_AFTER = 1.8;
 const DOUBLE_AFTER = 6;
-const SC_AFTER = 4.5;
-const RED_AFTER = 28;
-const SC_COOLDOWN = 42;
+const SC_AFTER = 9;
+const RED_AFTER = 45;
+const SC_COOLDOWN = 60;
 const RED_COOLDOWN = 32;
 const MAX_SC = 3;
 /** safety car stays out at least this long, and at most this long waiting for the queue */
 const SC_MIN_OUT = 20;
 const SC_MAX_QUEUE_WAIT = 40;
 /** off-road stranded car that is not blocking the road, before a VSC */
-const VSC_AFTER = 8;
+const VSC_AFTER = 12;
 const VSC_ENDING = 3.5;
 /** how long the red flag slows the field before the session is stopped */
 export const RED_SLOW_TIME = 6;

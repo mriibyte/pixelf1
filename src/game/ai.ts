@@ -179,7 +179,7 @@ export class AIDriver {
       (0.5 + cornerLoad * 1.6 + pressured * 0.8 + gripLoss * 2.4) *
       (1 + 0.55 * phys.dirtyAir) *
       DIFFICULTY_AGGRO[difficulty] *
-      0.055;
+      0.03;
     if (!this.mistake) {
       this.mistakeRisk += riskRate * dt;
       if (this.mistakeRisk >= 1) {
@@ -218,7 +218,9 @@ export class AIDriver {
       maxCurv > 1e-5 && denom > 1e-5
         ? Math.sqrt((mu * 9.81) / denom)
         : 1e4;
+
     targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.86 + 0.14 * this.skill));
+    targetSpeed *= 0.85;
 
     // each driver carries its own pace and slowly drifting form: some pull
     // away, some have a bad stint, so the pack strings out over a race
@@ -263,7 +265,7 @@ export class AIDriver {
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 2.6 - phys.yawRate * 0.36 + wobble,
+      err * 1.9 - phys.yawRate * 0.5 + wobble,
       -1,
       1,
     );
