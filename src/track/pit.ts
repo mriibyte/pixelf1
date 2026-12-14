@@ -16,8 +16,8 @@ export interface PitLane {
   serviceLane: number;
 }
 
-/** Pit lane speed limit in metres per second (80 km/h). */
-export const PIT_LIMIT = 80 / 3.6;
+/** Pit lane speed limit in metres per second (60 km/h), as in Apex Drawn. */
+export const PIT_LIMIT = 60 / 3.6;
 
 /** Stationary time for a tyre change, in seconds. */
 export const PIT_SERVICE_TIME = 2.1;
