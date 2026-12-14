@@ -138,7 +138,7 @@ export class CarPhysics {
     const grip = Math.max(0.3, surface.grip * (1 - 0.16 * this.damage) * (offTrack ? 0.85 : 1));
 
     // steering lock tightens with speed
-    const lock = 0.42 / (1 + speed * 0.05);
+    const lock = 0.55 / (1 + speed * 0.03);
     const steerAngle = this.steerSmooth * lock;
 
     // longitudinal demand
@@ -184,7 +184,7 @@ export class CarPhysics {
     const desiredYaw = (this.vLong / WHEELBASE) * Math.tan(steerAngle);
     // grip limit on lateral accel
     const latAccel = Math.abs(this.vLong * desiredYaw);
-    const maxLat = grip * GRAVITY * 1.3 * (1 - 0.1 * this.damage);
+    const maxLat = grip * GRAVITY * 3.0 * (1 - 0.1 * this.damage);
     let desiredLimited = desiredYaw;
     if (latAccel > maxLat && Math.abs(this.vLong) > 0.5) {
       desiredLimited = Math.sign(desiredYaw) * (maxLat / Math.abs(this.vLong));
