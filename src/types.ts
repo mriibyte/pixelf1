@@ -13,9 +13,11 @@ export type ResId = '320x180' | '426x240' | '640x360';
 export interface GraphicsSettings {
   res: ResId;
   crt: boolean;
+  /** steering response multiplier, 0.4 = soft / 1.6 = sharp */
+  steer: number;
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '426x240', crt: true };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '426x240', crt: true, steer: 1 };
 
 export interface RaceRules {
   /** award time penalties for running wide / cutting the circuit */

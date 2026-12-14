@@ -100,18 +100,19 @@ export class UI {
             <h1>APEX<span>PIXELS</span></h1>
             <div class="brand-sub">LOW-POLY · LOW-RES · HIGH SPEED</div>
           </div>
-          <div class="menu">
-            <button class="btn primary" data-act="race"><span>QUICK RACE</span><small>DROP STRAIGHT ONTO THE GRID</small></button>
-            <button class="btn" data-act="circuits"><span>CIRCUITS</span><small>PRESETS + YOUR DRAWN TRACKS</small></button>
+          <div class="menu home-menu">
+            <button class="btn primary feature" data-act="race"><span>QUICK RACE</span><small>DROP STRAIGHT ONTO THE GRID</small></button>
+            <button class="btn" data-act="circuits"><span>CIRCUITS</span><small>PRESETS + YOUR TRACKS</small></button>
             <button class="btn" data-act="time"><span>TIME TRIAL</span><small>CHASE THE GHOST</small></button>
-            <button class="btn" data-act="champ"><span>CHAMPIONSHIP</span><small>5 ROUNDS · POINTS · STANDINGS</small></button>
+            <button class="btn" data-act="champ"><span>CHAMPIONSHIP</span><small>5 ROUNDS · POINTS</small></button>
             <button class="btn" data-act="garage"><span>GARAGE</span><small>LIVERY &amp; TEAM</small></button>
-            <button class="btn" data-act="draw"><span>DRAW A TRACK</span><small>TRACE A LOOP, RACE IT IN 3D</small></button>
-            <button class="btn" data-act="settings"><span>SETTINGS</span><small>GRAPHICS &middot; CRT FILTER &middot; RESOLUTION</small></button>
+            <button class="btn" data-act="draw"><span>DRAW A TRACK</span><small>TRACE · RACE IN 3D</small></button>
+            <button class="btn feature" data-act="settings"><span>SETTINGS</span><small>STEERING · GRAPHICS · CRT · RESOLUTION</small></button>
           </div>
           <div class="home-foot">
             <span class="chip static">${esc(o.livery.teamName)} · #${esc(o.livery.number)}</span>
             <span class="chip static">${o.savedCount} CUSTOM CIRCUIT${o.savedCount === 1 ? '' : 'S'}</span>
+            <span class="chip static version">BUILD 0.9</span>
           </div>
         </div>
         <div class="corner-legend">WASD / ARROWS DRIVE · S REVERSE · SHIFT HANDBRAKE · SPACE ERS · C CAMERA · R RESET · ESC PAUSE · REMAP IN RACE SETUP</div>
@@ -1119,33 +1120,60 @@ export class UI {
   settings(o: {
     graphics: GraphicsSettings;
     onChange: (g: GraphicsSettings) => void;
+    onSteer: (value: number) => void;
     onBack: () => void;
   }): void {
     const g: GraphicsSettings = { ...o.graphics };
     const resolutions: ResId[] = ['320x180', '426x240', '640x360'];
+    const steerPct = Math.round(g.steer * 100);
     this.mount(`
       <div class="ui-screen">
         <div class="panel-narrow settings-panel">
           <div class="screen-head">
             <h2>SETTINGS</h2>
-            <span class="mode-tag">GRAPHICS</span>
+            <span class="mode-tag">GAMEPLAY &amp; DISPLAY</span>
           </div>
-          <div class="field-label">RENDER RESOLUTION</div>
-          <div class="seg settings-res">
-            ${resolutions.map((r) => `<button class="segbtn${g.res === r ? ' active' : ''}" data-res="${r}">${r.replace('x', ' × ')}</button>`).join('')}
-          </div>
-          <div class="card-sub">LOWER IS CHUNKIER · HIGHER IS SHARPER</div>
-          <div class="field-label">CRT FILTER</div>
-          <button class="optbtn${g.crt ? ' active' : ''}" data-crt>
-            <b>SCANLINE OVERLAY</b><span>${g.crt ? 'ON' : 'OFF'}</span>
-          </button>
-          <div class="card-sub">RETRO SCANLINES ACROSS THE WHOLE SCREEN</div>
+
+          <section class="set-section">
+            <div class="set-head"><span class="set-kicker">DRIVING</span><span class="set-value" id="val-steer">${steerPct}%</span></div>
+            <span class="field-label">STEERING SENSITIVITY</span>
+            <input class="range" type="range" min="30" max="200" step="5" value="${steerPct}" data-steer />
+            <div class="set-scale"><span>SOFT</span><span>BALANCED</span><span>SHARP</span></div>
+            <div class="card-sub">HIGHER TURNS THE WHEELS FASTER · APPLIES IN RACE INSTANTLY</div>
+          </section>
+
+          <section class="set-section">
+            <div class="set-head"><span class="set-kicker">PICTURE</span></div>
+            <span class="field-label">RENDER RESOLUTION</span>
+            <div class="seg settings-res">
+              ${resolutions.map((r) => `<button class="segbtn${g.res === r ? ' active' : ''}" data-res="${r}">${r.replace('x', ' × ')}</button>`).join('')}
+            </div>
+            <div class="card-sub">LOWER IS CHUNKIER · HIGHER IS SHARPER</div>
+          </section>
+
+          <section class="set-section">
+            <div class="set-head"><span class="set-kicker">FILTER</span></div>
+            <button class="optbtn${g.crt ? ' active' : ''}" data-crt>
+              <b>CRT SCANLINES</b><span>${g.crt ? 'ON' : 'OFF'}</span>
+            </button>
+            <div class="card-sub">RETRO SCANLINES ACROSS THE WHOLE SCREEN</div>
+          </section>
+
           <div class="screen-actions">
             <button class="btn small primary" data-act="back">BACK</button>
           </div>
         </div>
       </div>
     `);
+    const steer = this.root.querySelector<HTMLInputElement>('[data-steer]');
+    const steerValue = this.root.querySelector<HTMLElement>('#val-steer');
+    steer?.addEventListener('input', () => {
+      const value = Number(steer.value) / 100;
+      g.steer = value;
+      if (steerValue) steerValue.textContent = `${Math.round(value * 100)}%`;
+      o.onSteer(value);
+      o.onChange({ ...g });
+    });
     // update the controls in place: re-mounting the whole screen just to flip
     // a highlight was pointless work on every click
     this.root.querySelectorAll<HTMLElement>('[data-res]').forEach((el) => {
@@ -1181,17 +1209,28 @@ export class UI {
   pause(o: {
     penalties: boolean;
     collisions: boolean;
+    steer: number;
     onPenalties: (on: boolean) => void;
     onCollisions: (on: boolean) => void;
+    onSteer: (value: number) => void;
     onResume: () => void;
     onControls: () => void;
     onRestart: () => void;
     onQuit: () => void;
   }): void {
+    const steerPct = Math.round(o.steer * 100);
     this.mount(`
       <div class="ui-screen">
         <div class="panel-narrow pause-panel">
-          <h2>PAUSED</h2>
+          <div class="screen-head">
+            <h2>PAUSED</h2>
+            <span class="mode-tag">RACE CONTROL</span>
+          </div>
+          <section class="set-section">
+            <div class="set-head"><span class="set-kicker">STEERING</span><span class="set-value" id="val-steer">${steerPct}%</span></div>
+            <input class="range" type="range" min="30" max="200" step="5" value="${steerPct}" data-steer />
+            <div class="set-scale"><span>SOFT</span><span>BALANCED</span><span>SHARP</span></div>
+          </section>
           <div class="field-label">RACE OPTIONS</div>
           <div class="pause-opts">
             <button class="optbtn${o.penalties ? ' active' : ''}" data-opt="penalties">
@@ -1202,15 +1241,22 @@ export class UI {
             </button>
           </div>
           <div class="field-label">RACE</div>
-          <div class="menu">
-            <button class="btn primary" data-act="resume">RESUME</button>
-            <button class="btn" data-act="controls">CONTROLS</button>
-            <button class="btn" data-act="restart">RESTART RACE</button>
-            <button class="btn" data-act="quit">QUIT TO MENU</button>
+          <div class="menu pause-menu">
+            <button class="btn primary" data-act="resume"><span>RESUME</span><small>BACK TO THE COCKPIT</small></button>
+            <button class="btn" data-act="controls"><span>CONTROLS</span><small>KEYBINDS</small></button>
+            <button class="btn" data-act="restart"><span>RESTART RACE</span><small>NEW GRID</small></button>
+            <button class="btn" data-act="quit"><span>QUIT TO MENU</span><small>LEAVE THE SESSION</small></button>
           </div>
         </div>
       </div>
     `);
+    const steer = this.root.querySelector<HTMLInputElement>('[data-steer]');
+    const steerValue = this.root.querySelector<HTMLElement>('#val-steer');
+    steer?.addEventListener('input', () => {
+      const value = Number(steer.value) / 100;
+      if (steerValue) steerValue.textContent = `${Math.round(value * 100)}%`;
+      o.onSteer(value);
+    });
     this.bindOpt('opt', (key, on) => {
       if (key === 'penalties') o.onPenalties(on);
       else if (key === 'collisions') o.onCollisions(on);

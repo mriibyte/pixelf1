@@ -162,6 +162,12 @@ class App {
           this.updateAspect();
         }
         this.applyCrt();
+        this.race?.setSteerSensitivity(g.steer);
+      },
+      onSteer: (value) => {
+        this.graphics = { ...this.graphics, steer: value };
+        saveGraphics(this.graphics);
+        this.race?.setSteerSensitivity(value);
       },
       onBack: () => this.showHome(),
     });
@@ -295,6 +301,7 @@ class App {
       onFinish: (result) => this.onRaceFinish(result),
     });
     this.race.setAspect(this.renderer.width / this.renderer.height);
+    this.race.setSteerSensitivity(this.graphics.steer);
     this.race.setPaused(false);
     this.hud.setTrack(
       this.race.path,
@@ -386,6 +393,12 @@ class App {
     this.ui.pause({
       penalties: this.raceRules.penalties,
       collisions: this.raceRules.collisions,
+      steer: this.graphics.steer,
+      onSteer: (value) => {
+        this.graphics = { ...this.graphics, steer: value };
+        saveGraphics(this.graphics);
+        this.race?.setSteerSensitivity(value);
+      },
       onPenalties: (on) => {
         this.raceRules = { ...this.raceRules, penalties: on };
         saveRaceRules(this.raceRules);

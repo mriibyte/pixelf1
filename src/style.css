@@ -2906,6 +2906,224 @@ table.standings tbody tr:hover td {
   }
 }
 
+/* ------------------------------------------------------- UI overhaul 0.9 */
+.home-panel {
+  width: min(500px, 100%);
+  border-left: 3px solid var(--pink);
+}
+
+.home-panel .brand h1 {
+  font-size: clamp(38px, 4.8vw, 56px);
+}
+
+.home-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.home-menu .btn {
+  min-height: 58px;
+  justify-content: center;
+}
+
+.home-menu .btn.feature {
+  grid-column: 1 / -1;
+}
+
+.home-menu .btn.feature span {
+  font-size: 17px;
+}
+
+.home-menu .btn small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.home-menu .btn.primary.feature {
+  background: linear-gradient(100deg, rgba(126, 28, 66, 0.95), rgba(34, 13, 27, 0.98));
+}
+
+.home-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.chip.version {
+  margin-left: auto;
+  opacity: 0.6;
+  letter-spacing: 0.14em;
+}
+
+.panel-narrow {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.screen-head h2::after {
+  content: "";
+  display: block;
+  width: 42px;
+  height: 2px;
+  margin-top: 7px;
+  background: linear-gradient(90deg, var(--pink), transparent);
+}
+
+.set-section {
+  margin: 0 0 16px;
+  padding: 13px 14px 14px;
+  border: 1px solid rgba(103, 142, 180, 0.22);
+  border-left: 2px solid var(--cyan);
+  border-radius: 3px;
+  background: linear-gradient(110deg, rgba(20, 35, 54, 0.7), rgba(9, 17, 29, 0.7));
+}
+
+.set-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.set-kicker {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  color: var(--dim);
+}
+
+.set-value {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  text-shadow: 0 0 14px rgba(72, 229, 245, 0.35);
+}
+
+.set-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--dim);
+}
+
+.settings-panel .field-label {
+  margin-bottom: 6px;
+}
+
+.settings-panel .card-sub {
+  margin: 7px 0 0;
+  line-height: 1.5;
+}
+
+.settings-panel .optbtn {
+  width: 100%;
+}
+
+.pause-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.pause-menu .btn {
+  min-height: 54px;
+  justify-content: center;
+}
+
+.pause-menu .btn.primary {
+  grid-column: 1 / -1;
+  min-height: 60px;
+}
+
+.pause-panel .screen-head {
+  margin-bottom: 14px;
+}
+
+.screen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(103, 142, 180, 0.22);
+}
+
+.range {
+  height: 20px;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+input[type="range"].range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  background: transparent;
+}
+
+input[type="range"].range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--cyan), rgba(107, 143, 180, 0.3));
+}
+
+input[type="range"].range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid #061019;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 12px rgba(72, 229, 245, 0.65);
+}
+
+input[type="range"].range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--cyan), rgba(107, 143, 180, 0.3));
+}
+
+input[type="range"].range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #061019;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 12px rgba(72, 229, 245, 0.65);
+}
+
+.corner-legend {
+  letter-spacing: 0.16em;
+  opacity: 0.75;
+}
+
+@media (max-width: 560px) {
+  .home-menu,
+  .pause-menu {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .home-menu .btn.feature,
+  .pause-menu .btn.primary {
+    grid-column: auto;
+  }
+
+  .home-panel {
+    margin-left: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

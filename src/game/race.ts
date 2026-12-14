@@ -195,6 +195,7 @@ export class Race {
   private historyClock = 0;
   private penaltiesEnabled = true;
   private collisionsEnabled = true;
+  private steerSensitivity = 1;
   /** race control owns flags, the safety car decision and suspensions */
   private control = new RaceControl();
   /** physical safety-car entity, driven along the circuit */
@@ -643,7 +644,7 @@ export class Race {
           drive = {
             throttle: input.throttle,
             brake: input.brake,
-            steer: input.steer,
+            steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
             ers: input.ers,
             handbrake: input.handbrake,
           };
@@ -1636,6 +1637,10 @@ export class Race {
 
   setCollisions(on: boolean): void {
     this.collisionsEnabled = on;
+  }
+
+  setSteerSensitivity(value: number): void {
+    this.steerSensitivity = Math.max(0.3, Math.min(2, value));
   }
 
   private resolveCarCollisions(): void {
