@@ -63,12 +63,7 @@ export function pitBay(pit: PitLane, slot: number, count: number): number {
 }
 
 /** Signed distance (in samples) from a pit box, shortest way round. */
-export function boxDistance(
-  pit: PitLane,
-  index: number,
-  count: number,
-  box: number,
-): number {
+export function boxDistance(index: number, count: number, box: number): number {
   const d = (index - box + count) % count;
   return d > count / 2 ? d - count : d;
 }

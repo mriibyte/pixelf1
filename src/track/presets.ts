@@ -48,7 +48,3 @@ export const PRESETS: TrackDef[] = [
     ]),
   },
 ];
-
-export function defaultTrack(): TrackDef {
-  return PRESETS[0];
-}

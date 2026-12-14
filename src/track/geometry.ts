@@ -4,7 +4,6 @@ import { TrackPath, lateralClearance, type PathSample } from './path';
 import { gridSlots } from './grid';
 import {
   PIT_BAYS,
-  PIT_BAY_GAP,
   PIT_BOX_AFTER_ENTRY,
   PIT_ENTRY_GAP,
   PIT_EXIT_GAP,

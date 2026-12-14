@@ -26,7 +26,7 @@ const CG_REAR = WHEELBASE - CG_FRONT;
 const INERTIA = 1180;
 const GRAVITY = 9.81;
 /** Peak friction coefficient of the tyre on dry asphalt. */
-const BASE_MU = 1.62;
+const BASE_MU = 1.7;
 const FRONT_STIFF = 64000;
 const REAR_STIFF = 80000;
 const REVERSE_MAX = 12;
@@ -59,6 +59,8 @@ export class CarPhysics {
   private vLong = 0;
   private vLat = 0;
   private lastAx = 0;
+  /** 0..1 share of the rear tyres' grip used for cornering last step */
+  private rearLatUse = 0;
 
   constructor(maxSpeed = 88, power = 27) {
     this.maxSpeed = maxSpeed;
@@ -75,6 +77,7 @@ export class CarPhysics {
     this.yawRate = 0;
     this.slipAngle = 0;
     this.lastAx = 0;
+    this.rearLatUse = 0;
     this.steerSmooth = 0;
     this.gear = 1;
     this.wallImpact = 0;
@@ -110,7 +113,33 @@ export class CarPhysics {
     this.damage = THREE.MathUtils.clamp(this.damage + amount, 0, 1);
   }
 
+  /**
+   * Hard speed limit that keeps the body-frame velocity in sync. Anything
+   * outside the physics (pit limiter, race control, barriers) must slow the
+   * car through this or by writing `vel`; step() re-reads `vel` every frame.
+   */
+  limitSpeed(max: number): void {
+    const v = Math.hypot(this.vel.x, this.vel.z);
+    if (v <= max || v < 1e-4) return;
+    const k = Math.max(0, max) / v;
+    this.vel.x *= k;
+    this.vel.z *= k;
+    this.syncBodyVelocity();
+  }
+
+  /** Bring the car to a dead stop (pit box, suspension). */
+  halt(): void {
+    this.vel.set(0, 0, 0);
+    this.yawRate = 0;
+    this.syncBodyVelocity();
+  }
+
   step(input: DriveInput, surface: SurfaceInfo, dt: number): PhysicsEvents {
+    // The race edits `vel` directly (barriers, pit limiter, safety-car queue,
+    // red flag). Re-derive the body-frame velocity from it first, otherwise
+    // those edits are silently overwritten by the stale internal state.
+    this.syncBodyVelocity();
+
     const events: PhysicsEvents = {
       wall: false,
       kerb: surface.onKerb,
@@ -140,13 +169,27 @@ export class CarPhysics {
       this.boost = Math.min(1, this.boost + harvest * dt);
     }
 
+    // ---- banking --------------------------------------------------------
+    // `d` is +1 when the car's right points downhill on the banked road.
+    const bank = surface.bankAngle || 0;
+    const sinB = Math.sin(bank);
+    const cosB = Math.cos(bank);
+    const carRx = Math.cos(this.yaw);
+    const carRz = -Math.sin(this.yaw);
+    const d = -(carRx * (surface.rightX ?? 0) + carRz * (surface.rightZ ?? 0));
+
     // ---- grip and axle loads -------------------------------------------
     const gripBase = BASE_MU * surface.grip * (1 - 0.16 * this.damage);
-    // aero load grows with the square of speed, so fast corners carry far
-    // more grip than slow ones
-    const load = MASS * GRAVITY + 2.1 * speed * speed;
+    // aero load grows with the square of speed; dirty air robs mostly the
+    // front wing, so following closely through a corner pushes the nose wide
+    const aero = 2.1 * speed * speed;
+    const frontAeroLoss = aero * (CG_REAR / WHEELBASE) * 0.32 * this.dirtyAir;
+    // a banked corner presses the car into the road when turning toward the
+    // low side, and gravity has a little less to push straight down with
+    const bankLoad = MASS * (GRAVITY * (cosB - 1) + this.vLong * this.yawRate * sinB * d);
+    const load = Math.max(MASS * GRAVITY * 0.4, MASS * GRAVITY + aero + bankLoad - frontAeroLoss);
     // longitudinal weight transfer, taken from the previous step's accel
-    let fzFront = load * (CG_REAR / WHEELBASE) - MASS * this.lastAx * 0.3;
+    let fzFront = (load + frontAeroLoss) * (CG_REAR / WHEELBASE) - frontAeroLoss - MASS * this.lastAx * 0.3;
     fzFront = THREE.MathUtils.clamp(fzFront, load * 0.18, load * 0.72);
     const fzRear = load - fzFront;
 
@@ -173,19 +216,11 @@ export class CarPhysics {
       (1 - wheelspin) *
       (handbrake ? 0.3 : 1) *
       (offTrack ? 0.92 : 1);
+    const frontMax = gripBase * fzFront;
+    const rearMax = rearGrip * fzRear;
 
-    const fyFront = THREE.MathUtils.clamp(
-      -FRONT_STIFF * alphaF,
-      -gripBase * fzFront,
-      gripBase * fzFront,
-    );
-    const fyRear = THREE.MathUtils.clamp(
-      -REAR_STIFF * alphaR,
-      -rearGrip * fzRear,
-      rearGrip * fzRear,
-    );
-
-    // ---- longitudinal forces -------------------------------------------
+    // ---- longitudinal demand (decided before cornering so both share the
+    // ---- same friction circle) -----------------------------------------
     const top = this.topSpeed;
     const driveFall = Math.max(
       0,
@@ -193,21 +228,38 @@ export class CarPhysics {
     );
     let driveForce =
       input.throttle * MASS * this.power * driveFall * (this.boostActive ? 1.5 : 1);
-    // a driven axle can only put down what the tyres have left after cornering
-    const lateralUse = Math.min(1, Math.abs(fyRear) / Math.max(1, rearGrip * fzRear));
+    // power out of a corner is limited by what the rear had left last step
     const tractionCap =
-      rearGrip * fzRear * Math.sqrt(Math.max(0.08, 1 - 0.72 * lateralUse * lateralUse));
+      rearMax * Math.sqrt(Math.max(0.08, 1 - 0.72 * this.rearLatUse * this.rearLatUse));
     driveForce = Math.min(driveForce, tractionCap);
     if (this.vLong < -0.5) driveForce = 0;
 
-    let brakeForce = 0;
+    // brakes split with the axle load (more on the nose under braking), each
+    // axle limited to its own grip so a hard stop cannot exceed the tyres
+    let brakeF = 0;
+    let brakeR = 0;
     if (input.brake > 0) {
-      const wanted = Math.min(input.brake * MASS * 34, gripBase * load * 0.94);
-      brakeForce = this.vLong >= -0.2 ? -wanted : wanted;
+      const wanted = input.brake * MASS * 34;
+      const share = fzFront / Math.max(1, load);
+      brakeF = Math.min(wanted * share, frontMax * 0.96);
+      brakeR = Math.min(wanted * (1 - share), rearMax * 0.96);
     }
+    const bsign = this.vLong >= -0.2 ? -1 : 1;
+
+    // ---- combined slip: braking or driving leaves less for cornering ----
+    const circle = (max: number, fx: number): number =>
+      Math.sqrt(Math.max(0.0625 * max * max, max * max - 0.85 * fx * fx));
+    const latMaxF = circle(frontMax, brakeF);
+    const latMaxR = circle(rearMax, brakeR + driveForce);
+
+    const fyFront = tyreLateral(alphaF, FRONT_STIFF, latMaxF);
+    const fyRear = tyreLateral(alphaR, REAR_STIFF, latMaxR);
+    this.rearLatUse = Math.min(1, Math.abs(fyRear) / Math.max(1, rearMax));
 
     const dir = Math.abs(this.vLong) < 0.15 ? 0 : Math.sign(this.vLong);
-    const drag = 0.42 * this.vLong * Math.abs(this.vLong) + 2.4 * this.vLong;
+    // a tow cuts drag; the top-speed gain itself lives in `topSpeed`
+    const drag =
+      (0.42 * this.vLong * Math.abs(this.vLong) + 2.4 * this.vLong) * (1 - 0.3 * this.draft);
     const rolling =
       input.throttle < 0.1 && input.brake < 0.1
         ? dir * MASS * 1.5
@@ -215,11 +267,12 @@ export class CarPhysics {
     // gravel scrubs speed but must never exceed what the tyres can put down,
     // or a car that runs wide can never drive out again
     const surfaceDrag = offTrack ? dir * MASS * (surface.onGravel ? 1.35 : 0.9) : 0;
-    const fx = driveForce + brakeForce - drag - rolling - surfaceDrag;
+    const fx = driveForce + bsign * (brakeF + brakeR) - drag - rolling - surfaceDrag;
 
     // ---- integrate the bicycle model ------------------------------------
     const ax = (fx - fyFront * Math.sin(steerAngle)) / MASS;
-    const ay = (fyFront * Math.cos(steerAngle) + fyRear) / MASS;
+    // banking: the slope's in-plane gravity pulls the car toward the low side
+    const ay = (fyFront * Math.cos(steerAngle) + fyRear) / MASS + GRAVITY * sinB * d;
     let yawAcc =
       (CG_FRONT * fyFront * Math.cos(steerAngle) - CG_REAR * fyRear) / INERTIA;
     // tyre relaxation: a light stabilising term only. The lateral forces
@@ -292,3 +345,21 @@ export class CarPhysics {
 }
 
 const FORWARD = new THREE.Vector3();
+
+/** Pacejka-style shape factor: above 1 the force falls away past the peak. */
+const TYRE_SHAPE = 1.45;
+/** atan argument at which sin(C * atan(x)) peaks for TYRE_SHAPE. */
+const TYRE_PEAK_X = Math.tan(Math.PI / (2 * TYRE_SHAPE));
+
+/**
+ * Lateral tyre force for a slip angle. Peak grip is unchanged from the old
+ * clamp, but the force builds progressively and then drops ~10-20% once the
+ * tyre is pushed well past its limit, so a slide has to be caught rather than
+ * riding a flat ceiling. The peak sits at ~1.8x the old saturation angle.
+ */
+function tyreLateral(alpha: number, stiffness: number, peak: number): number {
+  if (peak <= 1) return 0;
+  const slipAtPeak = (1.8 * peak) / stiffness;
+  const b = TYRE_PEAK_X / slipAtPeak;
+  return -peak * Math.sin(TYRE_SHAPE * Math.atan(b * alpha));
+}

@@ -11,9 +11,17 @@ export type FlagState =
   | 'yellow'
   | 'double-yellow'
   | 'red'
+  | 'vsc'
   | 'chequered';
 
-export type SafetyCarPhase = 'none' | 'deploying' | 'leading' | 'in-lap';
+/**
+ * deploying: field catches the queue; leading: queue formed behind the SC;
+ * in-lap: lights out, SC heads for the pit entry; ending: SC is in, the
+ * leader sets the pace and nobody may pass until the control line.
+ */
+export type SafetyCarPhase = 'none' | 'deploying' | 'leading' | 'in-lap' | 'ending';
+export type VscPhase = 'none' | 'active' | 'ending';
+export type RedPhase = 'none' | 'slowing' | 'stopped';
 
 export interface ControlCar {
   id: number;
@@ -34,6 +42,9 @@ export interface FlagZone {
   level: 'yellow' | 'double-yellow';
   /** sample index where the hazard sits */
   index: number;
+  /** samples the flag reaches back before / forward past the hazard */
+  behind: number;
+  ahead: number;
 }
 
 export interface ControlContext {
@@ -41,16 +52,17 @@ export interface ControlContext {
   /** laps still to run; no safety car inside the last two */
   lapsLeft: number;
   racing: boolean;
-  /** true while the physical safety car is on the circuit */
-  scOnTrack: boolean;
-  /** how long the safety car has been out */
-  scTime: number;
   raceTime: number;
+  /** metres per path sample */
+  spacing: number;
+  /** every running car is bunched up behind the safety car */
+  queueFormed: boolean;
 }
 
 export type ControlEvent =
   | { kind: 'sc-deploy'; reason: string }
   | { kind: 'sc-in' }
+  | { kind: 'vsc'; on: boolean }
   | { kind: 'red-flag'; reason: string }
   | 'sc-ended'
   | 'green';
@@ -63,19 +75,43 @@ const RED_AFTER = 28;
 const SC_COOLDOWN = 42;
 const RED_COOLDOWN = 32;
 const MAX_SC = 3;
+/** safety car stays out at least this long, and at most this long waiting for the queue */
+const SC_MIN_OUT = 20;
+const SC_MAX_QUEUE_WAIT = 40;
+/** off-road stranded car that is not blocking the road, before a VSC */
+const VSC_AFTER = 8;
+const VSC_ENDING = 3.5;
+/** how long the red flag slows the field before the session is stopped */
+export const RED_SLOW_TIME = 6;
+/** yellow flag reaches this many metres before / after the hazard */
+const YELLOW_BEHIND_M = 190;
+const YELLOW_AHEAD_M = 45;
+const INCIDENT_LIFE = 7;
+/** speed factors, as a share of the car's max speed */
+const SC_FACTOR = 0.62;
+const VSC_FACTOR = 0.55;
+const RED_FACTOR = 0.3;
+const YELLOW_FACTOR = 0.72;
+const DOUBLE_FACTOR = 0.5;
+/** share of max speed lost per second as a neutralisation limit ramps in */
+const RAMP_RED = 0.17;
+const RAMP_SC = 0.16;
+/** the zone limit is fully applied this many metres before the hazard */
+const YELLOW_FULL_AT = 40;
 const MAX_RED = 2;
-const MESSAGE_LIFE = 5;
 
 interface Hazard {
   time: number;
   sector: number;
+  index: number;
   onTrack: boolean;
 }
 
-interface Message {
-  text: string;
-  tone: 'green' | 'yellow' | 'red' | 'blue';
+/** A one-off crash site that waves a local yellow for a few seconds. */
+interface Incident {
+  index: number;
   life: number;
+  double: boolean;
 }
 
 export class RaceControl {
@@ -83,12 +119,14 @@ export class RaceControl {
   zones: FlagZone[] = [];
   scPhase: SafetyCarPhase = 'none';
   scTimer = 0;
-  /** race time the safety car was first requested */
-  scDeployTime = -1;
+  /** true once the field has been stopped for a red flag */
   suspended = false;
-  /** 0..1 priority of the last incident that triggered a suspension */
-  restartCountdown = 0;
-  messages: Message[] = [];
+  redPhase: RedPhase = 'none';
+  redTimer = 0;
+  vscPhase: VscPhase = 'none';
+  private vscTimer = 0;
+  private incidents: Incident[] = [];
+  private spacing = 5;
   private blue = new Set<number>();
   private hazard = new Map<number, Hazard>();
   private scCount = 0;
@@ -98,18 +136,6 @@ export class RaceControl {
   private clearTime = 0;
   private pending: ControlEvent[] = [];
   private sinceUpdate = 0;
-
-  reset(): void {
-    this.flag = 'none';
-    this.zones = [];
-    this.scPhase = 'none';
-    this.scTimer = 0;
-    this.suspended = false;
-    this.blue.clear();
-    this.hazard.clear();
-    this.messages = [];
-    this.pending = [];
-  }
 
   /** Race tells control when a car has been lapped so it can show blue. */
   setBlue(id: number, on: boolean): void {
@@ -121,13 +147,23 @@ export class RaceControl {
     return this.blue.has(id);
   }
 
-  notifyCollision(severity: number): void {
-    // a heavy hit is an incident, but race control never panics over one tap
-    if (severity < 9) return;
-    if (this.scPhase !== 'none' || this.scCount >= MAX_SC) return;
-    if (this.deployCooldown > 0) return;
-    this.pending.push({ kind: 'sc-deploy', reason: 'COLLISION' });
-    this.deployCooldown = SC_COOLDOWN;
+  /**
+   * A heavy hit waves a local yellow at the crash site. It never calls the
+   * safety car by itself: that needs a car that is actually stranded, which
+   * update() sees on its own.
+   */
+  notifyCollision(severity: number, index: number): void {
+    if (severity < 9 || this.suspended || this.redPhase !== 'none') return;
+    const near = this.incidents.find(
+      (i) => Math.abs(i.index - index) * this.spacing < 60,
+    );
+    const double = severity > 15;
+    if (near) {
+      near.life = INCIDENT_LIFE;
+      near.double = near.double || double;
+    } else {
+      this.incidents.push({ index, life: INCIDENT_LIFE, double });
+    }
   }
 
   /** Clear the hazard record for a car that has retired. */
@@ -142,26 +178,23 @@ export class RaceControl {
     return out;
   }
 
-  takeMessage(): Message | null {
-    return this.messages.length ? this.messages[this.messages.length - 1] : null;
-  }
-
-  private push(text: string, tone: Message['tone']): void {
-    this.messages.push({ text, tone, life: MESSAGE_LIFE });
-    if (this.messages.length > 6) this.messages.shift();
-  }
-
   /**
    * Called every physics step. Cars that stop on the racing surface (or beach
-   * themselves just off it) accumulate hazard time; sustained hazards become a
-   * local yellow, then trigger the safety car, then a red flag.
+   * themselves just off it) accumulate hazard time. A sustained hazard waves a
+   * local yellow around the spot, then escalates: virtual safety car for a
+   * car off the road, safety car for a blocked road, red flag when the circuit
+   * cannot be cleared under neutralisation.
    */
   update(dt: number, cars: ControlCar[], ctx: ControlContext): void {
     this.sinceUpdate += dt;
+    this.spacing = ctx.spacing;
     this.deployCooldown = Math.max(0, this.deployCooldown - dt);
     this.redCooldown = Math.max(0, this.redCooldown - dt);
-    for (const m of this.messages) m.life -= dt;
-    this.messages = this.messages.filter((m) => m.life > 0);
+    for (const i of this.incidents) i.life -= dt;
+    this.incidents = this.incidents.filter((i) => i.life > 0);
+
+    // red flag: the field is slowed first, then stopped by the race
+    if (this.redPhase === 'slowing') this.redTimer += dt;
     if (!ctx.racing || this.suspended) return;
 
     // hazards are sampled a few times a second, not every physics step
@@ -187,7 +220,7 @@ export class RaceControl {
         continue;
       }
       // A car is a hazard when it is genuinely stranded, not merely slow in
-      // traffic or pulling away from the grid.
+      // traffic, queued behind the safety car or pulling away from the grid.
       const settled = ctx.raceTime > 6;
       const stranded = settled && (
         car.speed < 1.2 ||
@@ -200,10 +233,12 @@ export class RaceControl {
           h = {
             time: 0,
             sector: sectorOf(car.index, ctx.count),
+            index: car.index,
             onTrack: car.onTrack && !car.offTrack,
           };
           this.hazard.set(car.id, h);
         }
+        h.index = car.index;
         h.time += sample;
         if (h.time > YELLOW_AFTER) {
           hazardCount++;
@@ -222,24 +257,38 @@ export class RaceControl {
       if (!seen.has(id)) this.hazard.delete(id);
     }
 
-    // ---- local / double yellow zones ------------------------------------
+    // ---- local yellow / double yellow zones ------------------------------
+    const behind = Math.ceil(YELLOW_BEHIND_M / ctx.spacing);
+    const ahead = Math.ceil(YELLOW_AHEAD_M / ctx.spacing);
     const zones: FlagZone[] = [];
     for (const h of this.hazard.values()) {
       if (h.time <= YELLOW_AFTER) continue;
-      const level: FlagZone['level'] = h.time > DOUBLE_AFTER ? 'double-yellow' : 'yellow';
-      const existing = zones.find((z) => z.sector === h.sector);
-      if (!existing) zones.push({ sector: h.sector, level, index: 0 });
-      else if (level === 'double-yellow') existing.level = level;
+      // a car sitting on the road is always a double yellow: be ready to stop
+      const level: FlagZone['level'] =
+        h.time > DOUBLE_AFTER || h.onTrack ? 'double-yellow' : 'yellow';
+      zones.push({ sector: h.sector, level, index: h.index, behind, ahead });
+    }
+    for (const i of this.incidents) {
+      zones.push({
+        sector: sectorOf(i.index, ctx.count),
+        level: i.double ? 'double-yellow' : 'yellow',
+        index: i.index,
+        behind,
+        ahead,
+      });
     }
     this.zones = zones;
 
-    const scLive = this.scPhase !== 'none';
-    if (!scLive && hazardCount === 0) this.clearTime += sample;
-    else this.clearTime = 0;
+    if (hazardCount > 0) this.clearTime = 0;
+    else this.clearTime += sample;
 
     // ---- flag colour -----------------------------------------------------
-    if (scLive) {
+    if (this.redPhase !== 'none') {
+      this.flag = 'red';
+    } else if (this.scPhase !== 'none' && this.scPhase !== 'ending') {
       this.flag = 'yellow';
+    } else if (this.vscPhase !== 'none') {
+      this.flag = 'vsc';
     } else if (zones.some((z) => z.level === 'double-yellow')) {
       this.flag = 'double-yellow';
     } else if (zones.length) {
@@ -248,37 +297,72 @@ export class RaceControl {
       this.flag = 'green';
     }
 
+    const redLive = this.redPhase !== 'none';
+    const scLive = this.scPhase !== 'none';
+    const scAllowed = this.scCount < MAX_SC && ctx.lapsLeft > 2;
+
     // ---- safety car deployment ------------------------------------------
-    if (!scLive && this.scCount < MAX_SC && ctx.lapsLeft > 2) {
+    if (!scLive && !redLive && scAllowed && this.deployCooldown <= 0) {
       const blocked = worst !== null && worst.onTrack && worstTimer > SC_AFTER;
       // two stranded cars, or one blocking the road for long enough
       const multiple = onTrackHazards >= 2 || hazardCount >= 3;
-      if (this.deployCooldown <= 0 && (blocked || multiple)) {
+      if (blocked || multiple) {
         this.scPhase = 'deploying';
         this.scTimer = 0;
         this.scCount++;
         this.deployCooldown = SC_COOLDOWN;
-        this.scDeployTime = ctx.raceTime;
-        this.push('SAFETY CAR DEPLOYED', 'yellow');
+        // a VSC that was already running hands over to the real thing
+        this.vscPhase = 'none';
         this.pending.push({ kind: 'sc-deploy', reason: blocked ? 'STRANDED CAR' : 'MULTIPLE INCIDENTS' });
       }
     }
 
-    // ---- safety car in this lap -----------------------------------------
+    // ---- virtual safety car ----------------------------------------------
+    // For what is not worth a safety car: a car beached off the road, or any
+    // blocked road when a safety car is no longer allowed (late in the race).
+    if (!this.scLiveNow() && !redLive) {
+      if (this.vscPhase === 'none') {
+        const beached = worst !== null && worstTimer > VSC_AFTER;
+        const blockedLate = worst !== null && worst.onTrack && worstTimer > SC_AFTER && !scAllowed;
+        if (beached || blockedLate) {
+          this.vscPhase = 'active';
+          this.vscTimer = 0;
+          this.pending.push({ kind: 'vsc', on: true });
+        }
+      } else if (this.vscPhase === 'active') {
+        this.vscTimer += sample;
+        if (hazardCount === 0 && this.clearTime > 4 && this.vscTimer > 6) {
+          this.vscPhase = 'ending';
+          this.vscTimer = 0;
+        }
+      } else {
+        this.vscTimer += sample;
+        if (hazardCount > 0) {
+          this.vscPhase = 'active';
+        } else if (this.vscTimer > VSC_ENDING) {
+          this.vscPhase = 'none';
+          this.flag = 'green';
+          this.pending.push({ kind: 'vsc', on: false });
+        }
+      }
+    }
+
+    // ---- safety car in this lap ------------------------------------------
     if (this.scPhase === 'deploying' || this.scPhase === 'leading') {
       this.scTimer += sample;
-      if (this.scTimer > 14 && hazardCount === 0 && this.clearTime > 5) {
+      const bunched = ctx.queueFormed || this.scTimer > SC_MAX_QUEUE_WAIT;
+      if (this.scTimer > SC_MIN_OUT && hazardCount === 0 && this.clearTime > 5 && bunched) {
         this.scPhase = 'in-lap';
-        this.push('SAFETY CAR IN THIS LAP', 'yellow');
         this.pending.push({ kind: 'sc-in' });
       }
-    } else if (this.scPhase === 'in-lap') {
+    } else if (this.scPhase === 'in-lap' || this.scPhase === 'ending') {
       this.scTimer += sample;
     }
 
     // ---- red flag --------------------------------------------------------
     if (
       !this.suspended &&
+      this.redPhase === 'none' &&
       this.redCount < MAX_RED &&
       this.redCooldown <= 0 &&
       ctx.lapsLeft > 0 &&
@@ -290,26 +374,48 @@ export class RaceControl {
       // busy first corner is a safety car, not a suspension
       const pileUp = onTrackHazards >= 4 && worstTimer > 10;
       if (blockedTrack || pileUp) {
-        this.suspended = true;
         this.redCount++;
         this.redCooldown = RED_COOLDOWN;
+        this.redPhase = 'slowing';
+        this.redTimer = 0;
         this.flag = 'red';
         this.scPhase = 'none';
-        this.push('RED FLAG · RACE SUSPENDED', 'red');
+        this.vscPhase = 'none';
         this.pending.push({ kind: 'red-flag', reason: 'CIRCUIT BLOCKED' });
       }
     }
   }
 
+  private scLiveNow(): boolean {
+    return this.scPhase !== 'none';
+  }
+
+  /** True once the red-flag slow-down is over and the field should stop. */
+  get redSlowDone(): boolean {
+    return this.redPhase === 'slowing' && this.redTimer >= RED_SLOW_TIME;
+  }
+
+  /** The race has stopped the field: the session is suspended. */
+  onRedStopped(): void {
+    this.redPhase = 'stopped';
+    this.suspended = true;
+    this.zones = [];
+    this.incidents = [];
+    this.hazard.clear();
+    this.flag = 'red';
+  }
+
   /** The race has cleared a suspension and restarted the field. */
   onRestarted(): void {
     this.suspended = false;
+    this.redPhase = 'none';
+    this.redTimer = 0;
     this.hazard.clear();
     this.zones = [];
+    this.incidents = [];
     this.flag = 'green';
     this.clearTime = 0;
     this.redCooldown = RED_COOLDOWN;
-    this.push('GREEN FLAG · RACE RESUMED', 'green');
   }
 
   /** Race finished with the chequered flag. */
@@ -317,8 +423,9 @@ export class RaceControl {
     this.flag = 'chequered';
     this.zones = [];
     this.scPhase = 'none';
+    this.vscPhase = 'none';
+    this.redPhase = 'none';
     this.suspended = false;
-    this.push('CHEQUERED FLAG', 'green');
   }
 
   /** The safety car is on the circuit and the field is queued behind it. */
@@ -326,14 +433,20 @@ export class RaceControl {
     if (this.scPhase === 'deploying') this.scPhase = 'leading';
   }
 
-  /** Physical safety car has left the circuit; racing resumes. */
+  /** The safety car has turned into the pit lane: the leader sets the pace. */
+  scPulledIn(): void {
+    if (this.scPhase !== 'in-lap') return;
+    this.scPhase = 'ending';
+    this.scTimer = 0;
+  }
+
+  /** Leader crossed the control line: racing resumes. */
   scEnded(): void {
     if (this.scPhase === 'none') return;
     this.scPhase = 'none';
     this.scTimer = 0;
     this.deployCooldown = Math.max(this.deployCooldown, 18);
     this.flag = 'green';
-    this.push('GREEN FLAG · SAFETY CAR IN', 'green');
     this.pending.push('green');
     this.pending.push('sc-ended');
   }
@@ -344,23 +457,56 @@ export class RaceControl {
    */
   speedFactorAt(index: number, count: number): number {
     if (this.suspended) return 0;
-    if (this.scPhase !== 'none') return 0.4;
-    const sector = sectorOf(index, count);
-    const zone = this.zones.find((z) => z.sector === sector);
+    // limits ramp in over a couple of seconds so the field brakes in a
+    // progression instead of everyone hitting the same wall at once
+    if (this.redPhase === 'slowing') {
+      return Math.max(RED_FACTOR, 1 - RAMP_RED * this.redTimer);
+    }
+    if (this.scPhase === 'ending') return 1;
+    if (this.scPhase !== 'none') return Math.max(SC_FACTOR, 1 - RAMP_SC * this.scTimer);
+    if (this.vscPhase !== 'none') {
+      return Math.max(VSC_FACTOR, 1 - RAMP_SC * (this.vscPhase === 'active' ? this.vscTimer : 9));
+    }
+    const zone = this.zoneAt(index, count);
     if (!zone) return 1;
-    return zone.level === 'double-yellow' ? 0.45 : 0.65;
+    const zoneF = zone.level === 'double-yellow' ? DOUBLE_FACTOR : YELLOW_FACTOR;
+    // approaching the hazard the limit tightens with distance, so the brake
+    // zone is ~150 m long rather than a step at the flag board
+    let d = (index - zone.index + count) % count;
+    if (d > count / 2) d -= count;
+    const metresBefore = -d * this.spacing;
+    if (metresBefore <= YELLOW_FULL_AT) return zoneF;
+    const t = Math.min(1, (metresBefore - YELLOW_FULL_AT) / (YELLOW_BEHIND_M - YELLOW_FULL_AT));
+    return zoneF + (1 - zoneF) * t;
   }
 
-  /** Overtaking is banned under a yellow, double yellow or the safety car. */
+  /** The flag zone covering a sample, if any (the harsher one wins). */
+  zoneAt(index: number, count: number): FlagZone | null {
+    let found: FlagZone | null = null;
+    for (const z of this.zones) {
+      let d = (index - z.index + count) % count;
+      if (d > count / 2) d -= count;
+      if (d < -z.behind || d > z.ahead) continue;
+      if (!found || z.level === 'double-yellow') found = z;
+    }
+    return found;
+  }
+
+  /** Overtaking is banned under a yellow, VSC, red or the safety car. */
   overtakingAllowed(index: number, count: number): boolean {
-    if (this.suspended) return false;
+    if (this.suspended || this.redPhase !== 'none') return false;
     if (this.scPhase !== 'none') return false;
-    const sector = sectorOf(index, count);
-    return !this.zones.some((z) => z.sector === sector);
+    if (this.vscPhase !== 'none') return false;
+    return !this.zoneAt(index, count);
+  }
+
+  /** Cap is a hard limit (SC / VSC / red) rather than a local yellow zone. */
+  get neutralised(): boolean {
+    return this.scPhase !== 'none' || this.vscPhase !== 'none' || this.redPhase !== 'none';
   }
 
   get busy(): boolean {
-    return this.scPhase !== 'none' || this.suspended || this.zones.length > 0;
+    return this.neutralised || this.suspended || this.zones.length > 0;
   }
 }
 

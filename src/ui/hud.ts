@@ -66,14 +66,14 @@ export interface HudState {
   /** seconds of track-limit penalties collected so far */
   penalty: number;
   limitsWarning: boolean;
-  flag: 'none' | 'green' | 'yellow' | 'double-yellow' | 'red' | 'chequered';
+  flag: 'none' | 'green' | 'yellow' | 'double-yellow' | 'red' | 'vsc' | 'chequered';
   /** 1..3 while a yellow flag is out */
   flagSector: number;
   /** seconds left of a red-flag stoppage */
   redCountdown: number;
   /** the safety car is physically on the circuit */
   scActive: boolean;
-  scPhase: 'none' | 'deploying' | 'leading' | 'in-lap';
+  scPhase: 'none' | 'deploying' | 'leading' | 'in-lap' | 'ending';
   /** the player is being shown a blue flag */
   blueFlag: boolean;
   /** race-control broadcast line, if any */
@@ -382,21 +382,27 @@ export class Hud {
     if (flag) {
       const red = s.flag === 'red';
       const yellow = s.flag === 'yellow' || s.flag === 'double-yellow';
-      const visible = red || yellow || s.blueFlag;
+      const vsc = s.flag === 'vsc';
+      const ending = s.scPhase === 'ending';
+      const visible = red || yellow || vsc || ending || s.blueFlag;
       flag.classList.toggle('hidden', !visible);
       flag.classList.toggle('yellow', !red && yellow);
       flag.classList.toggle('red', red);
       flag.classList.toggle('blue', !red && !yellow && s.blueFlag);
-      flag.classList.toggle('sc', !red && s.scActive && !s.blueFlag);
+      flag.classList.toggle('sc', !red && (s.scActive || vsc || ending) && !s.blueFlag);
       const label = red
         ? s.phase === 'suspended'
           ? 'RED FLAG · RACE SUSPENDED'
           : 'RED FLAG'
-        : s.scActive
-          ? s.scPhase === 'in-lap'
-            ? 'SAFETY CAR · IN THIS LAP'
-            : 'SAFETY CAR · NO OVERTAKING'
-          : s.blueFlag && !yellow
+        : ending
+          ? 'SAFETY CAR IN · NO OVERTAKING UNTIL THE LINE'
+          : s.scActive
+            ? s.scPhase === 'in-lap'
+              ? 'SAFETY CAR · IN THIS LAP'
+              : 'SAFETY CAR · NO OVERTAKING'
+            : vsc
+              ? 'VIRTUAL SAFETY CAR · STAY UNDER THE LIMIT'
+              : s.blueFlag && !yellow
             ? 'BLUE FLAG · LET LEADER THROUGH'
             : s.flag === 'double-yellow'
               ? `DOUBLE YELLOW · SECTOR ${s.flagSector}`

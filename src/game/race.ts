@@ -25,7 +25,7 @@ import { getAudio } from '../core/audio';
 import { CameraRig } from './camera';
 import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
 import { ROSTER } from './roster';
-import { RaceControl, type FlagState } from './raceControl';
+import { RaceControl } from './raceControl';
 import type { Input } from '../core/input';
 import type { HudState, TimingRow } from '../ui/hud';
 import { formatTime } from '../core/format';
@@ -97,6 +97,12 @@ interface Car {
   restartPending: boolean;
   /** progress and position when the car left the circuit, for track limits */
   offProgress: { progress: number; place: number } | null;
+  /** seconds spent speeding inside a yellow zone (player enforcement) */
+  yellowTime: number;
+  yellowPenalised: boolean;
+  /** position gained under a no-overtaking flag that must be handed back */
+  giveBack: { place: number; timer: number } | null;
+  lastPlace: number;
 }
 
 export interface RaceStanding {
@@ -147,6 +153,8 @@ const PLAYER_MAX_SPEED = 89;
 const CAR_HALF = 0.95;
 const DRAFT_RANGE = 24;
 const DRAFT_MIN_SPEED = 18;
+/** seconds the field sits stopped under a red flag before the restart grid */
+const RED_STOPPAGE = 8;
 
 export class Race {
   readonly scene = new THREE.Scene();
@@ -171,7 +179,6 @@ export class Race {
   private rain: RainSystem | null = null;
   private sky: THREE.Mesh;
   private ghostVisual: CarVisual | null = null;
-  private ghostFrames: GhostFrame[] | null;
   private ghostTimeMs: number | null;
   private storedGhostFrames: GhostFrame[] | null = null;
   private onFinish: (r: RaceResult) => void;
@@ -202,6 +209,11 @@ export class Race {
   private suspendedFor = 0;
   /** true while the countdown after a red flag is running */
   private resuming = false;
+  /** leader index last step while the safety car is coming in */
+  private endingPrev = -1;
+  private restartLeader: Car | null = null;
+  /** cars waiting in the safety-car queue: how fast their stuck timer runs (0 behind a moving car) */
+  private queueHeld = new Map<number, number>();
 
   constructor(opts: RaceOptions) {
     this.trackName = opts.trackDef.name;
@@ -213,7 +225,6 @@ export class Race {
     this.penaltiesEnabled = opts.penalties ?? true;
     this.collisionsEnabled = opts.collisions ?? true;
     getAudio().setActive(true);
-    this.ghostFrames = opts.ghostFrames;
     this.ghostTimeMs = opts.ghostTimeMs;
     // on a wet track a dry compound is a liability, so the default grid set is
     // the rain tyre even if the setup screen still holds a dry choice
@@ -419,6 +430,10 @@ export class Race {
       damage: 0,
       restartPending: false,
       offProgress: null,
+      yellowTime: 0,
+      yellowPenalised: false,
+      giveBack: null,
+      lastPlace: 0,
     };
     return car;
   }
@@ -451,7 +466,7 @@ export class Race {
       this.resetPlayer();
     }
     if (input.consume('KeyT')) this.showTiming = !this.showTiming;
-    if (this.phase === 'racing') {
+    if (this.phase === 'racing' || this.phase === 'suspended') {
       // the compound can be changed any time, including while the crew is
       // working, so a stop always fits the tyres picked in the pit lane
       if (input.consume('Digit1')) this.player.nextTyre = 'soft';
@@ -603,6 +618,7 @@ export class Race {
       const air = this.airFor(car);
       car.phys.draft = air.tow;
       car.phys.dirtyAir = air.dirty;
+      const controlCap = this.controlCapFor(car, surface.index);
 
       if (car.pitService > 0) {
         this.tickPitService(car, dt);
@@ -635,9 +651,7 @@ export class Race {
               pit: this.aiPitTarget(car, surface),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
-              speedLimit:
-                this.control.speedFactorAt(surface.index, this.path.count) *
-                car.phys.maxSpeed,
+              speedLimit: controlCap,
               noOvertake: !this.control.overtakingAllowed(
                 surface.index,
                 this.path.count,
@@ -663,22 +677,31 @@ export class Race {
         }
         // Race control caps the whole field, the player included: a yellow
         // zone, a double yellow or the safety car is not advisory.
-        const controlCap =
-          this.control.speedFactorAt(surface.index, this.path.count) *
-          car.phys.maxSpeed;
-        if (this.control.busy && car.phys.speed > controlCap) {
+        const overCap = this.control.busy && car.phys.speed > controlCap;
+        // Under a local yellow the player keeps the pedals and is policed
+        // (a time penalty for speeding through it); the safety car, VSC and
+        // red flag are a hard delta for everyone, and with penalties off the
+        // yellow limit is enforced for the player too.
+        const policed =
+          car.isPlayer && this.penaltiesEnabled && !this.control.neutralised;
+        if (overCap && !policed) {
           drive.throttle = 0;
           drive.brake = Math.max(
             drive.brake,
             Math.min(1, (car.phys.speed - controlCap) / 7 + 0.2),
           );
         }
+        if (car.isPlayer) this.policeYellow(car, overCap && policed, dt);
         // blue flag: a car about to be lapped lifts and holds its line
         if (this.control.isBlue(car.id) && car.phys.speed > 14) {
           drive.throttle = Math.min(drive.throttle, 0.7);
         }
         // queue behind the safety car, no overtaking
-        if (this.scActive && this.control.scPhase !== 'in-lap') {
+        const scPhase = this.control.scPhase;
+        if (
+          (this.scActive && scPhase !== 'in-lap') ||
+          (scPhase === 'ending' && car !== this.restartLeader)
+        ) {
           this.holdBehindSafetyCar(car, drive);
         }
 
@@ -692,10 +715,7 @@ export class Race {
 
         const cap =
           car.phys.topSpeed * tyreTopSpeed(TYRES[car.tyre], car.tyreWear);
-        if (car.phys.speed > cap) {
-          car.phys.vel.multiplyScalar(cap / car.phys.speed);
-          car.phys.speed = cap;
-        }
+        if (car.phys.speed > cap) car.phys.limitSpeed(cap);
         this.applyPitLimit(car, surface);
         this.wearTyres(car, dt);
         this.tryPitStop(car, surface);
@@ -733,7 +753,7 @@ export class Race {
             !surface.onPitLane &&
             this.time > 4
           ) {
-            car.stuck += dt;
+            car.stuck += dt * (this.queueHeld.get(car.id) ?? 1);
           }
           else car.stuck = 0;
           if (car.stuck > 2.5) {
@@ -868,7 +888,7 @@ export class Race {
       const d = (surface.index - pit.entry + count) % count;
       return d >= PIT_COMMIT ? null : laneTarget;
     }
-    const dist = boxDistance(pit, surface.index, count, car.pitBox);
+    const dist = boxDistance(surface.index, count, car.pitBox);
     // overshot the bay: no stop now, so just drive out of the lane
     if (dist > this.bayHalf) return laneTarget;
     // ease off on the distance left to the bay so the car can actually stop in
@@ -880,11 +900,7 @@ export class Race {
 
   private applyPitLimit(car: Car, surface: SurfaceInfo): void {
     if (!surface.onPitLane) return;
-    if (car.phys.speed > PIT_LIMIT) {
-      const k = PIT_LIMIT / car.phys.speed;
-      car.phys.vel.multiplyScalar(k);
-      car.phys.speed = PIT_LIMIT;
-    }
+    if (car.phys.speed > PIT_LIMIT) car.phys.limitSpeed(PIT_LIMIT);
   }
 
   /** Half-length of a bay, in samples: within this a car is stopped in it. */
@@ -894,7 +910,7 @@ export class Race {
 
   private atPitBox(car: Car, index: number): boolean {
     return (
-      Math.abs(boxDistance(this.circuit.pitLane, index, this.path.count, car.pitBox)) <=
+      Math.abs(boxDistance(index, this.path.count, car.pitBox)) <=
       this.bayHalf
     );
   }
@@ -910,7 +926,7 @@ export class Race {
   ): void {
     if (car.pitService > 0 || car.pitExit || !surface.onPitLane) return;
     const toBox =
-      -boxDistance(this.circuit.pitLane, surface.index, this.path.count, car.pitBox) *
+      -boxDistance(surface.index, this.path.count, car.pitBox) *
       this.path.spacing;
     // past the bay: leave the driver to rejoin rather than reversing them
     if (toBox <= 0) return;
@@ -1017,7 +1033,7 @@ export class Race {
         }
         car.shake = Math.min(1, car.shake + (car.isPlayer ? Math.min(1, 0.35 + Math.abs(vn) * 0.14) : 0.35));
         if (car.isPlayer) getAudio().impact(0.35 + Math.abs(vn) * 0.14);
-        if (hit > 9) this.control.notifyCollision(hit);
+        if (hit > 9) this.control.notifyCollision(hit, near.index);
       }
     }
     this.handlePitWall(car, near, dt);
@@ -1160,15 +1176,135 @@ export class Race {
         count: this.path.count,
         lapsLeft: this.totalLaps - Math.max(0, this.player.crossings - 1),
         racing: this.phase === 'racing',
-        scOnTrack: this.scActive,
-        scTime: this.control.scTimer,
         raceTime: this.time,
+        spacing: this.path.spacing,
+        queueFormed: this.queueFormed(),
       },
     );
     for (const ev of this.control.takeEvents()) {
       if (ev === 'green' || ev === 'sc-ended') continue;
-      if (ev.kind === 'red-flag') this.suspendRace();
+      if (ev.kind === 'red-flag') {
+        // the field is slowed first and stopped a few seconds later
+        this.message = 'RED FLAG · SLOW DOWN · RETURN TO PIT LANE';
+        this.messageTimer = 6;
+        getAudio().impact(0.4);
+      } else if (ev.kind === 'vsc') {
+        this.message = ev.on ? 'VIRTUAL SAFETY CAR · STAY UNDER THE LIMIT' : 'VSC ENDED · GREEN';
+        this.messageTimer = 4;
+      }
     }
+    if (this.control.redSlowDone) this.suspendRace();
+    if (!this.control.neutralised && this.queueHeld.size) this.queueHeld.clear();
+    this.policeOvertake(dt);
+  }
+
+  /**
+   * Cap race control puts on a car at a sample. Under a safety-car restart
+   * the leader sets the pace until the last stretch before the line.
+   */
+  private controlCapFor(car: Car, index: number): number {
+    const max = car.phys.maxSpeed;
+    if (this.control.scPhase === 'ending' && car === this.restartLeader) {
+      const toLine = (this.path.count - index) * this.path.spacing;
+      return toLine > 260 ? max * 0.5 : max;
+    }
+    return this.control.speedFactorAt(index, this.path.count) * max;
+  }
+
+  /** Every running car sits close behind the one in front: the pack is bunched. */
+  private queueFormed(): boolean {
+    if (!this.scActive) return false;
+    const lead = this.leader();
+    const running = this.cars
+      .filter(
+        (c) =>
+          !c.retired &&
+          !c.finished &&
+          c.progress > lead.progress - 0.9 &&
+          !inPitWindow(this.circuit.pitLane, c.index, this.path.count),
+      )
+      .sort((x, y) => y.progress - x.progress);
+    let prev = this.scIndex;
+    let maxGap = 95;
+    let stragglers = 0;
+    for (const c of running) {
+      // a car crawling out of the gravel must not hold the whole field out
+      if (c.offTrack || c.phys.speed < 2) continue;
+      const g = this.gapAhead(c.index, prev);
+      if (g > maxGap || g < -12) {
+        stragglers++;
+        continue;
+      }
+      prev = c.index;
+      maxGap = 70;
+    }
+    return stragglers <= 1;
+  }
+
+  /** The player is policed, not limited, for speeding under a local yellow. */
+  private policeYellow(car: Car, speeding: boolean, dt: number): void {
+    if (!speeding || this.phase !== 'racing') {
+      car.yellowTime = 0;
+      if (!this.control.zoneAt(car.index, this.path.count)) car.yellowPenalised = false;
+      return;
+    }
+    car.yellowTime += dt;
+    if (car.yellowTime > 0.4 && this.messageTimer < 1) {
+      this.message = 'YELLOW FLAG · LIFT';
+      this.messageTimer = 1.2;
+    }
+    if (car.yellowTime > 1.6 && !car.yellowPenalised) {
+      car.yellowPenalised = true;
+      car.penalty += 5;
+      this.message = `${car.name} · 5s PENALTY · IGNORED YELLOW FLAG`;
+      this.messageTimer = 4;
+    }
+  }
+
+  /**
+   * Passing is banned under yellow, VSC and the safety car. If the player
+   * gains a place in a no-overtaking zone from a car that is actually racing,
+   * they get a few seconds to give it back before it costs time.
+   */
+  private policeOvertake(dt: number): void {
+    const p = this.player;
+    if (!this.penaltiesEnabled || this.phase !== 'racing' || p.finished) {
+      p.giveBack = null;
+      p.lastPlace = p.position;
+      return;
+    }
+    if (p.giveBack) {
+      p.giveBack.timer -= dt;
+      if (p.position >= p.giveBack.place) {
+        p.giveBack = null;
+        this.message = 'POSITION RETURNED';
+        this.messageTimer = 2.5;
+      } else if (p.giveBack.timer <= 0) {
+        p.giveBack = null;
+        p.penalty += 5;
+        this.message = `${p.name} · 5s PENALTY · OVERTAKING UNDER FLAG`;
+        this.messageTimer = 4;
+      }
+    } else if (
+      p.lastPlace > 0 &&
+      p.position < p.lastPlace &&
+      !this.control.overtakingAllowed(p.index, this.path.count)
+    ) {
+      const passed = this.cars.find((c) => c.position === p.position + 1);
+      const legal =
+        !passed ||
+        passed.retired ||
+        passed.finished ||
+        passed.phys.speed < 6 ||
+        inPitWindow(this.circuit.pitLane, passed.index, this.path.count) ||
+        this.playerInPit;
+      if (!legal) {
+        p.giveBack = { place: p.lastPlace, timer: 8 };
+        this.message = 'NO OVERTAKING · GIVE THE POSITION BACK';
+        this.messageTimer = 5;
+      }
+    }
+    p.lastPlace = p.position;
   }
 
   /** The safety car leads the field at a controlled pace. */
@@ -1185,8 +1321,36 @@ export class Race {
       this.message = 'SAFETY CAR DEPLOYED · NO OVERTAKING';
       this.messageTimer = 5;
     }
+
+    // Safety car is in: the leader sets the pace and green waves at the line.
+    if (control.scPhase === 'ending') {
+      const lead = this.leader();
+      this.restartLeader = lead;
+      const N = this.path.count;
+      const crossed = this.endingPrev >= 0 && this.endingPrev - lead.index > N / 2;
+      this.endingPrev = lead.index;
+      if (crossed || control.scTimer > 45) {
+        this.endSafetyCar();
+        this.message = 'GREEN FLAG · RACING';
+        this.messageTimer = 3;
+      }
+      return;
+    }
     if (!this.scActive) return;
-    const top = control.scPhase === 'in-lap' ? PIT_LIMIT : 27;
+
+    // pace: the car brakes for corners so the queue behind it can follow
+    let maxCurv = 0;
+    for (let k = 1; k <= 12; k++) {
+      const smp = this.path.sample(this.scIndex + Math.round((k * 8) / this.path.spacing));
+      maxCurv = Math.max(maxCurv, Math.abs(smp.curvature));
+    }
+    const cornerCap = maxCurv > 0.002 ? Math.sqrt(15 / maxCurv) : 99;
+    // lights out: the car picks up the pace so the field is not crawling for a
+    // full lap before it can turn in; the queue still follows through corners
+    const top =
+      control.scPhase === 'in-lap'
+        ? THREE.MathUtils.clamp(cornerCap, 14, 42)
+        : THREE.MathUtils.clamp(cornerCap, 12, 28);
     this.scSpeed = Math.max(
       0,
       this.scSpeed + Math.max(-7 * dt, Math.min(3 * dt, top - this.scSpeed)),
@@ -1208,36 +1372,72 @@ export class Race {
     }
     if (control.scPhase === 'in-lap') {
       this.scLaneTimer += dt;
-      if (this.scLaneTimer > 8) this.endSafetyCar();
+      // peel off into the pit lane once the entry is reached
+      const toEntry = this.gapAhead(this.scIndex, this.circuit.pitLane.entry);
+      if ((this.scLaneTimer > 0.5 && toEntry <= 0 && toEntry > -90) || this.scLaneTimer > 70) {
+        this.scActive = false;
+        if (this.scVisual) this.scVisual.group.visible = false;
+        this.endingPrev = -1;
+        control.scPulledIn();
+        this.message = 'SAFETY CAR IN · GREEN AT THE LINE';
+        this.messageTimer = 5;
+      }
     }
   }
 
   private endSafetyCar(): void {
     this.scActive = false;
     this.scIndexF = 0;
+    this.endingPrev = -1;
+    this.restartLeader = null;
     if (this.scVisual) this.scVisual.group.visible = false;
     this.control.scEnded();
   }
 
   /**
-   * Queue discipline behind the safety car: every car keeps a gap to the car
-   * (or the SC) directly ahead and is not allowed to close up and pass.
+   * Queue discipline behind the safety car (and behind the restart leader):
+   * every car keeps a gap to the car directly ahead and cannot close up and
+   * pass. The player is held too, so the queue stays orderly.
    */
   private holdBehindSafetyCar(car: Car, drive: DriveInput): void {
+    const ending = this.control.scPhase === 'ending';
+    // a car that is off the road is trying to rejoin, not queueing
+    if (car.offTrack) {
+      this.queueHeld.delete(car.id);
+      return;
+    }
     let gap = Infinity;
-    const scGap = this.gapAhead(car.index, this.scIndex);
-    if (scGap > -8 && scGap < 160) gap = scGap;
+    // speed of whatever this car is queued behind (the SC counts as moving)
+    let aheadSpeed = 99;
+    if (this.scActive) {
+      const scGap = this.gapAhead(car.index, this.scIndex);
+      if (scGap > -8 && scGap < 160) gap = scGap;
+    }
     for (const other of this.cars) {
-      if (other === car || other.finished) continue;
+      if (other === car || other.finished || other.retired) continue;
+      // cars beached in the gravel or parked beside the road are not in the queue
+      if (other.offTrack || Math.abs(other.lateral - car.lateral) > 5.5) continue;
       const g = this.gapAhead(car.index, other.index);
-      if (g > -8 && g < gap) gap = g;
+      // only cars genuinely ahead count; neighbours alongside or stacked on
+      // the same spot after a pile-up would otherwise pin each other forever
+      if (g > 1.5 && g < gap) {
+        gap = g;
+        aheadSpeed = other.phys.speed;
+      }
     }
     if (!Number.isFinite(gap)) return;
     const speed = car.phys.speed;
-    const target = 10 + speed * 0.5;
+    // Waiting behind a moving car is not a breakdown. Behind a car that has
+    // itself stopped, the timer runs slower, so the blocker at the head of
+    // the queue is still cleared first and the cars behind are not retired
+    // for waiting.
+    if (gap < 22 && speed < 4) this.queueHeld.set(car.id, aheadSpeed > 1.5 ? 0 : 0.35);
+    else this.queueHeld.delete(car.id);
+    // tighter once the safety car is in and cars are racing for the line
+    const target = ending ? 7 + speed * 0.28 : 10 + speed * 0.5;
     if (gap < target) {
       const close = 1 - Math.max(0, gap) / target;
-      if (gap < target * 0.55) {
+      if (gap < target * 0.55 && speed > 3) {
         drive.throttle = 0;
         drive.brake = Math.max(drive.brake, Math.min(1, 0.1 + close * 0.95));
       } else {
@@ -1245,33 +1445,44 @@ export class Race {
         drive.throttle = Math.min(drive.throttle, 0.5);
       }
     }
-    if (gap < 3 && speed > this.scSpeed + 0.5) {
-      car.phys.vel.multiplyScalar(0.94);
+    // bumper to bumper: shed speed through the physics, not around it
+    if (gap < 3 && speed > this.scSpeed + 2 && !ending) {
+      car.phys.limitSpeed(Math.max(this.scSpeed, speed - 0.07));
     }
   }
 
+  /**
+   * Red flag: the field has been slowed for a few seconds; now the clock stops.
+   * Cars that cannot continue are retired, the rest are repaired.
+   */
   private suspendRace(): void {
     if (this.phase !== 'racing') return;
     this.phase = 'suspended';
     this.suspendedFor = 0;
     this.resuming = false;
     this.scActive = false;
+    this.restartLeader = null;
     if (this.scVisual) this.scVisual.group.visible = false;
     this.control.scPhase = 'none';
+    this.control.onRedStopped();
     for (const car of this.cars) {
       if (car.finished) continue;
-      car.phys.vel.set(0, 0, 0);
-      car.phys.speed = 0;
-      car.phys.yawRate = 0;
+      if (!car.isPlayer && car.phys.damage > 0.7) {
+        this.retire(car);
+        continue;
+      }
+      car.phys.halt();
       car.phys.steerSmooth = 0;
       car.stuck = 0;
       car.incident = 0;
       car.pitService = 0;
+      car.giveBack = null;
+      // the crews get to work on the grid: repairs and fresh tyres
+      car.phys.damage *= 0.25;
     }
     this.playerInPit = false;
     this.playerAtBox = false;
-    this.control.flag = 'red';
-    this.message = 'RED FLAG · RACE SUSPENDED';
+    this.message = 'RED FLAG · RACE SUSPENDED · PICK YOUR TYRES (1-5)';
     this.messageTimer = 8;
     getAudio().impact(0.6);
   }
@@ -1281,16 +1492,15 @@ export class Race {
     this.suspendedFor += dt;
     for (const car of this.cars) {
       if (car.finished) continue;
-      car.phys.vel.set(0, 0, 0);
-      car.phys.speed = 0;
-      car.phys.yawRate = 0;
+      car.phys.halt();
     }
-    if (this.suspendedFor > 4.5 && !this.resuming) this.gridRestart();
+    if (this.suspendedFor > RED_STOPPAGE && !this.resuming) this.gridRestart();
   }
 
   /**
-   * Red-flag restart: the field lines up in current classification order and
-   * restarts from the grid with the race clock and lap count preserved.
+   * Red-flag restart: the field lines up in current classification order on
+   * fresh tyres and restarts from the grid with the race clock and lap count
+   * preserved.
    */
   private gridRestart(): void {
     const order = this.cars
@@ -1318,7 +1528,18 @@ export class Race {
       car.incident = 0;
       car.offTimer = 0;
       car.offProgress = null;
-      car.tyreWear = Math.min(0.9, car.tyreWear);
+      car.giveBack = null;
+      car.lastPlace = 0;
+      car.yellowTime = 0;
+      car.yellowPenalised = false;
+      // free tyre change under the red flag: the player's pick, the team's
+      // call for everyone else; a fresh set also cancels any planned stop
+      car.tyre = car.isPlayer ? car.nextTyre : this.aiNextTyre(car);
+      car.tyreWear = 0;
+      if (!car.isPlayer) {
+        car.nextTyre = this.aiNextTyre(car);
+        car.pitLap = Infinity;
+      }
       car.visual.group.position.copy(slot.pos);
       car.visual.group.rotation.set(0, slot.yaw, 0);
     });
@@ -1465,7 +1686,7 @@ export class Race {
             this.player.shake = Math.min(1, 0.3 + severity / 18);
             getAudio().impact(Math.min(1, 0.2 + severity / 20));
           }
-          this.control.notifyCollision(severity);
+          this.control.notifyCollision(severity, a.index);
         }
       }
     }
@@ -1652,8 +1873,26 @@ export class Race {
     car.index = near.index;
   }
 
+  /**
+   * Local yellows only show on the player's dash when they are in or close
+   * to the flagged stretch; the safety car, VSC and red flag show everywhere.
+   */
+  private hudFlagState(): { flag: HudState['flag']; sector: number } {
+    const c = this.control;
+    const p = this.player;
+    if (c.flag !== 'yellow' && c.flag !== 'double-yellow') return { flag: c.flag, sector: 1 };
+    if (c.neutralised) return { flag: c.flag, sector: c.zones[0]?.sector ?? 1 };
+    const lookahead = Math.round(300 / this.path.spacing);
+    const z =
+      c.zoneAt(p.index, this.path.count) ??
+      c.zoneAt(p.index + lookahead, this.path.count);
+    if (!z) return { flag: 'green', sector: 1 };
+    return { flag: z.level, sector: z.sector };
+  }
+
   getHudState(): HudState {
     const p = this.player;
+    const hudFlag = this.hudFlagState();
     const best = p.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
     return {
       position: p.position,
@@ -1672,10 +1911,10 @@ export class Race {
       phase: this.phase,
       offTrack: p.offTrack,
       penalty: p.penalty,
-      flag: this.control.flag,
-      flagSector: this.control.zones[0]?.sector ?? 1,
+      flag: hudFlag.flag,
+      flagSector: hudFlag.sector,
       redCountdown:
-        this.phase === 'suspended' ? Math.max(0, 6 - this.suspendedFor) : 0,
+        this.phase === 'suspended' ? Math.max(0, RED_STOPPAGE - this.suspendedFor) : 0,
       scActive: this.scActive,
       scPhase: this.control.scPhase,
       blueFlag: this.control.isBlue(this.player.id),
@@ -1708,7 +1947,7 @@ export class Race {
         toBox: this.playerInPit
           ? Math.max(
               0,
-              -boxDistance(this.circuit.pitLane, p.index, this.path.count, p.pitBox) *
+              -boxDistance(p.index, this.path.count, p.pitBox) *
                 this.path.spacing,
             )
           : 0,

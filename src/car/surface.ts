@@ -12,6 +12,9 @@ export interface SurfaceInfo {
   lateral: number;
   /** Signed road bank angle; positive rises toward the path's right edge. */
   bankAngle: number;
+  /** world-space unit vector toward the path's right edge (x, z) */
+  rightX: number;
+  rightZ: number;
   grip: number;
 }
 
@@ -42,6 +45,7 @@ export function makeSurfaceResolver(
     resolve(pos, hint) {
       const n = path.nearest(pos, hint);
       const hw = path.halfWidth;
+      const right = path.sample(n.index).right;
       const onPitLane =
         !!pit &&
         inPitWindow(pit, n.index, path.count) &&
@@ -53,6 +57,8 @@ export function makeSurfaceResolver(
           index: n.index,
           lateral: n.lateral,
           bankAngle: path.bankAngleAt(n.index),
+          rightX: right.x,
+          rightZ: right.z,
           onTrack: true,
           onKerb: false,
           onGravel: false,
@@ -70,6 +76,8 @@ export function makeSurfaceResolver(
         index: n.index,
         lateral: n.lateral,
         bankAngle: path.bankAngleAt(n.index),
+        rightX: right.x,
+        rightZ: right.z,
         onTrack,
         onKerb,
         onGravel,

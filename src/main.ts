@@ -201,10 +201,6 @@ class App {
     }));
   }
 
-  private allDefs(): TrackDef[] {
-    return [...PRESETS, ...this.customDefs()];
-  }
-
   private showHome(): void {
     this.disposeRace();
     this.ui.clear();

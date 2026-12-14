@@ -150,5 +150,3 @@ export function loadGhost(trackId: string): GhostFrame[] | null {
   const g = ghosts[trackId];
   return Array.isArray(g) && g.length ? g : null;
 }
-
-export const STORAGE_KEYS = KEYS;

@@ -803,12 +803,29 @@ export class UI {
 
     // handlers (merged from the broken draw-screen rewrite)
     let previous: number[] = [];
-    let lastPt: { x: number; z: number } | null = null;
     let lastPreview = 0;
+
+    const renderDrsZones = (path: TrackPath): void => {
+      const n = path.count;
+      drsEl.innerHTML = '';
+      if (!path.drsZones.length) {
+        drsEl.innerHTML = '<div class="drs-item"><span>NO DRS · LENGTHEN A STRAIGHT</span></div>';
+        return;
+      }
+      for (const [i, zone] of path.drsZones.entries()) {
+        const span = (zone.end - zone.start + n) % n;
+        const metres = Math.round((span * path.spacing) / 10) * 10;
+        drsEl.insertAdjacentHTML(
+          'beforeend',
+          `<div class="drs-item"><b>DRS ${i + 1}</b> <span>T${zone.from} → T${zone.to}</span> <em>${metres} M</em></div>`,
+        );
+      }
+    };
 
     const renderLayoutImpl = (path: TrackPath): void => {
       activePath = path;
       lenEl.textContent = `${UI.fmtKm(path.length)} · ${corners.length} CORNERS`;
+      renderDrsZones(path);
       if (corners[selectedCorner]) {
         cornerPanelEl.classList.remove('hidden');
         cornerNameEl.textContent = `T${selectedCorner + 1}  R ${Math.round(corners[selectedCorner].radius)}M  ${UI.bankDeg(banking[selectedCorner] ?? 0)}° BANK`;
@@ -845,7 +862,7 @@ export class UI {
       }
       lenInput.min = '1';
       lenInput.max = '6';
-      showLength(3000, '1–6 KM · DEFAULT 3 KM · ADJUST TO YOUR PREFERRED CIRCUIT LENGTH');
+      showLength(metres, 'NATURAL LENGTH OF YOUR LOOP · DRAG TO STRETCH OR SHRINK IT');
     };
 
     const addPoint = (ev: PointerEvent) => {
@@ -856,7 +873,6 @@ export class UI {
       const last = pts[pts.length - 1];
       if (last && Math.hypot(last.x - p.x, last.z - p.z) < 0.005) return;
       pts.push(p);
-      lastPt = p;
       paint();
       if (drawing) previewLength();
     };
@@ -907,7 +923,6 @@ export class UI {
         previewLength(true);
         layoutEl.classList.remove('hidden');
         hint.textContent = 'TAP A NUMBERED CORNER ON THE TRACK MAP TO ADJUST ITS BANKING';
-        lastPt = pts[pts.length - 1];
       }
     };
 

@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import type { PhysicsEvents } from '../car/physics';
 
-export const CAM_NAMES = ['CHASE', 'T-CAM', 'FAR'] as const;
-
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   mode = 0;
