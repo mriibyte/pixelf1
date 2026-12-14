@@ -962,7 +962,7 @@ export class Race {
       drive.ers = false;
       drive.brake = Math.max(drive.brake, 0.9);
     }
-    if (toBox < 2 && v < 1.5) {
+    if (toBox < 4 && v < 2.5) {
       car.phys.vel.set(0, 0, 0);
       car.phys.speed = 0;
     }
@@ -1645,10 +1645,15 @@ export class Race {
     for (let i = 0; i < this.cars.length; i++) {
       const a = this.cars[i];
       if (a.finished) continue;
+      // pit lane is narrow and cars are separated by lane; skip collisions
+      // there so a passing car does not bump a car that is pitting
+      const aInPit = inPitWindow(this.circuit.pitLane, a.index, this.path.count);
       const ca = this.carCircles(a);
       for (let j = i + 1; j < this.cars.length; j++) {
         const b = this.cars[j];
         if (b.finished) continue;
+        const bInPit = inPitWindow(this.circuit.pitLane, b.index, this.path.count);
+        if (aInPit || bInPit) continue;
         const far = 6.6;
         const dx0 = b.phys.pos.x - a.phys.pos.x;
         const dz0 = b.phys.pos.z - a.phys.pos.z;

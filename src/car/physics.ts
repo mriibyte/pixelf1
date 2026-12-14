@@ -176,8 +176,8 @@ export class CarPhysics {
 
     // handbrake
     if (input.handbrake && speed > 3) {
-      this.vLong *= 0.98;
-      ax -= 1.5;
+      this.vLong *= 0.995;
+      ax -= 0.5;
     }
 
     // desired yaw rate (kinematic bicycle)
