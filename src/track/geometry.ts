@@ -456,7 +456,7 @@ export function buildCircuit(
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
     pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
   }
-  const pitOuter = Math.max(hw + 11, Math.min(hw + 20, pitClear - hw - 3));
+  const pitOuter = Math.max(hw + 11, Math.min(hw + 22, pitClear - 3));
   const pitInner = hw + 2.2;
   const laneWidth = pitOuter - pitInner;
   // Two real lanes: a fast through lane on the wall side and a service lane
