@@ -115,7 +115,7 @@ export class AIDriver {
       !w.noOvertake &&
       lead &&
       Math.abs(lead.lat - w.lateral) < 3 &&
-      speed > lead.speed + 0.5
+      speed > lead.speed + 4
     ) {
       const prefer =
         Math.abs(lead.lat) > 0.6 ? (lead.lat > 0 ? -1 : 1) : this.seed % 2 === 0 ? -1 : 1;
@@ -178,11 +178,7 @@ export class AIDriver {
     const pressured = lead && lead.gap > -1 && lead.gap < 12 ? 1 : 0;
     const gripLoss = Math.max(0, 1 - (w.grip ?? 1));
     const riskRate =
-      (1 - this.skill) *
-      (0.5 + cornerLoad * 1.6 + pressured * 0.8 + gripLoss * 2.4) *
-      (1 + 0.55 * phys.dirtyAir) *
-      DIFFICULTY_AGGRO[difficulty] *
-      0.03;
+      0;
     if (!this.mistake) {
       this.mistakeRisk += riskRate * dt;
       if (this.mistakeRisk >= 1) {
@@ -234,17 +230,17 @@ export class AIDriver {
     const gap = w.playerProgress - w.progress;
     targetSpeed *= 1 + THREE.MathUtils.clamp(gap * 1.6, -0.04, 0.05);
     targetSpeed *= 1 + 0.045 * phys.draft;
-    if (this.mistake) targetSpeed *= this.mistake.kind === 'spin' ? 0.82 : 0.92;
+    if (this.mistake) targetSpeed *= 0.9;
     if (pit) targetSpeed = Math.min(targetSpeed, pit.targetSpeed);
     if (w.speedLimit !== undefined) targetSpeed = Math.min(targetSpeed, w.speedLimit);
-    targetSpeed = Math.max(8, targetSpeed);
+    targetSpeed = Math.max(15, targetSpeed);
 
     // following: match the car ahead rather than driving through it. Only
     // while still lined up behind it, so a completed pass is not braked.
     if (lead && !pit && !launch) {
       const latDiff = Math.abs(lead.lat - this.offset);
       if (latDiff < 2.7) {
-        const follow = 12 + speed * 0.28 + (1 - this.skill) * 6;
+        const follow = 18 + speed * 0.35 + (1 - this.skill) * 6;
         if (lead.gap < follow) {
           const close = 1 - lead.gap / follow;
           targetSpeed = Math.min(
@@ -265,11 +261,11 @@ export class AIDriver {
     );
     const desiredYaw = Math.atan2(target.x - phys.pos.x, target.z - phys.pos.z);
     const err = wrapAngle(desiredYaw - phys.yaw);
-    const wobble = Math.sin(this.phase) * 0.035 * (1.2 - this.skill);
+    const wobble = 0;
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 2.0 - phys.yawRate * 0.45 + wobble,
+      err * 1.6 - phys.yawRate * 0.5 + wobble,
       -1,
       1,
     );
