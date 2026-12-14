@@ -10,13 +10,12 @@ import {
   inPitWall,
   inPitWindow,
   PIT_BOX_RADIUS,
-  PIT_COMMIT,
-  PIT_EXIT_GAP,
   PIT_LIMIT,
   PIT_SERVICE_TIME,
   pitBay,
 } from '../track/pit';
-import type { TrackPath } from '../track/path';
+import { pitGuidance, type PitGuidance, type PitPhase } from './pitStop';
+import { wrapAngle, type TrackPath } from '../track/path';
 import { CarPhysics, type DriveInput, type PhysicsEvents } from '../car/physics';
 import { createCarVisual, type CarVisual } from '../car/model';
 import { makeSurfaceResolver, type SurfaceInfo, type SurfaceResolver } from '../car/surface';
@@ -69,8 +68,10 @@ interface Car {
   tyreWear: number;
   stops: number;
   pitService: number;
-  /** re-armed once the car leaves the box, so one stop cannot fire twice */
-  pitArmed: boolean;
+  /** where this car is in its pit-stop sequence */
+  pitPhase: PitPhase;
+  /** true while the car still wants to stop in its own bay */
+  pitRequest: boolean;
   /** true from a completed stop until the car rejoins the circuit */
   pitExit: boolean;
   /** lap on which this driver plans to stop (Infinity = no stop) */
@@ -145,7 +146,8 @@ export interface RaceOptions {
   ghostTimeMs: number | null;
   penalties?: boolean;
   collisions?: boolean;
-  onFinish: (result: RaceResult) => void;
+  /** fired two seconds after the player takes the flag (or retires) */
+  onPlayerFinished: (result: RaceResult) => void;
 }
 
 const PLAYER_MAX_SPEED = 95;
@@ -155,6 +157,10 @@ const DRAFT_RANGE = 24;
 const DRAFT_MIN_SPEED = 18;
 /** seconds the field sits stopped under a red flag before the restart grid */
 const RED_STOPPAGE = 8;
+/** seconds between the player's flag and the end-of-race choice */
+const PLAYER_FINISH_GRACE = 2;
+/** longest wait for the last car before the results open on their own */
+const FIELD_WAIT_LIMIT = 120;
 
 export class Race {
   readonly scene = new THREE.Scene();
@@ -173,7 +179,12 @@ export class Race {
   lightsOn = 0;
   time = 0;
   finishTimer = 0;
+  /** the player's race is over and the field is being watched, not driven */
+  spectating = false;
   private resultSent = false;
+  private finishNoticeSent = false;
+  private spectateTarget: Car | null = null;
+  private lastViewCar: Car | null = null;
   private acc = 0;
   private resolver: SurfaceResolver;
   private rain: RainSystem | null = null;
@@ -181,7 +192,7 @@ export class Race {
   private ghostVisual: CarVisual | null = null;
   private ghostTimeMs: number | null;
   private storedGhostFrames: GhostFrame[] | null = null;
-  private onFinish: (r: RaceResult) => void;
+  private onPlayerFinished: (r: RaceResult) => void;
   private camPos = new THREE.Vector3();
   private playerInPit = false;
   private playerAtBox = false;
@@ -222,7 +233,7 @@ export class Race {
     this.difficulty = opts.difficulty;
     this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
     this.theme = THEMES[opts.settings.theme];
-    this.onFinish = opts.onFinish;
+    this.onPlayerFinished = opts.onPlayerFinished;
     this.penaltiesEnabled = opts.penalties ?? true;
     this.collisionsEnabled = opts.collisions ?? true;
     getAudio().setActive(true);
@@ -294,20 +305,10 @@ export class Race {
             slot: slots[i],
             // the field runs the rain tyre when it is wet
             tyre: this.theme.wet ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
-            // drivers split the race at slightly different points, and short
-            // sprints are raced without a stop
-            // only the soft runners are committed to a stop; the harder
-            // compounds stay out unless the tyres actually go off
-            pitLap:
-              this.totalLaps >= 3 && i % 3 === 0
-                ? Math.max(
-                    1,
-                    Math.min(
-                      this.totalLaps - 2,
-                      Math.ceil(this.totalLaps * (0.42 + ((i * 5) % 4) * 0.06)),
-                    ),
-                  )
-                : Infinity,
+            // No fixed stop lap: the team reacts to the tyres. Soft runners
+            // wear out and come in, the harder compounds stay out unless
+            // their rubber goes off, which is what a stop is actually for.
+            pitLap: Infinity,
             // the player takes bay 0, the teams follow in grid order
             pitBox: pitBay(this.circuit.pitLane, i + 1, this.path.count),
             pitSlot: i + 1,
@@ -352,7 +353,114 @@ export class Race {
   }
 
   private refreshCamPos(): void {
-    this.camPos.set(this.player.phys.pos.x, this.player.visY, this.player.phys.pos.z);
+    const car = this.viewCar;
+    this.camPos.set(car.phys.pos.x, car.visY, car.phys.pos.z);
+    // a new car on screen is a camera cut, like a broadcast feed
+    if (this.spectating && car !== this.lastViewCar) {
+      this.lastViewCar = car;
+      this.cameraRig.snap(this.camPos, car.phys.yaw);
+    }
+  }
+
+  /**
+   * The car the camera follows: the player's car, or in spectate mode the
+   * best-placed car that is still running. When that car finishes the camera
+   * moves to the next one, so the race is always being watched.
+   */
+  private get viewCar(): Car {
+    if (!this.spectating) return this.player;
+    if (
+      !this.spectateTarget ||
+      this.spectateTarget.finished ||
+      this.spectateTarget.retired
+    ) {
+      this.spectateTarget = this.pickSpectate();
+    }
+    return this.spectateTarget ?? this.player;
+  }
+
+  /** Start watching the rest of the field after the player's flag. */
+  startSpectate(): void {
+    this.spectating = true;
+    this.spectateTarget = this.pickSpectate();
+    const car = this.spectateTarget ?? this.player;
+    this.refreshCamPos();
+    this.cameraRig.snap(this.camPosOf(car), car.phys.yaw);
+  }
+
+  /** Best-placed car still running, or null when the field has finished. */
+  private pickSpectate(): Car | null {
+    const running = this.cars
+      .filter((c) => !c.finished && !c.retired)
+      .sort((a, b) => a.position - b.position);
+    return running[0] ?? null;
+  }
+
+  /** True when every car has taken the flag (or the wait has run out). */
+  get fieldDone(): boolean {
+    if (this.finishTimer > FIELD_WAIT_LIMIT) return true;
+    return this.cars.every((c) => c.finished || c.retired);
+  }
+
+  /** Live field state, for the end-of-race card and the spectate bar. */
+  liveSummary(): { running: number; total: number } {
+    return {
+      running: this.cars.filter((c) => !c.finished && !c.retired).length,
+      total: this.cars.length,
+    };
+  }
+
+  /** Final classification. Also ends the simulation. */
+  takeResult(): RaceResult {
+    this.resultSent = true;
+    this.spectating = false;
+    return this.buildResult(true);
+  }
+
+  /**
+   * Cool-down for a finished car: it keeps rolling slowly along the circuit
+   * instead of freezing on the start line while the race goes on.
+   */
+  private cruiseFinished(car: Car, dt: number): void {
+    if (car.retired) return;
+    const surface = this.resolver.resolve(car.phys.pos, car.hint);
+    car.hint = surface.index;
+    car.lateral = surface.lateral;
+    const look = Math.round((8 + car.phys.speed * 0.4) / this.path.spacing);
+    const target = this.path.offsetPoint(this.path.wrap(surface.index + look), 0);
+    const desired = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+    const err = wrapAngle(desired - car.phys.yaw);
+    const steer = THREE.MathUtils.clamp(err * 2 - car.phys.yawRate * 0.6, -1, 1);
+    // keep rolling at a slow lap, well under racing pace
+    const cruise = 13;
+    const drive: DriveInput = {
+      throttle: car.phys.speed < cruise - 1 ? 0.45 : 0,
+      brake: car.phys.speed > cruise + 3 ? 0.4 : 0,
+      steer,
+      ers: false,
+      handbrake: false,
+    };
+    car.phys.step(drive, surface, dt);
+    car.phys.limitSpeed(cruise + 4);
+    this.handleWalls(car, dt);
+    car.index = surface.index;
+    car.visX = car.phys.pos.x;
+    car.visZ = car.phys.pos.z;
+    const near = this.path.nearest(car.phys.pos, surface.index);
+    const roadY =
+      this.path.sample(near.index).pos.y +
+      this.path.bankHeight(near.index, near.lateral);
+    car.visY += (roadY - car.visY) * Math.min(1, dt * 12);
+    car.visual.group.position.set(car.visX, car.visY, car.visZ);
+    car.visual.group.rotation.order = 'YXZ';
+    car.visual.group.rotation.set(
+      0,
+      car.phys.yaw,
+      -this.path.bankAngleAt(near.index),
+    );
+    const spin = car.phys.wheelDistance / 0.37;
+    for (const w of car.visual.wheelSpins) w.rotation.x = spin;
+    for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
   }
 
   private makeCar(o: {
@@ -419,7 +527,8 @@ export class Race {
       tyreWear: 0,
       stops: 0,
       pitService: 0,
-      pitArmed: true,
+      pitPhase: 'none',
+      pitRequest: false,
       pitExit: false,
       pitLap: o.pitLap,
       penalty: 0,
@@ -486,12 +595,13 @@ export class Race {
       guard++;
     }
     this.refreshCamPos();
+    const view = this.viewCar;
     this.cameraRig.update(
       dt,
       this.camPos,
-      this.player.phys.yaw,
-      this.player.phys.speed,
-      this.player.shake,
+      view.phys.yaw,
+      view.phys.speed,
+      view.shake,
       null,
     );
     this.player.shake = Math.max(0, this.player.shake - dt * 1.6);
@@ -573,17 +683,12 @@ export class Race {
     }
     if (this.phase === 'finished') {
       this.finishTimer += dt;
-      // the rest of the field runs to the flag after the player takes it, so
-      // the classification is made of real finishers rather than DNF rows
-      if (
-        !this.resultSent &&
-        (this.player.retired ||
-          this.finishTimer > 12 ||
-          this.cars.every((c) => c.finished))
-      ) {
-        this.resultSent = true;
-        this.onFinish(this.buildResult());
-        return;
+      // two seconds after the flag the app asks what to do next: watch the
+      // rest of the field or go straight to the results. The race keeps
+      // running in the background so the timing board stays live.
+      if (!this.finishNoticeSent && this.finishTimer >= PLAYER_FINISH_GRACE) {
+        this.finishNoticeSent = true;
+        this.onPlayerFinished(this.buildResult(false));
       }
     }
     if (this.resultSent) return;
@@ -612,7 +717,12 @@ export class Race {
         car.startDelay = Math.max(0, car.startDelay - dt);
         continue;
       }
-      if (car.finished) continue;
+      if (car.finished) {
+        // once the player's race is over the finished cars roll on slowly,
+        // so the circuit is not frozen while the rest of the field races
+        if (this.phase === 'finished' && !car.retired) this.cruiseFinished(car, dt);
+        continue;
+      }
       const surface = this.resolver.resolve(car.phys.pos, car.hint);
       car.hint = surface.index;
       car.lateral = surface.lateral;
@@ -639,6 +749,39 @@ export class Race {
       if (car.pitService > 0) {
         this.tickPitService(car, dt);
       } else {
+        // ---- pit sequence: one controller for the player and the AI ----
+        // a car asks for a stop when its strategy says so (the player asks by
+        // driving into the pit lane), and the controller then takes it in
+        if (!car.isPlayer && car.pitRequest === false && car.stops === 0 && this.aiWantsPit(car)) {
+          car.pitRequest = true;
+          car.nextTyre = this.aiNextTyre(car);
+        }
+        if (
+          car.isPlayer &&
+          !car.pitRequest &&
+          car.pitPhase === 'none' &&
+          !car.pitExit &&
+          surface.onPitLane &&
+          // properly in the lane, not just a wheel over the white line, and
+          // not already past the own bay
+          surface.lateral > this.circuit.pitLane.inner + 0.6 &&
+          -boxDistance(surface.index, this.path.count, car.pitBox) *
+            this.path.spacing >
+            -PIT_BOX_RADIUS
+        ) {
+          car.pitRequest = true;
+        }
+        const pit = pitGuidance({
+          pit: this.circuit.pitLane,
+          count: this.path.count,
+          spacing: this.path.spacing,
+          index: surface.index,
+          speed: car.phys.speed,
+          onLane: surface.onPitLane,
+          box: car.pitBox,
+          bayMetres: this.bayHalf * this.path.spacing,
+          state: car,
+        });
         let drive: DriveInput;
         if (car.isPlayer) {
           drive = {
@@ -651,7 +794,7 @@ export class Race {
           if (this.difficulty === 'rookie') {
             this.applyRookieAssist(car, surface.index, drive);
           }
-          this.playerPitAssist(car, surface, drive);
+          if (pit.offset !== null) this.pitSteerAssist(car, surface, pit.offset, drive);
         } else {
           drive = car.ai!.update(
             {
@@ -664,7 +807,7 @@ export class Race {
               // the AI plans its corner speeds on the grip it actually has:
               // rain and worn tyres both shorten the braking zone
               grip: this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
-              pit: this.aiPitTarget(car, surface),
+              pit: this.aiPitTarget(pit),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
               speedLimit: controlCap,
@@ -733,11 +876,14 @@ export class Race {
           car.phys.topSpeed * tyreTopSpeed(TYRES[car.tyre], car.tyreWear);
         if (car.phys.speed > cap) car.phys.limitSpeed(cap);
         this.applyPitLimit(car, surface);
+        // the stop profile caps the speed, so the car arrives on its marks
+        // whatever the driver does with the pedals
+        if (pit.cap !== null) car.phys.limitSpeed(pit.cap);
         this.wearTyres(car, dt);
-        this.tryPitStop(car, surface);
+        if (pit.hold) this.beginPitService(car, surface);
         if (car.isPlayer) {
           this.playerInPit = surface.onPitLane;
-          this.playerAtBox = surface.onPitLane && this.atPitBox(car, surface.index);
+          this.playerAtBox = surface.onPitLane && car.pitRequest && this.atPitBox(car, surface.index);
           // back on the circuit: a finished stop is forgotten, so a later
           // visit gets the assist and a fresh stop
           if (
@@ -787,7 +933,7 @@ export class Race {
     this.resolveCarCollisions();
     this.updateControl(dt);
     for (const car of this.cars) {
-      if (car.finished) continue;
+      if (car.retired) continue;
       const s = this.path.sample(car.index);
       const dot = car.phys.vel.x * s.tangent.x + car.phys.vel.z * s.tangent.z;
       if (dot < -2 && car.phys.speed > 3) car.wrongWay += dt;
@@ -868,61 +1014,32 @@ export class Race {
     car.tyreWear = Math.min(1, car.tyreWear + rate * dt);
   }
 
-  /** Does this AI want a stop yet? One stop per race. */
+  /**
+   * Does this AI want a stop? One stop per race. The request is made a whole
+   * lap early on purpose: the lap counter turns over on the start line, which
+   * sits inside the pit lane, so asking then would be asking after the bay.
+   */
   private aiWantsPit(car: Car): boolean {
     if (car.isPlayer || car.stops > 0) return false;
+    // the start line sits inside the pit lane, so a car on the grid or in the
+    // lane waits until it is back on the circuit before it asks
+    if (inPitWindow(this.circuit.pitLane, car.index, this.path.count)) return false;
     const lapsDone = Math.max(0, car.crossings - 1);
     // no point taking fresh rubber for the last lap
     if (lapsDone >= this.totalLaps - 1) return false;
-    return lapsDone >= car.pitLap || car.tyreWear > 0.82;
+    // a stop costs about twenty seconds, so it only makes sense with at least
+    // three laps left to use the fresh rubber
+    const lapsLeft = this.totalLaps - lapsDone;
+    return lapsDone + 1 >= car.pitLap || (car.tyreWear > 0.82 && lapsLeft >= 3);
   }
 
   /**
-   * Scripted pit-lane approach for the AI: pull out to the lane, respect the
-   * limit, brake into the bay and follow the lane out before rejoining.
+   * What the AI sees of the pit controller: the line to follow and the speed
+   * cap. The cap does the braking, so a bot never overshoots its bay.
    */
-  private aiPitTarget(
-    car: Car,
-    surface: SurfaceInfo & { index: number },
-  ): AIPitTarget | null {
-    if (car.isPlayer) return null;
-    const pit = this.circuit.pitLane;
-    const count = this.path.count;
-    const fastLane = pit.fastLane;
-    const serviceLane = pit.serviceLane;
-    if (!inPitWindow(pit, surface.index, count)) {
-      car.pitExit = false;
-      // brake for the opening on the straight, so the car is down to the limit
-      // and can pull across as soon as the concrete starts
-      const toEntry = (pit.entry - surface.index + count) % count;
-      if (this.aiWantsPit(car) && toEntry <= PIT_COMMIT) {
-        return { targetSpeed: PIT_LIMIT };
-      }
-      return null;
-    }
-    // samples left before the lane rejoins the circuit
-    const remaining = (pit.entry + pit.span - surface.index + count) % count;
-    // stay in the lane until its wall ends, then drift back to the racing line
-    const laneTarget: AIPitTarget = {
-      offset: remaining < PIT_EXIT_GAP ? 0 : fastLane,
-      targetSpeed: PIT_LIMIT,
-    };
-    if (car.pitExit) return laneTarget;
-    if (!this.aiWantsPit(car)) return null;
-    if (!surface.onPitLane) {
-      // committed too late: with the wall alongside, give the stop up for this
-      // lap rather than scraping along it
-      const d = (surface.index - pit.entry + count) % count;
-      return d >= PIT_COMMIT ? null : laneTarget;
-    }
-    const dist = boxDistance(surface.index, count, car.pitBox);
-    // overshot the bay: no stop now, so just drive out of the lane
-    if (dist > this.bayHalf) return laneTarget;
-    // ease off on the distance left to the bay so the car can actually stop in
-    // it, then wait to be serviced
-    const toBox = Math.max(0, -dist * this.path.spacing - 1.5);
-    const approach = Math.sqrt(2 * 6 * toBox) + 1;
-    return { offset: serviceLane, targetSpeed: Math.min(PIT_LIMIT, approach) };
+  private aiPitTarget(pit: PitGuidance): AIPitTarget | null {
+    if (pit.cap === null && pit.offset === null) return null;
+    return { offset: pit.offset ?? undefined, targetSpeed: pit.cap ?? PIT_LIMIT };
   }
 
   /** "PIT ENTRY IN…" banner on the straight before the lane opens. */
@@ -959,67 +1076,49 @@ export class Race {
   }
 
   /**
-   * Pit-lane assist: brake for the player's own bay and hold the car on the
-   * marks once it is close and slow, so a stop needs no precision driving.
+   * Pit-lane steering assist for the player: the car follows the lane's line
+   * into its own bay. The player keeps some authority, so the car does not
+   * feel like it is on rails.
    */
-  private playerPitAssist(
+  private pitSteerAssist(
     car: Car,
     surface: SurfaceInfo & { index: number },
+    offset: number,
     drive: DriveInput,
   ): void {
-    if (car.pitService > 0 || car.pitExit || !surface.onPitLane) return;
-    const toBox =
-      -boxDistance(surface.index, this.path.count, car.pitBox) *
-      this.path.spacing;
-    // a little past the marks still counts, so a long brake does not lose the
-    // stop; only well beyond the bay does the driver take over again
-    const half = this.bayHalf * this.path.spacing;
-    if (toBox < -half) return;
-    const stop = Math.max(0, toBox);
-    const v = car.phys.speed;
-    // the speed the car may still carry and stop on the marks
-    const allow = Math.sqrt(2 * 7 * stop) + 0.5;
-    if (v > allow + 1.2) {
-      drive.throttle = 0;
-      drive.ers = false;
-      drive.brake = Math.max(drive.brake, Math.min(1, 0.2 + (v - allow) * 0.12));
-    } else if (v < allow - 0.8 && stop > 1.2) {
-      // stopped short of the marks: creep up to them instead of waiting there
-      drive.brake = 0;
-      drive.throttle = Math.min(0.7, Math.max(0.22, (allow - v) * 0.5));
-    } else {
-      drive.throttle = 0;
-    }
-    if (Math.abs(toBox) < half && v < 3.2) {
-      car.phys.vel.set(0, 0, 0);
-      car.phys.speed = 0;
-    }
+    const look = Math.round((6 + car.phys.speed * 0.3) / this.path.spacing);
+    const target = this.path.offsetPoint(
+      this.path.wrap(surface.index + look),
+      offset,
+    );
+    const desired = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+    const err = wrapAngle(desired - car.phys.yaw);
+    const assist = THREE.MathUtils.clamp(err * 2.2 - car.phys.yawRate * 0.5, -1, 1);
+    drive.steer = THREE.MathUtils.clamp(drive.steer * 0.28 + assist * 0.72, -1, 1);
   }
 
-  private tryPitStop(car: Car, surface: SurfaceInfo & { index: number }): void {
-    if (!surface.onPitLane || car.pitService > 0) return;
-    if (!this.atPitBox(car, surface.index)) {
-      car.pitArmed = true;
-      return;
-    }
-    if (!car.pitArmed || car.phys.speed > 1.2) return;
-    car.pitArmed = false;
+  /** The car is on its marks: stop it and let the crew change the tyres. */
+  private beginPitService(car: Car, surface: SurfaceInfo & { index: number }): void {
+    if (car.pitService > 0) return;
+    if (!this.atPitBox(car, surface.index) || car.phys.speed > 2.2) return;
+    car.phys.halt();
     car.pitService = PIT_SERVICE_TIME;
+    car.pitPhase = 'service';
+    car.pitRequest = false;
     if (car.isPlayer) getAudio().pitStop();
   }
 
   private tickPitService(car: Car, dt: number): void {
-    car.phys.vel.set(0, 0, 0);
-    car.phys.speed = 0;
+    car.phys.halt();
     car.pitService = Math.max(0, car.pitService - dt);
-    if (car.pitService <= 0) {
-      car.tyre = car.nextTyre;
-      car.tyreWear = 0;
-      car.stops++;
-      car.pitExit = true;
-      if (car.isPlayer) getAudio().pitDone();
-      else car.nextTyre = this.aiNextTyre(car);
-    }
+    if (car.pitService > 0) return;
+    car.tyre = car.nextTyre;
+    car.tyreWear = 0;
+    car.stops++;
+    car.pitExit = true;
+    car.pitPhase = 'out';
+    if (car.isPlayer) getAudio().pitDone();
+    else car.nextTyre = this.aiNextTyre(car);
   }
 
   /** Compound for the rest of the race: the less distance left, the softer. */
@@ -1530,6 +1629,8 @@ export class Race {
       car.stuck = 0;
       car.incident = 0;
       car.pitService = 0;
+      car.pitPhase = 'none';
+      car.pitRequest = false;
       car.giveBack = null;
       // the crews get to work on the grid: repairs and fresh tyres
       car.phys.damage *= 0.25;
@@ -1577,7 +1678,8 @@ export class Race {
       car.history = [{ t: this.time, progress: car.progress }];
       car.pitService = 0;
       car.pitExit = false;
-      car.pitArmed = true;
+      car.pitPhase = 'none';
+      car.pitRequest = false;
       car.stuck = 0;
       car.incident = 0;
       car.offTimer = 0;
@@ -1946,7 +2048,7 @@ export class Race {
    */
   private hudFlagState(): { flag: HudState['flag']; sector: number } {
     const c = this.control;
-    const p = this.player;
+    const p = this.spectating ? this.viewCar : this.player;
     if (c.flag !== 'yellow' && c.flag !== 'double-yellow') return { flag: c.flag, sector: 1 };
     if (c.neutralised) return { flag: c.flag, sector: c.zones[0]?.sector ?? 1 };
     const lookahead = Math.round(300 / this.path.spacing);
@@ -1959,45 +2061,47 @@ export class Race {
 
   getHudState(): HudState {
     const p = this.player;
+    // in spectate mode the dash follows the car on screen, not the parked one
+    const v = this.spectating ? this.viewCar : p;
     const hudFlag = this.hudFlagState();
-    const best = p.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
+    const best = v.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
     return {
-      position: p.position,
+      position: v.position,
       total: this.cars.length,
-      lap: Math.min(this.totalLaps, Math.max(1, p.crossings)),
+      lap: Math.min(this.totalLaps, Math.max(1, v.crossings)),
       totalLaps: this.totalLaps,
-      lapTime: this.phase === 'countdown' ? 0 : this.time - p.lapStart,
+      lapTime: this.phase === 'countdown' ? 0 : this.time - v.lapStart,
       bestLap: best,
-      lastLap: p.lastLap,
-      speed: p.phys.speed * 3.6,
-      gear: p.phys.gear,
-      ers: p.phys.boost,
-      boostActive: p.phys.boostActive,
+      lastLap: v.lastLap,
+      speed: v.phys.speed * 3.6,
+      gear: v.phys.gear,
+      ers: v.phys.boost,
+      boostActive: v.phys.boostActive,
       countdown: this.countdown,
       lightsOn: this.lightsOn,
       phase: this.phase,
-      offTrack: p.offTrack,
-      penalty: p.penalty,
+      offTrack: v.offTrack,
+      penalty: v.penalty,
       flag: hudFlag.flag,
       flagSector: hudFlag.sector,
       redCountdown:
         this.phase === 'suspended' ? Math.max(0, RED_STOPPAGE - this.suspendedFor) : 0,
       scActive: this.scActive,
       scPhase: this.control.scPhase,
-      blueFlag: this.control.isBlue(this.player.id),
+      blueFlag: this.control.isBlue(v.id),
       raceMessage: this.message,
       limitsWarning:
-        this.phase === 'racing' && p.offTrack && p.offTimer > 0.9,
-      tow: p.phys.draft,
-      dirtyAir: p.phys.dirtyAir,
-      wrongWay: p.wrongWay > 0.55,
-      sectors: p.sectors,
-      tyre: TYRES[p.tyre],
-      nextTyre: TYRES[p.nextTyre],
+        this.phase === 'racing' && v.offTrack && v.offTimer > 0.9,
+      tow: v.phys.draft,
+      dirtyAir: v.phys.dirtyAir,
+      wrongWay: v.wrongWay > 0.55,
+      sectors: v.sectors,
+      tyre: TYRES[v.tyre],
+      nextTyre: TYRES[v.nextTyre],
       timing: this.timing,
       showTiming: this.showTiming,
-      tyreWear: p.tyreWear,
-      stops: p.stops,
+      tyreWear: v.tyreWear,
+      stops: v.stops,
       pitMessage:
         p.pitService > 0
           ? `FITTING ${TYRES[p.nextTyre].label} · ${p.pitService.toFixed(1)}`
@@ -2024,13 +2128,16 @@ export class Race {
         z: c.visZ,
         yaw: c.phys.yaw,
         color: c.color,
-        isPlayer: c.isPlayer,
+        // the watched car is marked on the minimap like the player's own car
+        isPlayer: c.isPlayer || (this.spectating && c === v),
       })),
       message:
         this.phase === 'finished'
           ? this.player.retired
             ? 'RETIRED · DNF'
-            : 'CHEQUERED FLAG · FIELD FINISHING'
+            : this.spectating
+              ? 'SPECTATING · FIELD STILL RUNNING'
+              : 'CHEQUERED FLAG'
           : this.message ||
             (this.mode === 'time'
               ? best
@@ -2040,7 +2147,7 @@ export class Race {
     };
   }
 
-  private buildResult(): RaceResult {
+  private buildResult(final = true): RaceResult {
     // Final classification is based on penalty-adjusted elapsed time, not the
     // live on-track order. This matters when a time penalty drops a driver
     // behind another car, including cars that are still completing the race.
@@ -2091,7 +2198,7 @@ export class Race {
       }
     }
     const p = this.player;
-    if (p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
+    if (final && p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
     return {
       trackId: this.trackName.toLowerCase().replace(/\s+/g, '-'),
       trackName: this.trackName,
@@ -2182,6 +2289,8 @@ export class Race {
         tyre: car.tyre,
         stops: car.stops,
         penalty: car.penalty,
+        // a finished car shows its real total time instead of a gap
+        finishTime: car.finished && !car.retired ? car.finishTime : null,
       };
     });
   }

@@ -16,8 +16,8 @@ export interface PitLane {
   serviceLane: number;
 }
 
-/** Pit lane speed limit in metres per second (60 km/h), as in Apex Drawn. */
-export const PIT_LIMIT = 60 / 3.6;
+/** Pit lane speed limit in metres per second (80 km/h). */
+export const PIT_LIMIT = 80 / 3.6;
 
 /** Stationary time for a tyre change, in seconds. */
 export const PIT_SERVICE_TIME = 2.1;
@@ -25,13 +25,6 @@ export const PIT_SERVICE_TIME = 2.1;
 /** Samples at each end of the lane where the separating wall is open. */
 export const PIT_ENTRY_GAP = 34;
 export const PIT_EXIT_GAP = 14;
-
-/**
- * How early a car has to commit to a stop. Before the opening it brakes on the
- * straight, inside the opening it crosses the wall gap, and any later than
- * this with the wall already alongside it gives the stop up for the lap.
- */
-export const PIT_COMMIT = PIT_ENTRY_GAP - 2;
 
 /** The first bay sits this far past the opening, clear of the wall. */
 export const PIT_BOX_AFTER_ENTRY = PIT_ENTRY_GAP + 4;

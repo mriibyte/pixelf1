@@ -1009,7 +1009,7 @@ export class UI {
           <td><span class="dot" style="background:${this.teamColor(r, s)}"></span>${esc(s.name)}</td>
           <td class="team">${esc(s.team)}</td>
           <td>${s.laps}</td>
-          <td class="total">${s.totalTime ? formatTime(s.totalTime) : 'DNF'}${s.penalty > 0 ? `<em class="pen">+${s.penalty}S</em>` : ''}</td>
+          <td class="total">${s.totalTime ? `${s.finished ? '' : '~'}${formatTime(s.totalTime)}` : 'DNF'}${s.penalty > 0 ? `<em class="pen">+${s.penalty}S</em>` : ''}</td>
           <td>${s.bestLap ? formatTime(s.bestLap) : '—'}</td>
           ${o.championship ? `<td class="pts">+${POINTS_TABLE[s.position - 1] ?? 0}</td>` : ''}
         </tr>`,
@@ -1039,6 +1039,7 @@ export class UI {
               <tbody>${rows}</tbody>
             </table>
           </div>
+          ${r.standings.some((s) => !s.finished && !s.retired) ? '<div class="hero-sub">~ STILL RUNNING · TIME PROJECTED</div>' : ''}
           ${o.championship && o.drivers ? `<div class="champ-mini"><span>DRIVERS' STANDINGS</span>${o.drivers.slice(0, 5).map((d, i) => `<b>${i + 1}. ${esc(d.name)} ${d.points}</b>`).join('')}</div>` : ''}
           <div class="screen-actions">
             <button class="btn small" data-act="menu">MENU</button>
@@ -1051,6 +1052,57 @@ export class UI {
     this.root.querySelector<HTMLElement>('[data-act="menu"]')?.addEventListener('click', o.onMenu);
     this.root.querySelector<HTMLElement>('[data-act="restart"]')?.addEventListener('click', o.onRestart);
     this.root.querySelector<HTMLElement>('[data-act="continue"]')?.addEventListener('click', o.onContinue);
+  }
+
+  /**
+   * The choice shown two seconds after the player takes the flag: watch the
+   * rest of the field, or go to the results. The race keeps running behind
+   * the card, so the live running count can be updated on it.
+   */
+  finishChoice(o: {
+    position: number;
+    total: number;
+    running: number;
+    retired: boolean;
+    onSpectate: () => void;
+    onResults: () => void;
+    onMenu: () => void;
+  }): void {
+    this.mount(`
+      <div class="ui-screen no-dim">
+        <div class="panel finish-card">
+          <div class="finish-head">${o.retired ? 'RETIRED · DNF' : `CHEQUERED FLAG · P${o.position}`}</div>
+          <div class="finish-sub">${o.retired ? 'THE RACE CONTINUES WITHOUT YOU' : `OF ${o.total} DRIVERS`}</div>
+          <div class="finish-live" id="finish-live">${o.running} STILL RUNNING</div>
+          <div class="finish-actions">
+            <button class="btn small" data-act="menu">MENU</button>
+            <button class="btn small" data-act="results">RESULTS</button>
+            <button class="btn primary" data-act="spectate">SPECTATE REMAINING</button>
+          </div>
+        </div>
+      </div>
+    `);
+    this.root.querySelector<HTMLElement>('[data-act="spectate"]')?.addEventListener('click', o.onSpectate);
+    this.root.querySelector<HTMLElement>('[data-act="results"]')?.addEventListener('click', o.onResults);
+    this.root.querySelector<HTMLElement>('[data-act="menu"]')?.addEventListener('click', o.onMenu);
+  }
+
+  /** Small bar that stays out of the way while the player watches the field. */
+  spectateBar(o: { running: number; onResults: () => void }): void {
+    this.mount(`
+      <div class="spectate-bar">
+        <span class="spectate-tag">SPECTATING</span>
+        <span class="spectate-live" id="finish-live">${o.running} STILL RUNNING</span>
+        <button class="btn small" data-act="results">RESULTS (ESC)</button>
+      </div>
+    `);
+    this.root.querySelector<HTMLElement>('[data-act="results"]')?.addEventListener('click', o.onResults);
+  }
+
+  /** Live running count, on the finish card or the spectate bar. */
+  setFinishLive(text: string): void {
+    const el = this.root.querySelector<HTMLElement>('#finish-live');
+    if (el && el.textContent !== text) el.textContent = text;
   }
 
   private teamColor(r: RaceResult, s: { isPlayer: boolean; name: string }): string {

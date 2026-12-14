@@ -73,6 +73,10 @@ class App {
   private paused = false;
   private resultsOpen = false;
   private briefingOpen = false;
+  /** the end-of-race choice is up: the field keeps running behind it */
+  private finishOpen = false;
+  private spectating = false;
+  private liveClock = 0;
   private last = performance.now();
 
   constructor() {
@@ -122,13 +126,15 @@ class App {
       else this.ui.toast(msg);
     }
     if (this.input.consume('Escape') && !this.controlsOpen) {
-      this.togglePause();
+      if (this.finishOpen || this.spectating) this.endRace();
+      else this.togglePause();
     }
 
     if (this.race) {
       if (!this.paused) this.race.update(dt, this.input);
       this.hud.update(this.race.getHudState());
       this.hud.tickToast(dt);
+      this.updateRaceEnd(dt);
       this.renderer.render(this.race.scene, this.race.cameraRig.camera);
     } else {
       this.garage.update(dt);
@@ -194,6 +200,8 @@ class App {
     this.resultsOpen = false;
     this.controlsOpen = false;
     this.briefingOpen = false;
+    this.finishOpen = false;
+    this.spectating = false;
   }
 
   private customDefs(): TrackDef[] {
@@ -283,6 +291,9 @@ class App {
     this.hud.hide();
     this.paused = false;
     this.resultsOpen = false;
+    this.finishOpen = false;
+    this.spectating = false;
+    this.liveClock = 0;
     this.setupTrack = track;
     this.setupMode = mode;
     this.selectedTrack = track;
@@ -298,7 +309,7 @@ class App {
       ghostTimeMs: loadBest(track.name),
       penalties: this.raceRules.penalties,
       collisions: this.raceRules.collisions,
-      onFinish: (result) => this.onRaceFinish(result),
+      onPlayerFinished: (result) => this.showFinishChoice(result),
     });
     this.race.setAspect(this.renderer.width / this.renderer.height);
     this.race.setSteerSensitivity(this.graphics.steer);
@@ -342,8 +353,59 @@ class App {
     });
   }
 
+  /** Two seconds after the flag: watch the field, or go to the results. */
+  private showFinishChoice(result: RaceResult): void {
+    if (this.resultsOpen || this.finishOpen) return;
+    const player = result.standings.find((s) => s.isPlayer);
+    const running = result.standings.filter((s) => !s.finished && !s.retired).length;
+    this.finishOpen = true;
+    this.liveClock = 0;
+    this.ui.finishChoice({
+      position: player?.position ?? 1,
+      total: result.standings.length,
+      running,
+      retired: !!player?.retired,
+      onSpectate: () => {
+        if (!this.race) return;
+        this.finishOpen = false;
+        this.spectating = true;
+        this.liveClock = 0;
+        this.race.startSpectate();
+        this.ui.spectateBar({
+          running: this.race.liveSummary().running,
+          onResults: () => this.endRace(),
+        });
+      },
+      onResults: () => this.endRace(),
+      onMenu: () => this.showHome(),
+    });
+  }
+
+  /** Keep the running count live, and close the race when the field is in. */
+  private updateRaceEnd(dt: number): void {
+    if (!this.race || this.resultsOpen) return;
+    if (!this.finishOpen && !this.spectating) return;
+    this.liveClock += dt;
+    if (this.liveClock < 0.4) return;
+    this.liveClock = 0;
+    const running = this.race.liveSummary().running;
+    this.ui.setFinishLive(running > 0 ? `${running} STILL RUNNING` : 'ALL CARS FINISHED');
+    if (this.spectating && this.race.fieldDone) this.endRace();
+  }
+
+  /** Stop the race and show the final classification. */
+  private endRace(): void {
+    if (!this.race || this.resultsOpen) return;
+    this.finishOpen = false;
+    this.spectating = false;
+    this.liveClock = 0;
+    this.onRaceFinish(this.race.takeResult());
+  }
+
   private onRaceFinish(result: RaceResult): void {
     this.paused = true;
+    this.finishOpen = false;
+    this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
     if (result.mode === 'championship') {

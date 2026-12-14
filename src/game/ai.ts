@@ -18,6 +18,8 @@ export interface AIWorld {
   pit?: AIPitTarget | null;
   /** standing start: hold station and stay flat instead of lifting for traffic */
   launch?: boolean;
+  /** the race is over for this car: just roll home, no more racing */
+  cruise?: boolean;
   /** race-control speed cap for the sector the car is in */
   speedLimit?: number;
   /** no overtaking: yellow flag or safety car */
@@ -160,15 +162,12 @@ export class AIDriver {
     this.offset +=
       (offsetTarget - this.offset) * Math.min(1, dt * (pit ? 3.4 : 2.4));
 
-    // corner speed from the tightest bend in the next ~100m. Looking too far
-    // ahead made the pack crawl at 50-80 km/h on twisty drawn circuits.
-    // Look far enough ahead to cover the braking zone at speed, not just the
-    // next hundred metres.
+    // Peak corner load near the car, used to price the risk of a mistake.
+    // Looking further ahead made the pack crawl on twisty drawn circuits.
     let maxCurv = 0;
-    const scan = Math.max(12, Math.round(14 + (speed * speed) / 90));
-    for (let k = 1; k <= scan; k++) {
-      const s = path.sample(idx + Math.round((k * 8) / path.spacing));
-      maxCurv = Math.max(maxCurv, Math.abs(s.curvature));
+    const near = Math.max(8, Math.round(60 / path.spacing));
+    for (let k = 1; k <= near; k++) {
+      maxCurv = Math.max(maxCurv, Math.abs(path.sample(idx + k).curvature));
     }
 
     // --- mistakes emerge from the simulation -------------------------
@@ -178,8 +177,12 @@ export class AIDriver {
     const pressured = lead && lead.gap > -1 && lead.gap < 12 ? 1 : 0;
     const gripLoss = Math.max(0, 1 - (w.grip ?? 1));
     const riskRate =
-      0;
-    if (!this.mistake) {
+      (0.006 + 0.05 * (1 - this.skill)) *
+      (cornerLoad * 0.7 + gripLoss * 1.6 + pressured * 0.25);
+    if (this.mistake) {
+      this.mistake.timer -= dt;
+      if (this.mistake.timer <= 0) this.mistake = null;
+    } else if (!w.cruise) {
       this.mistakeRisk += riskRate * dt;
       if (this.mistakeRisk >= 1) {
         this.mistakeRisk = 0;
@@ -192,9 +195,6 @@ export class AIDriver {
           phys.yawRate += (Math.random() < 0.5 ? -1 : 1) * (0.15 + 0.2 * (1 - this.skill));
         }
       }
-    } else {
-      this.mistake.timer -= dt;
-      if (this.mistake.timer <= 0) this.mistake = null;
     }
     // running wide: the car's line drifts toward the outside of the road
     if (this.mistake?.kind === 'wide') {
@@ -206,20 +206,28 @@ export class AIDriver {
       );
     }
 
-    // dirty air costs front downforce, so the driver must slow for corners
-    // Corner speed from the same grip budget the physics uses: downforce grows
-    // with the square of speed, so a fast corner carries more lateral load.
-    // A safety margin keeps the car off the very edge of the tyres.
-    const mu = 1.6 * 0.85 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
-    const DOWN_FORCE = 2.1 / 780;
-    const denom = maxCurv - mu * DOWN_FORCE;
-    let targetSpeed =
-      maxCurv > 1e-5 && denom > 1e-5
-        ? Math.sqrt((mu * 9.81) / denom)
-        : 1e4;
-
-    targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.9 + 0.12 * this.skill));
-    targetSpeed *= 0.9;
+    // Corner speed from the grip budget the physics actually uses.
+    // The physics caps lateral acceleration at grip * g * 5, so that is the
+    // corner speed budget the tyres really give. The margin below it covers
+    // the driver's line error: a skilled driver uses more of the tyres.
+    const grip = (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
+    const cornerMargin = 0.58 + 0.3 * this.skill;
+    const latMax = 9.81 * 5 * grip * cornerMargin * (1 - 0.12 * phys.damage);
+    // Braking profile: for every corner ahead, the speed this car may carry
+    // now and still slow to that corner's limit. This is what lets the car
+    // stay flat on a straight instead of braking for a bend 300 m away.
+    const BRAKE_DECEL = 20;
+    const scanM = Math.min(320, 45 + speed * speed / (2 * BRAKE_DECEL));
+    const stride = Math.max(1, Math.round(3.5 / path.spacing));
+    let targetSpeed = 1e4;
+    for (let k = 1; k * stride * path.spacing <= scanM; k++) {
+      const curv = Math.abs(path.sample(idx + k * stride).curvature);
+      const vCorner = curv > 1e-5 ? Math.sqrt(latMax / curv) : 1e4;
+      const d = k * stride * path.spacing;
+      targetSpeed = Math.min(targetSpeed, Math.sqrt(vCorner * vCorner + 2 * BRAKE_DECEL * d));
+    }
+    // the straight-line limit comes from the car, not the corner budget
+    targetSpeed = Math.min(targetSpeed, phys.topSpeed * (0.96 + 0.04 * this.skill));
 
     // each driver carries its own pace and slowly drifting form: some pull
     // away, some have a bad stint, so the pack strings out over a race
@@ -233,7 +241,9 @@ export class AIDriver {
     if (this.mistake) targetSpeed *= 0.9;
     if (pit) targetSpeed = Math.min(targetSpeed, pit.targetSpeed);
     if (w.speedLimit !== undefined) targetSpeed = Math.min(targetSpeed, w.speedLimit);
-    targetSpeed = Math.max(15, targetSpeed);
+    if (w.cruise) targetSpeed = Math.min(targetSpeed, 16);
+    // a pitting car may need to stop completely, so it has no speed floor
+    targetSpeed = Math.max(pit || w.cruise ? 0 : 15, targetSpeed);
 
     // following: match the car ahead rather than driving through it. Only
     // while still lined up behind it, so a completed pass is not braked.
@@ -274,7 +284,7 @@ export class AIDriver {
     if (this.mistake?.kind === 'lift') throttle *= 0.25;
     const brake =
       speed > targetSpeed * 1.02
-        ? THREE.MathUtils.clamp((speed - targetSpeed) / 9, 0, 1)
+        ? THREE.MathUtils.clamp((speed - targetSpeed) / 8, 0, 1)
         : 0;
     const ers = !pit && speed < targetSpeed - 4 && speed > 28 && phys.boost > 0.45;
 

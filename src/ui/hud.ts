@@ -19,6 +19,8 @@ export interface TimingRow {
   stops: number;
   /** track-limit time penalty, in seconds */
   penalty: number;
+  /** total time once the car has taken the flag; null while it is running */
+  finishTime?: number | null;
 }
 
 function escapeHtml(s: string): string {
@@ -351,7 +353,9 @@ export class Hud {
             .map((r) => {
               const spec = TYRES[r.tyre];
               const gap =
-                r.position === 1
+                r.finishTime != null
+                  ? formatTime(r.finishTime)
+                  : r.position === 1
                   ? 'LEADER'
                   : r.lapped
                     ? `+${r.lapped}L`

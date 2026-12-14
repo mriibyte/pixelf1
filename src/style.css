@@ -3134,3 +3134,74 @@ input[type="range"].range::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------------------------------------------------------- end of race */
+.ui-screen.no-dim {
+  background: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 16px;
+}
+
+.finish-card {
+  width: min(330px, 92vw);
+  padding: 14px 16px;
+  border: 1px solid rgba(111, 151, 190, 0.5);
+  background: rgba(6, 11, 20, 0.9);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.finish-head {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+.finish-sub {
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--dim);
+}
+
+.finish-live {
+  margin-top: 10px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--amber, #f2c14e);
+}
+
+.finish-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.spectate-bar {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(111, 151, 190, 0.45);
+  background: rgba(6, 11, 20, 0.82);
+  pointer-events: auto;
+}
+
+.spectate-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--cyan);
+}
+
+.spectate-live {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--dim);
+}
