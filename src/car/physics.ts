@@ -146,7 +146,7 @@ export class CarPhysics {
     const driveFall = Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(this.vLong) / Math.max(8, top)), 2));
     let driveForce = input.throttle * MASS * this.power * driveFall * (boosting ? 1.5 : 1);
     // traction limit
-    const tractionCap = grip * MASS * GRAVITY * 0.5;
+    const tractionCap = grip * MASS * GRAVITY * 1.0;
     driveForce = Math.min(driveForce, tractionCap);
 
     let brakeForce = 0;
@@ -176,15 +176,15 @@ export class CarPhysics {
 
     // handbrake
     if (input.handbrake && speed > 3) {
-      this.vLong *= 0.92;
-      ax -= 6;
+      this.vLong *= 0.98;
+      ax -= 1.5;
     }
 
     // desired yaw rate (kinematic bicycle)
     const desiredYaw = (this.vLong / WHEELBASE) * Math.tan(steerAngle);
     // grip limit on lateral accel
     const latAccel = Math.abs(this.vLong * desiredYaw);
-    const maxLat = grip * GRAVITY * (1 - 0.1 * this.damage);
+    const maxLat = grip * GRAVITY * 1.3 * (1 - 0.1 * this.damage);
     let desiredLimited = desiredYaw;
     if (latAccel > maxLat && Math.abs(this.vLong) > 0.5) {
       desiredLimited = Math.sign(desiredYaw) * (maxLat / Math.abs(this.vLong));

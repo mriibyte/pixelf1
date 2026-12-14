@@ -264,7 +264,7 @@ export class Race {
       number: opts.livery.number,
       livery: opts.livery,
       maxSpeed: PLAYER_MAX_SPEED,
-      power: 32,
+      power: 38,
       skill: 1,
       slot: playerSlot,
       tyre: startTyre,
@@ -288,7 +288,7 @@ export class Race {
             // a little machinery spread on top of driver skill, so the pack
             // does not travel as one identical block
             maxSpeed: aiMaxSpeed(opts.difficulty) * (0.975 + ((i * 7) % 10) * 0.0045),
-            power: 27,
+            power: 30,
             skill,
             slot: slots[i],
             // the field runs the rain tyre when it is wet
