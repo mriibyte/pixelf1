@@ -18,8 +18,8 @@ console.log('track', def.name, 'count', path.count, 'spacing', path.spacing.toFi
 
 // 5 AI cars starting spread
 const cars: { phys: CarPhysics; ai: AIDriver; idx: number }[] = [];
-for (let i = 0; i < 1; i++) {
-  const s = path.sample(Math.floor(i * 3));
+for (let i = 0; i < 5; i++) {
+  const s = path.sample(Math.floor((i / 5) * path.count));
   const phys = new CarPhysics(84 + i, 27);
   phys.reset(s.pos.clone(), Math.atan2(s.tangent.x, s.tangent.z));
   const ai = new AIDriver(0.7 + i * 0.05, i, s.lateral ?? 0);

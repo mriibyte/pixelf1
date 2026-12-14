@@ -148,7 +148,7 @@ export interface RaceOptions {
   onFinish: (result: RaceResult) => void;
 }
 
-const PLAYER_MAX_SPEED = 89;
+const PLAYER_MAX_SPEED = 92;
 /** Car half-width used against the barriers and the pit wall, in metres. */
 const CAR_HALF = 0.95;
 const DRAFT_RANGE = 24;
@@ -264,7 +264,7 @@ export class Race {
       number: opts.livery.number,
       livery: opts.livery,
       maxSpeed: PLAYER_MAX_SPEED,
-      power: 28.5,
+      power: 30,
       skill: 1,
       slot: playerSlot,
       tyre: startTyre,
@@ -618,6 +618,21 @@ export class Race {
       const air = this.airFor(car);
       car.phys.draft = air.tow;
       car.phys.dirtyAir = air.dirty;
+      // DRS: extra top speed on the straights when running within a second
+      // of a car ahead, as in the F1 rules. Disabled in the wet and under any
+      // neutralisation.
+      if (
+        !this.theme.wet &&
+        !this.control.neutralised &&
+        this.inDrsZone(surface.index)
+      ) {
+        const closeAhead = this.cars.some((o) => {
+          if (o === car || o.finished) return false;
+          const gap = this.path.distTo(car.index, o.index);
+          return gap > 0 && gap < Math.max(8, car.phys.speed * 1.1);
+        });
+        if (closeAhead) car.phys.draft = Math.max(car.phys.draft, 1);
+      }
       const controlCap = this.controlCapFor(car, surface.index);
 
       if (car.pitService > 0) {
@@ -807,6 +822,16 @@ export class Race {
    * right up behind it loses front downforce to the dirty air. Both are 0..1,
    * so a car can be in the tow and the dirty air at the same time.
    */
+  private inDrsZone(index: number): boolean {
+    const n = this.path.count;
+    for (const z of this.path.drsZones) {
+      const span = (z.end - z.start + n) % n;
+      let d = (index - z.start + n) % n;
+      if (d <= span) return true;
+    }
+    return false;
+  }
+
   private airFor(car: Car): { tow: number; dirty: number } {
     if (car.phys.speed < DRAFT_MIN_SPEED) return { tow: 0, dirty: 0 };
     let tow = 0;

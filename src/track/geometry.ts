@@ -456,16 +456,22 @@ export function buildCircuit(
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
     pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
   }
-  const pitOuter = Math.max(hw + 9, Math.min(hw + 18, pitClear - hw - 3));
+  const pitOuter = Math.max(hw + 11, Math.min(hw + 20, pitClear - hw - 3));
   const pitInner = hw + 2.2;
+  const laneWidth = pitOuter - pitInner;
+  // Two real lanes: a fast through lane on the wall side and a service lane
+  // on the garage side, where the bays sit, so a stopped car never blocks
+  // the lane and several cars can pit at once.
+  const fastLane = pitInner + Math.min(3.6, laneWidth * 0.24);
+  const serviceLane = Math.max(fastLane + 3.6, pitOuter - 3.0);
   const pitLane: PitLane = {
     entry: pitFrom,
     span: pitSpan,
     boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
     inner: pitInner,
     outer: pitOuter,
-    fastLane: pitInner + (pitOuter - pitInner) * 0.16,
-    serviceLane: (pitInner + pitOuter) * 0.5,
+    fastLane,
+    serviceLane,
   };
   // the lane concrete, its walls and its bays all run entry..entry+span
   const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
@@ -981,9 +987,9 @@ export function buildCircuit(
     const boxTex = track(pitBoxTexture(colour, `P${j + 1}`));
     const holder = new THREE.Group();
     holder.position.set(
-      s.pos.x + s.right.x * (pitLane.inner + pitLane.outer) * 0.5,
+      s.pos.x + s.right.x * pitLane.serviceLane,
       s.pos.y + 0.04,
-      s.pos.z + s.right.z * (pitLane.inner + pitLane.outer) * 0.5,
+      s.pos.z + s.right.z * pitLane.serviceLane,
     );
     holder.rotation.y = yaw;
     const box = new THREE.Mesh(

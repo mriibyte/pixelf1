@@ -38,7 +38,7 @@ const DIFFICULTY_AGGRO: Record<Difficulty, number> = {
 };
 
 export function aiMaxSpeed(difficulty: Difficulty): number {
-  return difficulty === 'rookie' ? 78 : difficulty === 'pro' ? 85 : 91;
+  return difficulty === 'rookie' ? 80 : difficulty === 'pro' ? 87 : 93;
 }
 
 export function aiSkill(difficulty: Difficulty): number {
@@ -211,7 +211,7 @@ export class AIDriver {
     // Corner speed from the same grip budget the physics uses: downforce grows
     // with the square of speed, so a fast corner carries more lateral load.
     // A safety margin keeps the car off the very edge of the tyres.
-    const mu = 1.62 * 0.78 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
+    const mu = 1.62 * 0.6 * (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
     const DOWN_FORCE = 2.1 / 780;
     const denom = maxCurv - mu * DOWN_FORCE;
     let targetSpeed =
@@ -220,7 +220,7 @@ export class AIDriver {
         : 1e4;
 
     targetSpeed = Math.min(targetSpeed, phys.maxSpeed * (0.86 + 0.14 * this.skill));
-    targetSpeed *= 0.85;
+    targetSpeed *= 0.67;
 
     // each driver carries its own pace and slowly drifting form: some pull
     // away, some have a bad stint, so the pack strings out over a race
@@ -265,7 +265,7 @@ export class AIDriver {
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 1.9 - phys.yawRate * 0.5 + wobble,
+      err * 1.2 - phys.yawRate * 0.7 + wobble,
       -1,
       1,
     );
