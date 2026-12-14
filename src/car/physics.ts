@@ -148,7 +148,7 @@ export class CarPhysics {
       slide: 0,
     };
 
-    this.steerSmooth += (input.steer - this.steerSmooth) * Math.min(1, dt * 12);
+    this.steerSmooth += (input.steer - this.steerSmooth) * Math.min(1, dt * 18);
 
     const speed = this.speed;
     const offTrack = !surface.onTrack;
@@ -278,7 +278,7 @@ export class CarPhysics {
     // tyre relaxation: a light stabilising term only. The lateral forces
     // already damp yaw, and a large artificial damper would steal the front
     // axle's yaw moment and make every car understeer off the circuit.
-    yawAcc -= this.yawRate * 0.8;
+    yawAcc -= this.yawRate * 1.0;
     this.lastAx += (ax - this.lastAx) * Math.min(1, dt * 10);
 
     // body-frame equations of motion (rotating reference frame)

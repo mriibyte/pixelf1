@@ -456,13 +456,16 @@ export function buildCircuit(
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
     pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
   }
-  const pitOuter = Math.max(hw + 5.5, Math.min(hw + 13.5, pitClear - hw - 2.5));
+  const pitOuter = Math.max(hw + 9, Math.min(hw + 18, pitClear - hw - 3));
+  const pitInner = hw + 2.2;
   const pitLane: PitLane = {
     entry: pitFrom,
     span: pitSpan,
     boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
-    inner: hw + 2.2,
+    inner: pitInner,
     outer: pitOuter,
+    fastLane: pitInner + (pitOuter - pitInner) * 0.25,
+    serviceLane: (pitInner + pitOuter) * 0.5,
   };
   // the lane concrete, its walls and its bays all run entry..entry+span
   const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
@@ -634,9 +637,11 @@ export function buildCircuit(
   pitTex.repeat.set(2, 1);
   group.add(pit);
 
-  // painted lane edges and a dashed centre line, so the lane reads as a road
+  // painted lane edges and a dashed centre line, so the lane reads as a road.
+  // Two lanes: a fast through lane on the wall side and a service lane on the
+  // garage side, so a car can pass one that is stopped in its bay.
   const laneLineMat = track(new THREE.MeshBasicMaterial({ color: 0xf4f6fa }));
-  for (const off of [pitLane.inner + 0.55, pitLane.outer - 1.15]) {
+  for (const off of [pitLane.inner + 0.55, pitLane.fastLane + (pitLane.serviceLane - pitLane.fastLane) * 0.5, pitLane.outer - 1.15]) {
     group.add(
       new THREE.Mesh(
         buildStrip(pitSamples, {

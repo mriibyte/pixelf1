@@ -10,6 +10,10 @@ export interface PitLane {
   inner: number;
   /** lateral offset of the lane's outer edge, along the garages */
   outer: number;
+  /** lateral offset of the through (fast) lane, on the wall side */
+  fastLane: number;
+  /** lateral offset of the service lane, where the bays sit */
+  serviceLane: number;
 }
 
 /** Pit lane speed limit in metres per second (80 km/h). */

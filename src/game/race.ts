@@ -862,7 +862,8 @@ export class Race {
     if (car.isPlayer) return null;
     const pit = this.circuit.pitLane;
     const count = this.path.count;
-    const laneOffset = (pit.inner + pit.outer) * 0.5;
+    const fastLane = pit.fastLane;
+    const serviceLane = pit.serviceLane;
     if (!inPitWindow(pit, surface.index, count)) {
       car.pitExit = false;
       // brake for the opening on the straight, so the car is down to the limit
@@ -877,7 +878,7 @@ export class Race {
     const remaining = (pit.entry + pit.span - surface.index + count) % count;
     // stay in the lane until its wall ends, then drift back to the racing line
     const laneTarget: AIPitTarget = {
-      offset: remaining < PIT_EXIT_GAP ? 0 : laneOffset,
+      offset: remaining < PIT_EXIT_GAP ? 0 : fastLane,
       targetSpeed: PIT_LIMIT,
     };
     if (car.pitExit) return laneTarget;
@@ -895,7 +896,7 @@ export class Race {
     // it, then wait to be serviced
     const toBox = Math.max(0, -dist * this.path.spacing - 1.5);
     const approach = Math.sqrt(2 * 6 * toBox) + 1;
-    return { offset: laneOffset, targetSpeed: Math.min(PIT_LIMIT, approach) };
+    return { offset: serviceLane, targetSpeed: Math.min(PIT_LIMIT, approach) };
   }
 
   private applyPitLimit(car: Car, surface: SurfaceInfo): void {
