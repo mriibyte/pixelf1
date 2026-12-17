@@ -62,6 +62,19 @@ jobs:
           SMOKE_SHOTS: artifacts/apex-smoke-full
         run: npm run test:browser:full
 
+      - name: Show browser failure diagnostics
+        if: failure()
+        run: |
+          for f in artifacts/apex-smoke/failure.txt artifacts/apex-smoke-full/failure.txt; do
+            if [ -f "$f" ]; then
+              echo "===== $f ====="
+              cat "$f"
+              while IFS= read -r line; do
+                echo "::error title=Browser test failure::$line"
+              done < "$f"
+            fi
+          done
+
       - name: Upload browser failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
