@@ -159,6 +159,8 @@ export interface TrackLimitState {
   offTimer: number;
   offProgress: { progress: number; place: number } | null;
   limitsCooldown: number;
+  /** true after the car has been off the circuit and before it rejoins */
+  wasOffTrack?: boolean;
 }
 
 /**
@@ -178,18 +180,24 @@ export function stepTrackLimits(
   if (!enabled || !racing) {
     state.offTimer = 0;
     state.offProgress = null;
+    state.wasOffTrack = false;
+    state.limitsCooldown = 0;
     return false;
   }
   state.limitsCooldown = Math.max(0, state.limitsCooldown - dt);
-  if (offTrack && speed > 6) {
-    state.offTimer += dt;
-    if (!state.offProgress) {
-      state.offProgress = { progress, place: position };
+  if (offTrack) {
+    // Still off the circuit, even when slow: never evaluate a rejoin here.
+    state.wasOffTrack = true;
+    if (speed > 6) {
+      state.offTimer += dt;
+      if (!state.offProgress) {
+        state.offProgress = { progress, place: position };
+      }
     }
     return false;
   }
   let penalise = false;
-  if (state.offProgress && state.offTimer > 1.2) {
+  if (state.wasOffTrack && state.offProgress && state.offTimer > 1.2) {
     const gained = state.offProgress.place - position;
     const kept = progress - state.offProgress.progress;
     if (gained > 0 && kept > 0.0004 && state.limitsCooldown <= 0) {
@@ -198,5 +206,6 @@ export function stepTrackLimits(
   }
   state.offTimer = 0;
   state.offProgress = null;
+  state.wasOffTrack = false;
   return penalise;
 }

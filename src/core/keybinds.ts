@@ -64,6 +64,12 @@ export function keyLabel(code: string): string {
  * it and tells the player why.
  */
 export const GLOBAL_SHORTCUTS: Record<string, string> = {
+  // Arrow keys are the fixed fallback driving controls, so a custom binding
+  // cannot take one without steering and driving at the same time.
+  ArrowUp: 'DEFAULT THROTTLE',
+  ArrowDown: 'DEFAULT BRAKE / REVERSE',
+  ArrowLeft: 'DEFAULT STEER LEFT',
+  ArrowRight: 'DEFAULT STEER RIGHT',
   Escape: 'PAUSE / BACK',
   KeyP: 'CYCLE RENDER RESOLUTION',
   KeyM: 'MUTE SOUND',

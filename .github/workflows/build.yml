@@ -12,8 +12,9 @@ permissions:
 
 jobs:
   build:
-    name: TypeScript and Vite build
+    name: TypeScript, unit tests and browser smoke tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,3 +33,40 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Set up Firefox
+        id: firefox
+        uses: browser-actions/setup-firefox@v1
+        with:
+          firefox-version: latest
+
+      - name: Set up geckodriver
+        uses: browser-actions/setup-geckodriver@latest
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Locate geckodriver
+        run: echo "GECKODRIVER_BIN=$(command -v geckodriver)" >> "$GITHUB_ENV"
+
+      - name: Browser smoke test
+        timeout-minutes: 8
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SMOKE_SHOTS: artifacts/apex-smoke
+        run: npm run test:browser
+
+      - name: Full-lap browser test
+        timeout-minutes: 15
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SMOKE_SHOTS: artifacts/apex-smoke-full
+        run: npm run test:browser:full
+
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-smoke-failure
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

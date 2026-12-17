@@ -4,7 +4,7 @@ import {
   type ControllerSettings,
   type Keybinds,
 } from '../types';
-import type { ControlAction } from './keybinds';
+import { CONTROL_ORDER, type ControlAction } from './keybinds';
 
 const GAME_KEYS = new Set([
   'Space',
@@ -184,7 +184,14 @@ export class Input {
   }
 
   private held(action: ControlAction, ...fallback: string[]): boolean {
-    return this.isDown(this.binds[action], ...fallback);
+    if (this.isDown(this.binds[action])) return true;
+    // Arrow keys are shared fallbacks. Never let a fallback fire when a
+    // custom binding uses that key for a different action.
+    for (const code of fallback) {
+      const taken = CONTROL_ORDER.some((a) => this.binds[a] === code);
+      if (!taken && this.isDown(code)) return true;
+    }
+    return false;
   }
 
   get throttle(): number {

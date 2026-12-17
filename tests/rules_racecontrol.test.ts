@@ -84,6 +84,75 @@ describe('track limits and penalties', () => {
     const state: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 3 };
     for (let i = 0; i < 240; i++) stepTrackLimits(state, true, true, true, 30, 0.1, 5, 1 / 120);
     expect(stepTrackLimits(state, true, true, false, 30, 0.1005, 4, 1 / 120)).toBe(false);
+    expect(state.offProgress).toBeNull();
+    expect(state.offTimer).toBe(0);
+
+    // after a penalised excursion, the cooldown blocks the next one
+    const cooled: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 0 };
+    for (let i = 0; i < 240; i++) stepTrackLimits(cooled, true, true, true, 30, 0.1, 5, 1 / 120);
+    expect(stepTrackLimits(cooled, true, true, false, 30, 0.1005, 4, 1 / 120)).toBe(true);
+    cooled.limitsCooldown = 3;
+    for (let i = 0; i < 240 && cooled.limitsCooldown > 0; i++) {
+      stepTrackLimits(cooled, true, true, true, 30, 0.2, 5, 1 / 120);
+    }
+    expect(stepTrackLimits(cooled, true, true, false, 30, 0.2005, 4, 1 / 120)).toBe(false);
+  });
+
+  it('keeps the excursion open while off-track below the speed threshold', () => {
+    const state: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 0 };
+    // go off at normal speed long enough to pass the 1.2 s threshold
+    for (let i = 0; i < 240; i++) {
+      expect(stepTrackLimits(state, true, true, true, 30, 0.1, 5, 1 / 120)).toBe(false);
+    }
+    expect(state.offTimer).toBeCloseTo(2, 5);
+    expect(state.offProgress?.place).toBe(5);
+    const timerBefore = state.offTimer;
+
+    // slow down while still off the track: no penalty may fire yet
+    for (let i = 0; i < 300; i++) {
+      expect(stepTrackLimits(state, true, true, true, 2, 0.101, 4, 1 / 120)).toBe(false);
+    }
+    expect(state.offTimer).toBeCloseTo(timerBefore, 5);
+    expect(state.offProgress?.place).toBe(5);
+
+    // rejoining with the gained place and forward progress still penalises
+    expect(stepTrackLimits(state, true, true, false, 30, 0.101, 4, 1 / 120)).toBe(true);
+    expect(state.offTimer).toBe(0);
+    expect(state.offProgress).toBeNull();
+    expect(state.wasOffTrack).toBe(false);
+  });
+
+  it('does not penalise joining after a slow off-track moment with no advantage', () => {
+    const state: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 0 };
+    for (let i = 0; i < 120; i++) stepTrackLimits(state, true, true, true, 30, 0.1, 5, 1 / 120);
+    // still off track at crawling speed, then rejoin in the same place
+    for (let i = 0; i < 300; i++) stepTrackLimits(state, true, true, true, 1, 0.1, 5, 1 / 120);
+    expect(stepTrackLimits(state, true, true, false, 5, 0.1005, 5, 1 / 120)).toBe(false);
+    expect(state.offProgress).toBeNull();
+
+    // joining slowly without gaining a place is also safe
+    const noGain: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 0 };
+    for (let i = 0; i < 240; i++) stepTrackLimits(noGain, true, true, true, 30, 0.1, 5, 1 / 120);
+    for (let i = 0; i < 120; i++) stepTrackLimits(noGain, true, true, true, 2, 0.1, 5, 1 / 120);
+    expect(stepTrackLimits(noGain, true, true, false, 5, 0.1005, 5, 1 / 120)).toBe(false);
+  });
+
+  it('resets track-limit state when racing ends or the rule is disabled', () => {
+    const state: TrackLimitState = { offTimer: 0, offProgress: null, limitsCooldown: 2 };
+    for (let i = 0; i < 240; i++) stepTrackLimits(state, true, true, true, 30, 0.1, 5, 1 / 120);
+    expect(state.offProgress).not.toBeNull();
+    expect(state.wasOffTrack).toBe(true);
+    expect(stepTrackLimits(state, true, false, false, 30, 0.1005, 4, 1 / 120)).toBe(false);
+    expect(state.offTimer).toBe(0);
+    expect(state.offProgress).toBeNull();
+    expect(state.wasOffTrack).toBe(false);
+    expect(state.limitsCooldown).toBe(0);
+
+    for (let i = 0; i < 240; i++) stepTrackLimits(state, false, true, true, 30, 0.1, 5, 1 / 120);
+    expect(stepTrackLimits(state, false, true, false, 30, 0.1005, 4, 1 / 120)).toBe(false);
+    expect(state.offTimer).toBe(0);
+    expect(state.offProgress).toBeNull();
+    expect(state.wasOffTrack).toBe(false);
   });
 });
 

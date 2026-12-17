@@ -3,6 +3,9 @@
  * to find the track loop and the player marker, then sends synthetic key
  * events so the real game physics drives the car around the circuit.
  * Execute this function with WebDriver `executeScript(autopilot)`.
+ *
+ * The autopilot always has a time limit. On timeout or finish it releases
+ * every synthetic key and records diagnostics on window.__autoState.
  */
 export function autopilot() {
   const canvas = document.querySelector('#h-minimap');
@@ -10,6 +13,13 @@ export function autopilot() {
   const ctx = canvas.getContext('2d');
   const W = canvas.width;
   const H = canvas.height;
+
+  /** Longest a single lap may take before the autopilot gives up. */
+  const MAX_RUN_MS = 175000;
+  /** Minimum time spent collecting the track line before trusting a trace. */
+  const COLLECT_MS = 4000;
+  const SCAN_MS = 150;
+  const BUILD_MS = 250;
 
   const keys = {};
   function setKey(code, on) {
@@ -23,7 +33,7 @@ export function autopilot() {
 
   // The track colour is collected over several frames: cars (and the player
   // marker) cover parts of the line, so the union fills those holes in as the
-  // field moves away at the start.
+  // field moves away at the start. Pixels are quantised to 2x2 cells.
   const pixelMap = new Map();
   let poly = [];
   let dir = 0;
@@ -35,51 +45,82 @@ export function autopilot() {
   let steerDir = 0;
   let lastScan = 0;
   let lastRebuild = 0;
+  let lastBuiltSize = -1;
+  let builtAtThreshold = false;
+  let builds = 0;
   let ready = false;
+  let stopped = false;
+  let timer = 0;
   const startedAt = Date.now();
-  const state = { polyLen: 0, ready: false, dir: 0, speed: 0, cross: 0, bend: 0, lap: '', reset: 0, x: 0, y: 0 };
+  const state = {
+    polyLen: 0,
+    ready: false,
+    dir: 0,
+    speed: 0,
+    cross: 0,
+    bend: 0,
+    lap: '',
+    reset: 0,
+    x: 0,
+    y: 0,
+    elapsed: 0,
+    scanSize: 0,
+    builds: 0,
+    phase: 'scanning',
+    error: null,
+  };
   window.__autoState = state;
 
-  function scanTrack(now) {
-    if (now - lastScan < 150) return false;
+  function stop(error = null) {
+    if (stopped) return;
+    stopped = true;
+    if (timer) clearInterval(timer);
+    timer = 0;
+    releaseAll();
+    state.elapsed = Math.round((Date.now() - startedAt) / 1000);
+    if (error) state.error = error;
+    state.phase = error ? 'failed' : 'stopped';
+  }
+
+  /** Collect track-coloured minimap pixels into the union map. */
+  function scanTrack(now, data) {
+    if (now - lastScan < SCAN_MS) return;
     lastScan = now;
-    const img = ctx.getImageData(0, 0, W, H).data;
-    let added = false;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const r = img[i];
-        const g = img[i + 1];
-        const b = img[i + 2];
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
         if (r > 118 && r < 156 && g > 146 && g < 180 && b > 176 && b < 214) {
-          const qx = x >> 1;
-          const qy = y >> 1;
-          const key = (qx << 10) | qy;
-          if (!pixelMap.has(key)) {
-            pixelMap.set(key, { x, y });
-            added = true;
-          }
+          const key = ((x >> 1) << 10) | (y >> 1);
+          if (!pixelMap.has(key)) pixelMap.set(key, { x, y });
         }
       }
     }
-    return added;
   }
 
+  /**
+   * Turn the collected pixels into an ordered closed loop. Normal steps stay
+   * within 8 px. Larger bridges are only allowed along the current direction
+   * of travel, which crosses the start/finish tick, the player marker or a
+   * car-hidden gap without jumping across a nearby parallel section.
+   */
   function buildPoly() {
     const pts = Array.from(pixelMap.values());
     if (pts.length < 20) return null;
-    const used = new Array(pts.length).fill(false);
+    const used = new Uint8Array(pts.length);
     const out = [];
     let startIdx = 0;
     for (let i = 1; i < pts.length; i++) {
       if (pts[i].x + pts[i].y < pts[startIdx].x + pts[startIdx].y) startIdx = i;
     }
-    used[startIdx] = true;
+    used[startIdx] = 1;
     out.push(pts[startIdx]);
-    while (out.length < 4000) {
+    while (out.length < pts.length) {
+      const p = out[out.length - 1];
       let best = -1;
       let bd = 64; // normal step: up to 8 px
-      const p = out[out.length - 1];
       for (let i = 0; i < pts.length; i++) {
         if (used[i]) continue;
         const dx = pts[i].x - p.x;
@@ -91,41 +132,45 @@ export function autopilot() {
         }
       }
       if (best < 0) {
-        // bridge the gap hidden by the white start/finish tick
-        bd = 26 * 26;
+        const prev = out[Math.max(0, out.length - 6)];
+        const dirx = p.x - prev.x;
+        const diry = p.y - prev.y;
+        const dirLen = Math.hypot(dirx, diry);
+        let score = 30 * 30;
         for (let i = 0; i < pts.length; i++) {
           if (used[i]) continue;
           const dx = pts[i].x - p.x;
           const dy = pts[i].y - p.y;
           const d = dx * dx + dy * dy;
-          if (d > 0 && d < bd) {
-            bd = d;
-            best = i;
+          if (d <= 0 || d >= score) continue;
+          if (dirLen > 0.5) {
+            const dot = (dx * dirx + dy * diry) / (Math.sqrt(d) * dirLen);
+            if (dot < 0.2) continue;
           }
+          score = d;
+          best = i;
         }
       }
       if (best < 0) break;
-      used[best] = true;
+      used[best] = 1;
       out.push(pts[best]);
     }
-    // a closed loop ends near where it started
     const closed =
       out.length > 80 &&
       Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < 35;
     return { out, closed };
   }
 
-  function readPlayer() {
-    const d = ctx.getImageData(0, 0, W, H).data;
+  function readPlayer(data) {
     let sx = 0;
     let sy = 0;
     let c = 0;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
         if (r > 215 && g < 120 && b > 80 && b < 185) {
           sx += x;
           sy += y;
@@ -138,34 +183,52 @@ export function autopilot() {
 
   function pointAt(idx, ahead) {
     const n = poly.length;
-    return poly[((idx + ahead) % n + n) % n];
+    return poly[(((idx + ahead) % n) + n) % n];
   }
 
   function tick() {
-    if (document.querySelector('.finish-card, .results-panel')) {
-      releaseAll();
+    if (stopped) return;
+    const now = Date.now();
+    state.elapsed = Math.round((now - startedAt) / 1000);
+    if (now - startedAt > MAX_RUN_MS) {
+      stop(`autopilot timeout after ${state.elapsed}s`);
       return;
     }
-    const now = Date.now();
+    if (document.querySelector('.finish-card, .results-panel')) {
+      stop();
+      return;
+    }
+    // One minimap read per tick covers both the track scan and the marker.
+    const data = ctx.getImageData(0, 0, W, H).data;
     if (!ready) {
-      scanTrack(now);
-      if (now - lastRebuild > 250) {
+      scanTrack(now, data);
+      state.scanSize = pixelMap.size;
+      const thresholdPassed = now - startedAt >= COLLECT_MS;
+      const shouldBuild =
+        now - lastRebuild >= BUILD_MS &&
+        (pixelMap.size !== lastBuiltSize || (thresholdPassed && !builtAtThreshold));
+      if (shouldBuild) {
         lastRebuild = now;
+        lastBuiltSize = pixelMap.size;
+        if (thresholdPassed) builtAtThreshold = true;
+        builds++;
+        state.builds = builds;
         const built = buildPoly();
         if (built) {
           poly = built.out;
           state.polyLen = poly.length;
-          // wait a few seconds so cars move off the line and the pixel union
-          // covers the whole loop before trusting the trace
-          if (built.closed && now - startedAt > 4000) {
+          if (built.closed && thresholdPassed) {
             ready = true;
             state.ready = true;
+            state.phase = 'driving';
+            pixelMap.clear();
           }
         }
       }
       if (!ready) return;
     }
-    const p = readPlayer();
+
+    const p = readPlayer(data);
     if (!p) return;
     state.x = +p.x.toFixed(1);
     state.y = +p.y.toFixed(1);
@@ -184,7 +247,7 @@ export function autopilot() {
       let bd = 1e9;
       let bi = idx;
       for (let k = -14; k <= 14; k++) {
-        const j = ((idx + k) % n + n) % n;
+        const j = (((idx + k) % n) + n) % n;
         const d = (poly[j].x - p.x) ** 2 + (poly[j].y - p.y) ** 2;
         if (d < bd) {
           bd = d;
@@ -231,7 +294,7 @@ export function autopilot() {
     let acc = 0;
     let prev = poly[idx];
     for (let k = 1; k < n; k++) {
-      const j = ((idx + d * k) % n + n) % n;
+      const j = (((idx + d * k) % n) + n) % n;
       const q = poly[j];
       acc += Math.hypot(q.x - prev.x, q.y - prev.y);
       prev = q;
@@ -272,6 +335,7 @@ export function autopilot() {
 
     if (speed < 4) stuck += 1;
     else stuck = 0;
+    state.stuck = stuck;
     if ((stuck > 16 || state.wrong) && Date.now() - lastReset > 2000) {
       lastReset = Date.now();
       state.reset++;
@@ -280,9 +344,6 @@ export function autopilot() {
     }
   }
 
-  const timer = setInterval(tick, 50);
-  window.__autoStop = () => {
-    clearInterval(timer);
-    releaseAll();
-  };
+  timer = setInterval(tick, 50);
+  window.__autoStop = () => stop();
 }

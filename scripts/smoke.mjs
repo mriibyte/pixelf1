@@ -24,6 +24,7 @@ const SHOTS = process.env.SMOKE_SHOTS || '/tmp/apex-smoke';
 const HEADLESS = process.env.SMOKE_HEADLESS !== '0';
 /** --lap adds two full autopilot laps: qualifying and a championship race. */
 const FULL = process.argv.includes('--lap');
+const VITE_BIN = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let driver;
@@ -59,12 +60,39 @@ function waitForServer(url, timeoutMs = 20000) {
 }
 
 async function startServer() {
-  server = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(PORT)], {
-    cwd: ROOT,
-    stdio: 'ignore',
-    env: { ...process.env },
-  });
+  // Spawn Vite directly so SIGTERM reaches the server process, not an npx wrapper.
+  server = spawn(
+    process.execPath,
+    [VITE_BIN, 'preview', '--host', '127.0.0.1', '--port', String(PORT)],
+    { cwd: ROOT, stdio: 'ignore', env: { ...process.env } },
+  );
   await waitForServer(BASE);
+}
+
+async function stopServer() {
+  const proc = server;
+  server = null;
+  if (!proc || proc.exitCode !== null) return;
+  await new Promise((resolve) => {
+    const killTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      resolve();
+    }, 3000);
+    proc.once('exit', () => {
+      clearTimeout(killTimer);
+      resolve();
+    });
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      clearTimeout(killTimer);
+      resolve();
+    }
+  });
 }
 
 async function waitFor(fn, desc, timeout = 10000) {
@@ -136,10 +164,11 @@ async function press(key) {
 }
 
 /** Let the in-page autopilot drive until a finish card or results screen comes up. */
-async function driveLap(timeoutMs = 210000) {
+async function driveLap(timeoutMs = 200000) {
   await driver.executeScript(autopilot);
   const start = Date.now();
   let kind = null;
+  let state = null;
   while (Date.now() - start < timeoutMs) {
     if ((await driver.findElements(By.css('.results-panel'))).length) {
       kind = 'results';
@@ -149,16 +178,61 @@ async function driveLap(timeoutMs = 210000) {
       kind = 'finish';
       break;
     }
+    state = await driver.executeScript('return window.__autoState || null');
+    if (state && state.error) {
+      await driver.executeScript('window.__autoStop && window.__autoStop()');
+      throw new Error(`Autopilot stopped early: ${state.error}; state=${JSON.stringify(state)}`);
+    }
     await sleep(1000);
   }
   await driver.executeScript('window.__autoStop && window.__autoStop()');
   if (!kind) {
-    const state = await driver.executeScript('return window.__autoState || null');
+    state = await driver.executeScript('return window.__autoState || null');
     throw new Error(
       `Autopilot lap timed out after ${Math.round((Date.now() - start) / 1000)}s: ${JSON.stringify(state)}`,
     );
   }
+  // The autopilot must have been driving, not still scanning or stopped with an error.
+  if (!state || !state.ready || state.error) {
+    state = await driver.executeScript('return window.__autoState || null');
+    throw new Error(`Autopilot finished without a complete trace: ${JSON.stringify(state)}`);
+  }
   return kind;
+}
+
+async function writeFailureDiagnostics(err) {
+  const lines = [`Failure: ${err && err.message ? err.message : String(err)}`, `Time: ${new Date().toISOString()}`];
+  if (driver) {
+    try {
+      await mkdir(SHOTS, { recursive: true });
+      await shot('failure');
+    } catch {
+      /* screenshot is best effort */
+    }
+    try {
+      const info = await js(`
+        return {
+          url: location.href,
+          errors: window.__smokeErrors || [],
+          auto: window.__autoState || null,
+          title: document.querySelector('.brand h1')?.textContent || '',
+          ui: (document.querySelector('#ui')?.innerText || '').slice(0, 2000),
+        };
+      `);
+      lines.push(`URL: ${info.url}`, `Page errors: ${JSON.stringify(info.errors)}`);
+      lines.push(`Autopilot state: ${JSON.stringify(info.auto)}`);
+      lines.push('UI snapshot:', info.ui || '(empty)');
+    } catch (diagErr) {
+      lines.push(`Could not read page diagnostics: ${diagErr.message}`);
+    }
+  }
+  console.error(lines.join('\n'));
+  try {
+    await mkdir(SHOTS, { recursive: true });
+    await writeFile(path.join(SHOTS, 'failure.txt'), `${lines.join('\n')}\n`);
+  } catch {
+    /* log file is best effort */
+  }
 }
 
 async function watchErrors() {
@@ -178,17 +252,20 @@ async function main() {
   await mkdir(SHOTS, { recursive: true });
   await startServer();
 
-  const gecko = await downloadGeckodriver();
+  const geckoPath = process.env.GECKODRIVER_BIN || (await downloadGeckodriver());
+  const firefoxBin = process.env.FIREFOX_BIN || process.env.FIREFOX_PATH;
+  console.log(`  firefox: ${firefoxBin || 'system PATH'}; geckodriver: ${geckoPath}`);
   const options = new firefox.Options()
     .addArguments('--width=1280', '--height=720')
     .setPreference('webgl.force-enabled', true)
     .setPreference('webgl.disabled', false)
     .setPreference('media.volume_scale', '0.0');
+  if (firefoxBin) options.setBinary(firefoxBin);
   if (HEADLESS) options.addArguments('-headless');
   driver = await new Builder()
     .forBrowser('firefox')
     .setFirefoxOptions(options)
-    .setFirefoxService(new firefox.ServiceBuilder(gecko))
+    .setFirefoxService(new firefox.ServiceBuilder(geckoPath))
     .build();
   await driver.manage().setTimeouts({ implicit: 0 });
   await driver.manage().window().setRect({ width: 1280, height: 720 });
@@ -506,6 +583,9 @@ async function main() {
       return rows.find((r) => r.innerText.includes('YOU'))?.innerText || '';
     `);
     assert(playerRow.length > 0, 'qualifying table includes the player row');
+    assert(playerRow.includes(`P${qPos}`), `qualifying row shows P${qPos} (got "${playerRow}")`);
+    assert(/\d+:\d+\.\d{3}/.test(playerRow), `qualifying row has a real lap time (got "${playerRow}")`);
+    assert(!/DNF|DSQ/i.test(playerRow), `qualifying player was classified (got "${playerRow}")`);
     await shot('16-qualifying-result');
     ok(`qualifying lap completes, sets P${qPos} and shows a 10-driver classification`);
 
@@ -519,6 +599,7 @@ async function main() {
     await textIncludes('#h-mode', 'QUICK RACE');
     const racePos = await text('#h-pos');
     assert(racePos === `P${qPos}`, `race grid follows qualifying (quali P${qPos}, race ${racePos})`);
+    await textIncludes('#h-lap', '/1');
     await shot('17-grid-race');
     ok(`START RACE uses the qualifying grid (player starts ${racePos})`);
     await press(Key.ESCAPE);
@@ -555,21 +636,29 @@ async function main() {
     await textIncludes('.results-panel .screen-head h2', 'RACE RESULT');
     await textIncludes('.results-panel .mode-tag', 'CHAMPIONSHIP');
     await textIncludes('.results-panel .mode-tag', 'FINAL CLASSIFICATION');
+    const cRows = await js(`return document.querySelectorAll('.results-panel .standings tbody tr').length`);
+    assert(cRows === 10, `championship result lists all 10 drivers (got ${cRows})`);
     const champRow = await js(`
       const rows = Array.from(document.querySelectorAll('.results-panel .standings tbody tr'));
       return rows.find((r) => r.innerText.includes('YOU'))?.innerText || '';
     `);
-    assert(/\+\d+/.test(champRow), `championship result awards points (got "${champRow}")`);
+    assert(champRow.includes('YOU'), `championship classification includes the player (got "${champRow}")`);
+    assert(!/DNF|DSQ/i.test(champRow), `championship player was classified (got "${champRow}")`);
+    assert(/\d+:\d+\.\d{3}/.test(champRow), `championship row has a total time (got "${champRow}")`);
+    const pointsMatch = champRow.match(/\+(\d+)/);
+    assert(pointsMatch && Number(pointsMatch[1]) > 0, `championship result awards points (got "${champRow}")`);
+    const awardedPoints = Number(pointsMatch[1]);
     await shot('18-championship-result');
-    ok('championship race finishes and the result shows awarded points');
+    ok(`championship race finishes, classified with a time and awards +${awardedPoints} points`);
 
     await click('[data-act="continue"]');
     await exists('.champ-panel');
     await textIncludes('.champ-panel .mode-tag', 'ROUND 2');
     const savedChamp = await js(`return JSON.parse(localStorage.getItem('apexf1.champ.v1') || 'null')`);
     assert(savedChamp && savedChamp.round === 1, 'championship advances to round 2');
+    assert(savedChamp.season.length >= 3, 'championship keeps its full calendar');
     const savedPlayer = savedChamp.drivers.find((d) => d.isPlayer);
-    assert(savedPlayer && savedPlayer.points >= 1, 'player championship points are saved');
+    assert(savedPlayer && savedPlayer.points === awardedPoints, `player championship points are saved (got ${savedPlayer && savedPlayer.points}, expected ${awardedPoints})`);
     await shot('19-championship-standings');
     ok('championship standings, round and saved points update after the race');
     await click('[data-act="back"]');
@@ -585,28 +674,31 @@ async function main() {
   console.log(`\nBrowser smoke test passed: ${passed} checks. Screenshots: ${SHOTS}`);
 }
 
-try {
-  await main();
-} catch (err) {
-  console.error(`\nBrowser smoke test FAILED: ${err.message}`);
+async function cleanup() {
   if (driver) {
+    const d = driver;
+    driver = null;
     try {
-      await mkdir(SHOTS, { recursive: true });
-      await shot('failure');
-      const errors = await js(`return window.__smokeErrors || []`);
-      if (errors.length) console.error('Page errors:', errors.join('\n'));
+      await d.quit();
     } catch {
       /* ignore cleanup errors */
     }
   }
+  await stopServer();
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    cleanup().finally(() => process.exit(1));
+  });
+}
+
+try {
+  await main();
+} catch (err) {
+  console.error(`\nBrowser smoke test FAILED: ${err.message}`);
+  await writeFailureDiagnostics(err);
   process.exitCode = 1;
 } finally {
-  if (driver) {
-    try {
-      await driver.quit();
-    } catch {
-      /* ignore */
-    }
-  }
-  if (server) server.kill('SIGTERM');
+  await cleanup();
 }

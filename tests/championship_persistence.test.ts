@@ -33,6 +33,7 @@ import {
   loadBests,
   loadControllerSettings,
   loadGhost,
+  loadGhosts,
   loadGraphics,
   loadKeybinds,
   loadLivery,
@@ -41,7 +42,9 @@ import {
   loadSettings,
   migrateLegacyRecords,
   saveBest,
+  saveBests,
   saveGhost,
+  saveGhosts,
   saveSavedTracks,
   setStorageErrorHandler,
   STORAGE_KEYS,
@@ -67,20 +70,59 @@ function customDef(name = 'Test Circuit', id = 'custom-test'): TrackDef {
 
 describe('championship identity and scoring', () => {
   it('builds an accurate, duplicate-free default calendar', () => {
-    const calendar = defaultCalendar([customDef('A'), customDef('B', 'custom-test')]);
-    expect(calendar.length).toBeGreaterThanOrEqual(PRESETS.length);
+    const customA = customDef('A', 'custom-a');
+    const customB = customDef('B', 'custom-b');
+    const calendar = defaultCalendar([customA, customB]);
+    expect(calendar.map((t) => t.id)).toEqual([
+      ...PRESETS.map((p) => p.id),
+      'custom-a',
+      'custom-b',
+    ]);
+    expect(calendar).toHaveLength(PRESETS.length + 2);
+    expect(calendar.every((t, i) => i < PRESETS.length ? t.builtin === true : !t.builtin)).toBe(true);
     expect(new Set(calendar.map((t) => t.id)).size).toBe(calendar.length);
+
+    // no customs: the calendar is exactly the built-in circuits in preset order
     const season = createSeason([], playerLivery);
-    expect(season.season.length).toBe(season.season.length);
-    expect(new Set(season.season.map((t) => t.id)).size).toBe(season.season.length);
+    expect(season.season.map((t) => t.id)).toEqual(PRESETS.map((p) => p.id));
+    expect(season.season).toHaveLength(PRESETS.length);
+
+    // duplicates are dropped and extra customs are capped at four
+    const many = [1, 2, 3, 4, 5, 6].map((i) => customDef(`Custom ${i}`, `custom-${i}`));
+    const limited = defaultCalendar([...many, customA, PRESETS[0]]);
+    expect(limited.map((t) => t.id)).toEqual([
+      ...PRESETS.map((p) => p.id),
+      'custom-1',
+      'custom-2',
+      'custom-3',
+      'custom-4',
+    ]);
+    expect(new Set(limited.map((t) => t.id)).size).toBe(limited.length);
   });
 
   it('supports custom calendar selection and ordering', () => {
     const c1 = customDef('Mine', 'custom-mine');
+    const c2 = customDef('Other', 'custom-other');
     const calendar = [c1, PRESETS[1], PRESETS[0]];
     const season = createSeason([c1], playerLivery, calendar);
     expect(season.season.map((t) => t.id)).toEqual(['custom-mine', 'builtin-dune', 'builtin-harbor']);
     expect(season.season.length).toBe(3);
+    expect(new Set(season.season.map((t) => t.id)).size).toBe(3);
+
+    // an empty or missing selection gets the safe built-in fallback calendar
+    expect(createSeason([], playerLivery, []).season.map((t) => t.id)).toEqual(
+      PRESETS.map((p) => p.id),
+    );
+    expect(createSeason([c1, c2], playerLivery, [c2]).season.map((t) => t.id)).toEqual([
+      'custom-other',
+    ]);
+    // repeated circuits keep their first position once
+    const deduped = createSeason([], playerLivery, [PRESETS[1], c1, PRESETS[1], PRESETS[0], c1]);
+    expect(deduped.season.map((t) => t.id)).toEqual([
+      'builtin-dune',
+      'custom-mine',
+      'builtin-harbor',
+    ]);
   });
 
   it('keeps player identity stable across display-name and team changes', () => {
@@ -284,12 +326,95 @@ describe('track records and ghost persistence', () => {
 
   it('does not migrate an ambiguous duplicate custom name', () => {
     saveBest('Duplicate Name', 70000);
+    saveBest('duplicate-name', 71000);
     const a = trackDefToSaved(customDef('Duplicate Name', 'custom-a'));
     const b = trackDefToSaved(customDef('Duplicate Name', 'custom-b'));
-    migrateLegacyRecords([a, b]);
+    const result = migrateLegacyRecords([a, b]);
+    expect(result).toEqual({ bestsMigrated: 0, ghostsMigrated: 0 });
     expect(loadBest('custom-a')).toBeNull();
     expect(loadBest('custom-b')).toBeNull();
     expect(loadBest('Duplicate Name')).toBe(70000);
+    expect(loadBest('duplicate-name')).toBe(71000);
+  });
+
+  it('does not migrate names whose slug collides between custom tracks', () => {
+    saveBest('night-loop', 70000);
+    const a = trackDefToSaved(customDef('Night Loop', 'custom-night-a'));
+    const b = trackDefToSaved(customDef('Night-Loop', 'custom-night-b'));
+    migrateLegacyRecords([a, b]);
+    expect(loadBest('custom-night-a')).toBeNull();
+    expect(loadBest('custom-night-b')).toBeNull();
+    expect(loadBest('night-loop')).toBe(70000);
+  });
+
+  it('gives built-in aliases priority over a custom track with the same name', () => {
+    const custom = trackDefToSaved(customDef('Harbor Point', 'custom-harbor'));
+    saveBest('Harbor Point', 70000);
+    saveBest('harbor-point', 69000);
+    saveGhost('Harbor Point', [{ t: 0, x: 1, y: 0, z: 1, yaw: 0 }]);
+    const result = migrateLegacyRecords([custom]);
+    expect(result.bestsMigrated).toBe(2);
+    expect(loadBest('builtin-harbor')).toBe(69000);
+    expect(loadBest('custom-harbor')).toBeNull();
+    expect(loadGhost('builtin-harbor')).toHaveLength(1);
+    expect(loadGhost('custom-harbor')).toBeNull();
+    const bests = loadBests();
+    expect(bests['Harbor Point']).toBeUndefined();
+    expect(bests['harbor-point']).toBeUndefined();
+  });
+
+  it('keeps the best existing lap and the existing ghost when targets already exist', () => {
+    // existing target is faster: it must not be replaced by a slower migrated lap
+    saveBest('builtin-harbor', 60000);
+    saveBest('Harbor Point', 70000);
+    // existing target is slower: merging keeps the faster lap
+    saveBest('builtin-dune', 80000);
+    saveBest('Dune Ridge', 75000);
+    const existingGhost = [{ t: 0, x: 2, y: 0, z: 2, yaw: 0 }];
+    const legacyGhost = [{ t: 0, x: 3, y: 0, z: 3, yaw: 0 }];
+    saveGhost('builtin-harbor', existingGhost);
+    saveGhost('Harbor Point', legacyGhost);
+    migrateLegacyRecords([]);
+    expect(loadBest('builtin-harbor')).toBe(60000);
+    expect(loadBest('builtin-dune')).toBe(75000);
+    expect(loadGhost('builtin-harbor')).toEqual(existingGhost);
+    expect(loadBests()['Harbor Point']).toBeUndefined();
+    expect(loadBests()['Dune Ridge']).toBeUndefined();
+  });
+
+  it('never overwrites an existing custom track record with a migrated one', () => {
+    saveBest('custom-old', 65000);
+    saveBest('My Old Track', 70000);
+    saveGhost('custom-old', [{ t: 0, x: 4, y: 0, z: 4, yaw: 0 }]);
+    saveGhost('My Old Track', [{ t: 0, x: 5, y: 0, z: 5, yaw: 0 }]);
+    const custom = trackDefToSaved(customDef('My Old Track', 'custom-old'));
+    migrateLegacyRecords([custom]);
+    expect(loadBest('custom-old')).toBe(65000);
+    expect(loadGhost('custom-old')).toEqual([{ t: 0, x: 4, y: 0, z: 4, yaw: 0 }]);
+  });
+
+  it('is idempotent on a second migration run', () => {
+    const custom = trackDefToSaved(customDef('My Old Track', 'custom-old'));
+    saveBest('Harbor Point', 70000);
+    saveBest('My Old Track', 60000);
+    saveGhost('My Old Track', [{ t: 0, x: 0, y: 0, z: 0, yaw: 0 }]);
+    const first = migrateLegacyRecords([custom]);
+    expect(first).toEqual({ bestsMigrated: 2, ghostsMigrated: 1 });
+    const bestsAfterFirst = loadBests();
+    const ghostsAfterFirst = loadGhosts();
+    const second = migrateLegacyRecords([custom]);
+    expect(second).toEqual({ bestsMigrated: 0, ghostsMigrated: 0 });
+    expect(loadBests()).toEqual(bestsAfterFirst);
+    expect(loadGhosts()).toEqual(ghostsAfterFirst);
+  });
+
+  it('leaves valid records with real circuit ids untouched', () => {
+    saveBests({ 'custom-keep': 55000 });
+    saveGhosts({ 'custom-keep': [{ t: 0, x: 6, y: 0, z: 6, yaw: 0 }] });
+    const result = migrateLegacyRecords([trackDefToSaved(customDef('Other', 'custom-keep'))]);
+    expect(result).toEqual({ bestsMigrated: 0, ghostsMigrated: 0 });
+    expect(loadBest('custom-keep')).toBe(55000);
+    expect(loadGhost('custom-keep')).toHaveLength(1);
   });
 });
 

@@ -406,23 +406,27 @@ export function migrateLegacyRecords(tracks: SavedTrack[]): {
   bestsMigrated: number;
   ghostsMigrated: number;
 } {
-  const byAlias = new Map<string, string>();
+  // Built-in names and slugs always win. A custom track can never replace a
+  // built-in alias, even when it uses the same display name.
+  const builtinAliases = new Map<string, string>();
   for (const p of PRESETS) {
-    byAlias.set(p.name.toLowerCase(), p.id);
-    byAlias.set(slug(p.name), p.id);
+    builtinAliases.set(p.name.toLowerCase(), p.id);
+    builtinAliases.set(slug(p.name), p.id);
   }
-  // only migrate a custom name when exactly one circuit owns that name
-  const customNames = new Map<string, string[]>();
+  // Collect every alias each custom track claims (name and slug). An alias
+  // claimed by more than one custom track is ambiguous and is not migrated.
+  const customAliases = new Map<string, Set<string>>();
   for (const t of tracks) {
-    const list = customNames.get(t.name.toLowerCase()) ?? [];
-    list.push(t.id);
-    customNames.set(t.name.toLowerCase(), list);
-  }
-  for (const [name, ids] of customNames) {
-    if (ids.length === 1) {
-      byAlias.set(name, ids[0]);
-      byAlias.set(slug(name), ids[0]);
+    for (const key of new Set([t.name.toLowerCase(), slug(t.name)])) {
+      if (builtinAliases.has(key)) continue;
+      const owners = customAliases.get(key) ?? new Set<string>();
+      owners.add(t.id);
+      customAliases.set(key, owners);
     }
+  }
+  const byAlias = new Map<string, string>(builtinAliases);
+  for (const [key, owners] of customAliases) {
+    if (owners.size === 1) byAlias.set(key, owners.values().next().value as string);
   }
   const resolve = (key: string): string | null => {
     if (PRESETS.some((p) => p.id === key) || tracks.some((t) => t.id === key)) return null;
