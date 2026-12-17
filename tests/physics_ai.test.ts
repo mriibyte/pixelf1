@@ -6,6 +6,7 @@ import { CarPhysics } from '../src/car/physics';
 import { makeSurfaceResolver } from '../src/car/surface';
 import { ovalPoints, simulate, trafficInputs, useSeed } from './helpers';
 import { makePath } from './helpers';
+import { gridSlots } from '../src/track/grid';
 
 describe('physics stability and NaN prevention', () => {
   it('keeps finite state and makes progress on every built-in circuit', () => {
@@ -161,5 +162,22 @@ describe('collision impulses', () => {
     car.vel.set(0, 0, 80);
     car.limitSpeed(22.2);
     expect(Math.hypot(car.vel.x, car.vel.z)).toBeLessThanOrEqual(22.21);
+  });
+});
+
+describe('starting grid slots', () => {
+  it('staggers every slot so no two cars share a grid position', () => {
+    for (const def of PRESETS) {
+      const path = makePath(def);
+      const slots = gridSlots(path, 10);
+      expect(slots).toHaveLength(10);
+      const indices = slots.map((s) => s.index);
+      expect(new Set(indices).size).toBe(10);
+      // pole is furthest round the lap towards the line; the last car is furthest back
+      expect(indices[0]).toBeGreaterThan(indices[9]);
+      for (let i = 1; i < slots.length; i++) {
+        expect(indices[i - 1]).toBeGreaterThan(indices[i]);
+      }
+    }
   });
 });

@@ -15,12 +15,15 @@ import { fileURLToPath } from 'node:url';
 import { Builder, By, Key, until } from 'selenium-webdriver';
 import firefox from 'selenium-webdriver/firefox.js';
 import { download as downloadGeckodriver } from 'geckodriver';
+import { autopilot } from './autopilot.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SMOKE_PORT || 4174);
 const BASE = `http://127.0.0.1:${PORT}/`;
 const SHOTS = process.env.SMOKE_SHOTS || '/tmp/apex-smoke';
 const HEADLESS = process.env.SMOKE_HEADLESS !== '0';
+/** --lap adds two full autopilot laps: qualifying and a championship race. */
+const FULL = process.argv.includes('--lap');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let driver;
@@ -130,6 +133,32 @@ async function shot(name) {
 async function press(key) {
   await driver.actions().sendKeys(key).perform();
   await sleep(250);
+}
+
+/** Let the in-page autopilot drive until a finish card or results screen comes up. */
+async function driveLap(timeoutMs = 210000) {
+  await driver.executeScript(autopilot);
+  const start = Date.now();
+  let kind = null;
+  while (Date.now() - start < timeoutMs) {
+    if ((await driver.findElements(By.css('.results-panel'))).length) {
+      kind = 'results';
+      break;
+    }
+    if ((await driver.findElements(By.css('.finish-card'))).length) {
+      kind = 'finish';
+      break;
+    }
+    await sleep(1000);
+  }
+  await driver.executeScript('window.__autoStop && window.__autoStop()');
+  if (!kind) {
+    const state = await driver.executeScript('return window.__autoState || null');
+    throw new Error(
+      `Autopilot lap timed out after ${Math.round((Date.now() - start) / 1000)}s: ${JSON.stringify(state)}`,
+    );
+  }
+  return kind;
 }
 
 async function watchErrors() {
@@ -451,6 +480,101 @@ async function main() {
   await exists('.home-panel');
   await shot('14-recovered');
   ok('corrupt saved data is repaired and the app reloads to a working home screen');
+
+  if (FULL) {
+    // ------------------------------------------ qualifying full lap and grid
+    await click('[data-act="qualify"]');
+    await exists('.track-grid');
+    await click('[data-pick]');
+    await exists('.setup-panel');
+    await setRange('[data-range="laps"]', 1);
+    await click('[data-act="start"]');
+    await exists('.briefing-panel');
+    await click('[data-act="go"]');
+    await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'qualifying HUD');
+    await sleep(5400);
+    await driveLap();
+    await exists('.results-panel');
+    await textIncludes('.results-panel .screen-head h2', 'QUALIFYING RESULT');
+    await textIncludes('.results-panel .mode-tag', 'QUALIFYING');
+    const qRows = await js(`return document.querySelectorAll('.results-panel .standings tbody tr').length`);
+    assert(qRows === 10, `qualifying result lists all 10 drivers (got ${qRows})`);
+    const qPos = Number((await text('.results-panel .hero-pos')).replace(/[^0-9]/g, ''));
+    assert(qPos >= 1 && qPos <= 10, `qualifying shows player position (got ${qPos})`);
+    const playerRow = await js(`
+      const rows = Array.from(document.querySelectorAll('.results-panel .standings tbody tr'));
+      return rows.find((r) => r.innerText.includes('YOU'))?.innerText || '';
+    `);
+    assert(playerRow.length > 0, 'qualifying table includes the player row');
+    await shot('16-qualifying-result');
+    ok(`qualifying lap completes, sets P${qPos} and shows a 10-driver classification`);
+
+    assert((await text('[data-act="continue"]')).includes('START RACE'), 'qualifying offers START RACE');
+    await click('[data-act="continue"]');
+    await exists('.briefing-panel');
+    await textIncludes('.briefing-panel .mode-tag', 'QUICK RACE');
+    await click('[data-act="go"]');
+    await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'grid race HUD');
+    await sleep(500);
+    await textIncludes('#h-mode', 'QUICK RACE');
+    const racePos = await text('#h-pos');
+    assert(racePos === `P${qPos}`, `race grid follows qualifying (quali P${qPos}, race ${racePos})`);
+    await shot('17-grid-race');
+    ok(`START RACE uses the qualifying grid (player starts ${racePos})`);
+    await press(Key.ESCAPE);
+    await exists('.pause-panel');
+    await click('[data-act="quit"]');
+    await exists('.home-panel');
+
+    // --------------------------------------- championship full lap and points
+    await click('[data-act="champ"]');
+    await exists('.season-builder');
+    await click('[data-act="confirm"]');
+    await exists('.champ-panel');
+    await click('[data-act="start"]');
+    await exists('.setup-panel');
+    await textIncludes('.setup-panel .mode-tag', 'CHAMPIONSHIP');
+    await setRange('[data-range="laps"]', 1);
+    await click('[data-act="start"]');
+    await exists('.briefing-panel');
+    await click('[data-act="go"]');
+    await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'championship HUD');
+    await sleep(5400);
+    const cDone = await driveLap();
+    if (cDone === 'finish') {
+      await textIncludes('.finish-card', 'CHEQUERED FLAG');
+      await click('[data-act="results"]');
+      await sleep(300);
+      const confirmVisible = await js(`
+        const el = document.querySelector('#finish-confirm');
+        return !!el && !el.classList.contains('hidden');
+      `);
+      if (confirmVisible) await click('[data-act="confirm-early"]');
+    }
+    await exists('.results-panel');
+    await textIncludes('.results-panel .screen-head h2', 'RACE RESULT');
+    await textIncludes('.results-panel .mode-tag', 'CHAMPIONSHIP');
+    await textIncludes('.results-panel .mode-tag', 'FINAL CLASSIFICATION');
+    const champRow = await js(`
+      const rows = Array.from(document.querySelectorAll('.results-panel .standings tbody tr'));
+      return rows.find((r) => r.innerText.includes('YOU'))?.innerText || '';
+    `);
+    assert(/\+\d+/.test(champRow), `championship result awards points (got "${champRow}")`);
+    await shot('18-championship-result');
+    ok('championship race finishes and the result shows awarded points');
+
+    await click('[data-act="continue"]');
+    await exists('.champ-panel');
+    await textIncludes('.champ-panel .mode-tag', 'ROUND 2');
+    const savedChamp = await js(`return JSON.parse(localStorage.getItem('apexf1.champ.v1') || 'null')`);
+    assert(savedChamp && savedChamp.round === 1, 'championship advances to round 2');
+    const savedPlayer = savedChamp.drivers.find((d) => d.isPlayer);
+    assert(savedPlayer && savedPlayer.points >= 1, 'player championship points are saved');
+    await shot('19-championship-standings');
+    ok('championship standings, round and saved points update after the race');
+    await click('[data-act="back"]');
+    await exists('.home-panel');
+  }
 
   // ------------------------------------------------------------ final check
   const errors = await js(`return window.__smokeErrors || []`);
