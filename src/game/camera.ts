@@ -15,7 +15,7 @@ export class CameraRig {
   }
 
   cycle(): number {
-    this.mode = (this.mode + 1) % 3;
+    this.mode = (this.mode + 1) % 4;
     return this.mode;
   }
 
@@ -72,7 +72,7 @@ export class CameraRig {
       lookZ = pos.z + fz * 30;
       targetFov = 78;
       rate = 22;
-    } else {
+    } else if (this.mode === 2) {
       const back = 16 + speed * 0.05;
       desiredX = pos.x - fx * back;
       desiredY = pos.y + 8.2;
@@ -82,6 +82,17 @@ export class CameraRig {
       lookZ = pos.z + fz * 4;
       targetFov = 64 + Math.min(8, speed * 0.1);
       rate = 4.2;
+    } else {
+      // broadcast TV camera: high and wide, slowly following the car
+      const back = 10 + speed * 0.03;
+      desiredX = pos.x - fx * back;
+      desiredY = pos.y + 26;
+      desiredZ = pos.z - fz * back;
+      lookX = pos.x + fx * 10;
+      lookY = pos.y + 0.5;
+      lookZ = pos.z + fz * 10;
+      targetFov = 52;
+      rate = 4;
     }
 
     if (!this.init) {

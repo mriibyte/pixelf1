@@ -25,6 +25,9 @@ import { CameraRig } from './camera';
 import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
 import { ROSTER } from './roster';
 import { RaceControl } from './raceControl';
+import { gridAssignment, isFinishComplete, lapAdvance, orderGrid, stepTrackLimits } from './rules';
+import { qualifyingClassification } from './qualifying';
+import { driverKey, PLAYER_KEY } from './championship';
 import type { Input } from '../core/input';
 import type { HudState, TimingRow } from '../ui/hud';
 import { formatTime } from '../core/format';
@@ -63,6 +66,16 @@ interface Car {
   startDelay: number;
   lapTrace: GhostFrame[];
   traceClock: number;
+  /** completed lap times, in seconds */
+  lapTimes: number[];
+  /** personal best / worst sector split for each sector */
+  sectorBest: Array<number | null>;
+  sectorWorst: Array<number | null>;
+  /** grid position at the start of the race */
+  gridPosition: number;
+  pitHistory: PitStopRecord[];
+  stints: TyreStint[];
+  penaltyLog: PenaltyRecord[];
   tyre: TyreCompound;
   nextTyre: TyreCompound;
   tyreWear: number;
@@ -106,6 +119,25 @@ interface Car {
   lastPlace: number;
 }
 
+export interface PitStopRecord {
+  lap: number;
+  from: TyreCompound;
+  to: TyreCompound;
+  serviceTime: number;
+  raceTime: number;
+}
+
+export interface TyreStint {
+  tyre: TyreCompound;
+  fromLap: number;
+  toLap: number | null;
+}
+
+export interface PenaltyRecord {
+  reason: string;
+  seconds: number;
+}
+
 export interface RaceStanding {
   name: string;
   team: string;
@@ -122,6 +154,17 @@ export interface RaceStanding {
   penalty: number;
   /** retired cars are classified last and shown as DNF */
   retired: boolean;
+  /** true when the car was classified outside the race (DNF / disqualified) */
+  disqualified?: boolean;
+  /** post-race statistics */
+  lapTimes: number[];
+  bestSectors: Array<number | null>;
+  worstSectors: Array<number | null>;
+  gridPosition: number;
+  positionsGained: number;
+  pitStops: PitStopRecord[];
+  stints: Array<{ tyre: TyreCompound; fromLap: number; toLap: number }>;
+  penalties: PenaltyRecord[];
 }
 
 export interface RaceResult {
@@ -134,6 +177,10 @@ export interface RaceResult {
   bestLap: number | null;
   fastestLap: { name: string; time: number } | null;
   playerFinished: boolean;
+  /** true while positions are estimated because cars are still running */
+  provisional: boolean;
+  /** true when the player chose to end the race with cars still running */
+  earlyFinalized: boolean;
 }
 
 export interface RaceOptions {
@@ -146,6 +193,8 @@ export interface RaceOptions {
   ghostTimeMs: number | null;
   penalties?: boolean;
   collisions?: boolean;
+  /** optional grid order from a qualifying session (driver keys, pole first) */
+  gridOrder?: string[] | null;
   /** fired two seconds after the player takes the flag (or retires) */
   onPlayerFinished: (result: RaceResult) => void;
 }
@@ -168,6 +217,7 @@ export class Race {
   readonly path: TrackPath;
   readonly circuit: BuiltCircuit;
   readonly theme: ThemeConfig;
+  readonly trackId: string;
   readonly trackName: string;
   readonly mode: GameMode;
   readonly difficulty: Difficulty;
@@ -202,6 +252,7 @@ export class Race {
   private briefing = true;
   private showTiming = true;
   private timing: TimingRow[] = [];
+  private sessionSectorBest: Array<number | null> = [null, null, null];
   private timingClock = 0;
   private historyClock = 0;
   private penaltiesEnabled = true;
@@ -228,6 +279,7 @@ export class Race {
   private queueHeld = new Map<number, number>();
 
   constructor(opts: RaceOptions) {
+    this.trackId = opts.trackDef.id;
     this.trackName = opts.trackDef.name;
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
@@ -268,7 +320,28 @@ export class Race {
 
     // ---- cars ----------------------------------------------------------
     const slots = gridSlots(this.path, 10);
-    const playerSlot = slots[opts.mode === 'time' ? 0 : 9];
+    const solo = opts.mode === 'time' || opts.mode === 'qualifying';
+    let playerSlotIndex = 0;
+    let playerGrid = 1;
+    let aiSlots: Array<{ slot: number; grid: number }> = [];
+    if (!solo && opts.gridOrder && opts.gridOrder.length) {
+      // a qualifying session sets the grid: pole first, everyone else behind
+      const keys = [PLAYER_KEY, ...ROSTER.map((r) => driverKey(r.name, r.team))];
+      const ordered = orderGrid(keys, opts.gridOrder);
+      const slotOf = new Map(ordered.map((key, i) => [key, i]));
+      playerSlotIndex = slotOf.get(PLAYER_KEY) ?? 0;
+      playerGrid = playerSlotIndex + 1;
+      aiSlots = ROSTER.map((r, i) => {
+        const slot = slotOf.get(driverKey(r.name, r.team)) ?? i;
+        return { slot, grid: slot + 1 };
+      });
+    } else {
+      const grid = gridAssignment(solo ? 1 : opts.settings.grid ?? 10, solo);
+      playerSlotIndex = grid.playerSlot;
+      playerGrid = grid.playerGrid;
+      aiSlots = grid.aiSlots;
+    }
+    const playerSlot = slots[playerSlotIndex];
     this.player = this.makeCar({
       isPlayer: true,
       name: opts.livery.driverName.toUpperCase() || 'YOU',
@@ -283,13 +356,15 @@ export class Race {
       pitLap: Infinity,
       pitBox: this.circuit.pitLane.boxIndex,
       pitSlot: 0,
+      gridPosition: playerGrid,
     });
     this.cars.push(this.player);
 
-    if (opts.mode !== 'time') {
+    if (!solo) {
       ROSTER.forEach((entry, i) => {
         const baseSkill = aiSkill(opts.difficulty);
         const skill = Math.min(1.05, baseSkill * (0.93 + ((i * 13) % 9) * 0.018));
+        const aiGrid = aiSlots[i] ?? { slot: i, grid: i + 1 };
         this.cars.push(
           this.makeCar({
             isPlayer: false,
@@ -302,7 +377,7 @@ export class Race {
             maxSpeed: aiMaxSpeed(opts.difficulty) * (0.975 + ((i * 7) % 10) * 0.0045),
             power: 30,
             skill,
-            slot: slots[i],
+            slot: slots[aiGrid.slot],
             // the field runs the rain tyre when it is wet
             tyre: this.theme.wet ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
             // No fixed stop lap: the team reacts to the tyres. Soft runners
@@ -312,6 +387,7 @@ export class Race {
             // the player takes bay 0, the teams follow in grid order
             pitBox: pitBay(this.circuit.pitLane, i + 1, this.path.count),
             pitSlot: i + 1,
+            gridPosition: aiGrid.grid,
           }),
         );
       });
@@ -410,11 +486,21 @@ export class Race {
     };
   }
 
-  /** Final classification. Also ends the simulation. */
-  takeResult(): RaceResult {
+  /**
+   * Final classification. Also ends the simulation. When the race is ended
+   * before the field has finished, every car still running is classified as
+   * a DNF (no championship points) unless the caller waits for the field.
+   */
+  takeResult(finalizeEarly = false): RaceResult {
     this.resultSent = true;
     this.spectating = false;
-    return this.buildResult(true);
+    const hadRunning = this.cars.some((c) => !c.finished && !c.retired);
+    if (finalizeEarly) {
+      for (const c of this.cars) {
+        if (!c.finished && !c.retired) c.retired = true;
+      }
+    }
+    return this.buildResult(true, finalizeEarly && hadRunning);
   }
 
   /**
@@ -477,6 +563,7 @@ export class Race {
     pitLap: number;
     pitBox: number;
     pitSlot: number;
+    gridPosition: number;
   }): Car {
     const visual = createCarVisual(o.livery);
     visual.group.position.set(o.slot.pos.x, o.slot.pos.y, o.slot.pos.z);
@@ -520,6 +607,13 @@ export class Race {
       visZ: o.slot.pos.z,
       lapTrace: [],
       traceClock: 0,
+      lapTimes: [],
+      sectorBest: [null, null, null],
+      sectorWorst: [null, null, null],
+      gridPosition: o.gridPosition,
+      pitHistory: [],
+      stints: [{ tyre: o.tyre, fromLap: 1, toLap: null }],
+      penaltyLog: [],
       tyre: o.tyre,
       nextTyre: this.theme.wet ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
       pitBox: o.pitBox,
@@ -1051,8 +1145,17 @@ export class Race {
     const toEntry =
       ((pit.entry - p.index) % count + count) % count;
     const metres = toEntry * this.path.spacing;
-    if (metres > 150) return '';
-    return `PIT ENTRY IN ${Math.round(metres)} M · KEEP RIGHT`;
+    const worn = p.tyreWear > 0.72;
+    if (metres > 150) {
+      // tyres are going off: remind the player how to call for a stop
+      if (worn && !p.pitExit && this.totalLaps > 1) {
+        return `PIT WINDOW OPEN · TYRES ${Math.round(p.tyreWear * 100)}% WORN · 1-5 SELECTS TYRE`;
+      }
+      return '';
+    }
+    return worn
+      ? `PIT ENTRY IN ${Math.round(metres)} M · KEEP RIGHT · PIT WINDOW OPEN`
+      : `PIT ENTRY IN ${Math.round(metres)} M · KEEP RIGHT`;
   }
 
   private applyPitLimit(car: Car, surface: SurfaceInfo): void {
@@ -1112,9 +1215,16 @@ export class Race {
     car.phys.halt();
     car.pitService = Math.max(0, car.pitService - dt);
     if (car.pitService > 0) return;
-    car.tyre = car.nextTyre;
+    const from = car.tyre;
+    const to = car.nextTyre;
+    const lap = Math.min(this.totalLaps, Math.max(1, car.crossings));
+    car.tyre = to;
     car.tyreWear = 0;
     car.stops++;
+    car.pitHistory.push({ lap, from, to, serviceTime: PIT_SERVICE_TIME, raceTime: this.time });
+    const current = car.stints[car.stints.length - 1];
+    if (current) current.toLap = lap;
+    car.stints.push({ tyre: to, fromLap: lap, toLap: null });
     car.pitExit = true;
     car.pitPhase = 'out';
     if (car.isPlayer) getAudio().pitDone();
@@ -1243,31 +1353,23 @@ export class Race {
    * gained a place it did not hold when it went off.
    */
   private applyTrackLimits(car: Car, dt: number): void {
-    if (!this.penaltiesEnabled || this.phase !== 'racing') {
-      car.offTimer = 0;
-      car.offProgress = null;
-      return;
+    const penalised = stepTrackLimits(
+      car,
+      this.penaltiesEnabled,
+      this.phase === 'racing',
+      car.offTrack,
+      car.phys.speed,
+      car.progress,
+      car.position,
+      dt,
+    );
+    if (penalised) {
+      car.penalty += 5;
+      car.penaltyLog.push({ reason: 'TRACK LIMITS · GAINED ADVANTAGE', seconds: 5 });
+      car.limitsCooldown = 3;
+      this.message = `${car.name} · 5s PENALTY · GAINED ADVANTAGE`;
+      this.messageTimer = 4;
     }
-    car.limitsCooldown = Math.max(0, car.limitsCooldown - dt);
-    if (car.offTrack && car.phys.speed > 6) {
-      car.offTimer += dt;
-      if (!car.offProgress) {
-        car.offProgress = { progress: car.progress, place: car.position };
-      }
-      return;
-    }
-    if (car.offProgress && car.offTimer > 1.2) {
-      const gained = car.offProgress.place - car.position;
-      const kept = car.progress - car.offProgress.progress;
-      if (gained > 0 && kept > 0.0004 && car.limitsCooldown <= 0) {
-        car.penalty += 5;
-        car.limitsCooldown = 3;
-        this.message = `${car.name} · 5s PENALTY · GAINED ADVANTAGE`;
-        this.messageTimer = 4;
-      }
-    }
-    car.offTimer = 0;
-    car.offProgress = null;
   }
 
   // ------------------------------------------------------------ race control
@@ -1409,6 +1511,7 @@ export class Race {
     if (car.yellowTime > 1.6 && !car.yellowPenalised) {
       car.yellowPenalised = true;
       car.penalty += 5;
+      car.penaltyLog.push({ reason: 'YELLOW FLAG · SPEEDING', seconds: 5 });
       this.message = `${car.name} · 5s PENALTY · IGNORED YELLOW FLAG`;
       this.messageTimer = 4;
     }
@@ -1435,6 +1538,7 @@ export class Race {
       } else if (p.giveBack.timer <= 0) {
         p.giveBack = null;
         p.penalty += 5;
+        p.penaltyLog.push({ reason: 'OVERTAKING UNDER FLAG', seconds: 5 });
         this.message = `${p.name} · 5s PENALTY · OVERTAKING UNDER FLAG`;
         this.messageTimer = 4;
       }
@@ -1865,12 +1969,10 @@ export class Race {
     const N = this.path.count;
     const prev = car.index;
     const cur = newIndex;
-    const dp = (0 - prev + N) % N;
-    const dc = (cur - prev + N) % N;
+    const advance = lapAdvance(prev, cur, N);
     // signed distance moved this step, in laps: continuous through restarts
-    const signed = dc > N / 2 ? dc - N : dc;
-    car.progress += (signed * this.path.spacing) / this.path.length;
-    const crossedLine = dc > 0 && dc < N / 2 && dp > 0 && dp <= dc;
+    car.progress += (advance.signed * this.path.spacing) / this.path.length;
+    const crossedLine = advance.crossedLine;
 
     if (crossedLine) {
       if (car.restartPending) {
@@ -1882,11 +1984,14 @@ export class Race {
         if (car.crossings > 1) {
           const lapTime = this.time - car.lapStart;
           car.lastLap = lapTime;
+          car.lapTimes.push(lapTime);
           if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
+          const s3 = car.sectors[1] != null ? Math.max(0, lapTime - car.sectors[1]) : lapTime;
+          this.recordSector(car, 2, s3);
           if (car.isPlayer) this.onPlayerLap(lapTime, car);
         }
         car.lapStart = this.time;
-        if (car.crossings > this.totalLaps) {
+        if (isFinishComplete(car.crossings, this.totalLaps)) {
           car.finished = true;
           car.finishTime = this.time + car.penalty;
           if (car.isPlayer) {
@@ -1907,15 +2012,27 @@ export class Race {
     }
 
     for (let k = 0; k < 2; k++) {
-      const target = Math.floor(((k + 1) * N) / 3);
-      const bp = (target - prev + N) % N;
-      const bc = (cur - prev + N) % N;
-      const crossed = bc > 0 && bc < N / 2 && bp > 0 && bp <= bc;
-      if (crossed) car.sectors[k] = this.time - car.lapStart;
+      if (advance.crossedSectors[k]) {
+        const cumulative = this.time - car.lapStart;
+        const split = cumulative - (k > 0 ? car.sectors[k - 1] ?? 0 : 0);
+        car.sectors[k] = cumulative;
+        if (split > 0) this.recordSector(car, k, split);
+      }
     }
 
     car.index = cur;
     this.updatePositions();
+  }
+
+  /** Track personal and session best/worst sector splits. */
+  private recordSector(car: Car, k: number, split: number): void {
+    if (!Number.isFinite(split) || split <= 0) return;
+    const prevBest = car.sectorBest[k];
+    if (prevBest == null || split < prevBest) car.sectorBest[k] = split;
+    const prevWorst = car.sectorWorst[k];
+    if (prevWorst == null || split > prevWorst) car.sectorWorst[k] = split;
+    const session = this.sessionSectorBest[k];
+    if (session == null || split < session) this.sessionSectorBest[k] = split;
   }
 
   private onPlayerLap(lapTime: number, car: Car): void {
@@ -1923,7 +2040,7 @@ export class Race {
       const storedMs = this.ghostTimeMs;
       if (!storedMs || lapTime * 1000 < storedMs) {
         if (car.lapTrace.length > 8) {
-          saveGhost(this.trackName, car.lapTrace);
+          saveGhost(this.trackId, car.lapTrace);
           this.ghostTimeMs = lapTime * 1000;
           this.storedGhostFrames = car.lapTrace;
         }
@@ -2096,6 +2213,15 @@ export class Race {
       dirtyAir: v.phys.dirtyAir,
       wrongWay: v.wrongWay > 0.55,
       sectors: v.sectors,
+      sectorSplits: [0, 1, 2].map((i) => {
+        const cur = v.sectors[i];
+        if (cur == null) return null;
+        const prev = i > 0 ? v.sectors[i - 1] : 0;
+        if (prev == null) return null;
+        return Math.max(0, cur - prev);
+      }),
+      sectorBest: v.sectorBest.slice(),
+      sessionSectorBest: this.sessionSectorBest.slice(),
       tyre: TYRES[v.tyre],
       nextTyre: TYRES[v.nextTyre],
       timing: this.timing,
@@ -2143,11 +2269,67 @@ export class Race {
               ? best
                 ? `GHOST ${formatTime(best)}`
                 : 'NO GHOST YET'
-              : ''),
+              : this.mode === 'qualifying'
+                ? 'QUALIFYING · BEST LAP SETS THE GRID'
+                : ''),
     };
   }
 
-  private buildResult(final = true): RaceResult {
+  /** Qualifying classification: best lap against the simulated AI laps. */
+  private buildQualifyingResult(): RaceResult {
+    const p = this.player;
+    const rows = qualifyingClassification(
+      { name: p.name, team: p.team, number: p.number, bestLap: p.bestLap },
+      this.path.length,
+      this.difficulty,
+    );
+    const lapTimes = p.lapTimes.slice();
+    const standings: RaceStanding[] = rows.map((row, i) => ({
+      name: row.name,
+      team: row.team,
+      number: row.number,
+      isPlayer: row.isPlayer,
+      position: i + 1,
+      laps: row.isPlayer ? lapTimes.length : this.totalLaps,
+      bestLap: row.bestLap,
+      totalTime: row.bestLap,
+      finished: row.bestLap != null,
+      penalty: 0,
+      retired: false,
+      disqualified: false,
+      lapTimes: row.isPlayer ? lapTimes : [],
+      bestSectors: row.isPlayer ? p.sectorBest.slice() : [null, null, null],
+      worstSectors: row.isPlayer ? p.sectorWorst.slice() : [null, null, null],
+      gridPosition: i + 1,
+      positionsGained: 0,
+      pitStops: row.isPlayer ? p.pitHistory.map((x) => ({ ...x })) : [],
+      stints: row.isPlayer
+        ? p.stints.map((s) => ({
+            tyre: s.tyre,
+            fromLap: s.fromLap,
+            toLap: s.toLap ?? Math.max(1, lapTimes.length),
+          }))
+        : [],
+      penalties: row.isPlayer ? p.penaltyLog.map((x) => ({ ...x })) : [],
+    }));
+    const pole = rows[0]?.bestLap ?? null;
+    return {
+      trackId: this.trackId,
+      trackName: this.trackName,
+      mode: this.mode,
+      difficulty: this.difficulty,
+      laps: this.totalLaps,
+      standings,
+      bestLap: p.bestLap,
+      fastestLap: pole != null ? { name: rows[0].name, time: pole } : null,
+      playerFinished: p.bestLap != null,
+      provisional: false,
+      earlyFinalized: false,
+    };
+  }
+
+  private buildResult(final = true, earlyFinalized = false): RaceResult {
+    if (this.mode === 'qualifying') return this.buildQualifyingResult();
     // Final classification is based on penalty-adjusted elapsed time, not the
     // live on-track order. This matters when a time penalty drops a driver
     // behind another car, including cars that are still completing the race.
@@ -2190,6 +2372,19 @@ export class Race {
       finished: car.finished && !car.retired,
       penalty: car.penalty,
       retired: car.retired,
+      disqualified: false,
+      lapTimes: car.lapTimes.slice(),
+      bestSectors: car.sectorBest.slice(),
+      worstSectors: car.sectorWorst.slice(),
+      gridPosition: car.gridPosition,
+      positionsGained: car.gridPosition - (index + 1),
+      pitStops: car.pitHistory.map((p) => ({ ...p })),
+      stints: car.stints.map((s) => ({
+        tyre: s.tyre,
+        fromLap: s.fromLap,
+        toLap: s.toLap ?? Math.max(1, car.lapTimes.length),
+      })),
+      penalties: car.penaltyLog.map((p) => ({ ...p })),
     }));
     let fastest: { name: string; time: number } | null = null;
     for (const c of this.cars) {
@@ -2198,9 +2393,9 @@ export class Race {
       }
     }
     const p = this.player;
-    if (final && p.bestLap) saveBest(this.trackName, p.bestLap * 1000);
+    if (final && p.bestLap) saveBest(this.trackId, p.bestLap * 1000);
     return {
-      trackId: this.trackName.toLowerCase().replace(/\s+/g, '-'),
+      trackId: this.trackId,
       trackName: this.trackName,
       mode: this.mode,
       difficulty: this.difficulty,
@@ -2209,6 +2404,8 @@ export class Race {
       bestLap: p.bestLap,
       fastestLap: fastest,
       playerFinished: p.finished && !p.retired,
+      provisional: !final,
+      earlyFinalized,
     };
   }
 
@@ -2229,6 +2426,7 @@ export class Race {
     if (this.phase !== 'countdown') return;
     this.player.tyre = compound;
     this.player.tyreWear = 0;
+    if (this.player.stints.length) this.player.stints[0].tyre = compound;
   }
 
   /** Estimated total time for a car still running when the flag drops. */

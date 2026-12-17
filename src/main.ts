@@ -1,5 +1,7 @@
 import './style.css';
 import type {
+  AudioSettings,
+  ControllerSettings,
   Difficulty,
   GameMode,
   GraphicsSettings,
@@ -20,7 +22,14 @@ import { GarageScene } from './game/garage';
 import { Race, type RaceResult } from './game/race';
 import { PRESETS } from './track/presets';
 import {
+  effectiveSettings,
+  savedToTrackDef,
+  trackDefToSaved,
+} from './track/custom';
+import {
+  loadAudioSettings,
   loadBest,
+  loadControllerSettings,
   loadDifficulty,
   loadGhost,
   loadGraphics,
@@ -29,6 +38,8 @@ import {
   loadRaceRules,
   loadSavedTracks,
   loadSettings,
+  migrateLegacyRecords,
+  saveControllerSettings,
   saveDifficulty,
   saveGraphics,
   saveKeybinds,
@@ -36,19 +47,31 @@ import {
   saveRaceRules,
   saveSavedTracks,
   saveSettings,
+  setStorageErrorHandler,
+  validateSavedTrack,
 } from './core/storage';
 import {
   applyRaceResult,
   createSeason,
+  defaultCalendar,
+  driverKey,
   loadChampionship,
+  PLAYER_KEY,
   saveChampionship,
   sortedConstructors,
   sortedDrivers,
+  syncPlayerIdentity,
   type ChampionshipState,
 } from './game/championship';
 
 function modeLabel(mode: GameMode): string {
-  return mode === 'time' ? 'TIME TRIAL' : mode === 'championship' ? 'CHAMPIONSHIP' : 'QUICK RACE';
+  switch (mode) {
+    case 'time': return 'TIME TRIAL';
+    case 'championship': return 'CHAMPIONSHIP';
+    case 'practice': return 'PRACTICE';
+    case 'qualifying': return 'QUALIFYING';
+    default: return 'QUICK RACE';
+  }
 }
 
 class App {
@@ -64,12 +87,16 @@ class App {
   private raceRules: RaceRules;
   private difficulty: Difficulty;
   private keybinds: Keybinds;
+  private audioSettings: AudioSettings;
+  private controllerSettings: ControllerSettings;
   private controlsOpen = false;
   private savedTracks: SavedTrack[];
   private selectedTrack: TrackDef = PRESETS[0];
   private setupTrack: TrackDef = PRESETS[0];
   private setupMode: GameMode = 'quick';
   private champ: ChampionshipState | null = null;
+  /** round index this race will score for, or null for a non-scoring replay */
+  private raceChampRound: number | null = null;
   private paused = false;
   private resultsOpen = false;
   private briefingOpen = false;
@@ -77,6 +104,10 @@ class App {
   private finishOpen = false;
   private spectating = false;
   private liveClock = 0;
+  /** grid order left by the last qualifying session, reused on a race restart */
+  private lastGridOrder: string[] | null = null;
+  /** mode that follows a qualifying session (quick race or championship round) */
+  private qualiTargetMode: GameMode = 'quick';
   private last = performance.now();
 
   constructor() {
@@ -90,6 +121,10 @@ class App {
     this.applyCrt();
     this.ui = new UI(uiRoot);
     this.hud = new Hud(hudRoot);
+    setStorageErrorHandler((msg) => {
+      if (this.race) this.hud.toast(msg);
+      else this.ui.toast(msg);
+    });
     this.input.attach();
 
     this.livery = loadLivery();
@@ -97,12 +132,26 @@ class App {
     this.raceRules = loadRaceRules();
     this.difficulty = loadDifficulty();
     this.keybinds = loadKeybinds();
+    this.audioSettings = loadAudioSettings();
+    this.controllerSettings = loadControllerSettings();
     this.input.setKeybinds(this.keybinds);
+    this.input.setControllerSettings(this.controllerSettings);
     this.hud.setControls(this.keybinds);
     this.savedTracks = loadSavedTracks();
+    migrateLegacyRecords(this.savedTracks);
     this.champ = loadChampionship();
+    if (this.champ) {
+      const synced = syncPlayerIdentity(this.champ, this.livery);
+      if (synced !== this.champ) {
+        this.champ = synced;
+        saveChampionship(this.champ);
+      }
+    }
     this.garage = new GarageScene(this.livery);
+    this.garage.attachControls(canvas, () => !this.race);
+    this.setupTouchControls(hudRoot);
     this.updateAspect();
+    document.documentElement.dataset.res = this.graphics.res;
 
     window.addEventListener('resize', () => {
       this.renderer.resize();
@@ -126,8 +175,12 @@ class App {
       else this.ui.toast(msg);
     }
     if (this.input.consume('Escape') && !this.controlsOpen) {
-      if (this.finishOpen || this.spectating) this.endRace();
-      else this.togglePause();
+      if (this.finishOpen || this.spectating) {
+        if (this.race && this.race.fieldDone) this.endRace(false);
+        else {
+          if (this.race) this.hud.toast('FIELD STILL RUNNING · USE RESULTS TO CONFIRM EARLY FINALIZE');
+        }
+      } else this.togglePause();
     }
 
     if (this.race) {
@@ -159,6 +212,8 @@ class App {
     this.disposeRace();
     this.ui.settings({
       graphics: this.graphics,
+      audio: this.audioSettings,
+      controller: this.controllerSettings,
       onChange: (g) => {
         const resChanged = g.res !== this.graphics.res;
         this.graphics = g;
@@ -175,13 +230,64 @@ class App {
         saveGraphics(this.graphics);
         this.race?.setSteerSensitivity(value);
       },
+      onAudio: (patch) => {
+        this.audioSettings = { ...this.audioSettings, ...patch };
+        getAudio().setVolumes(patch);
+      },
+      onController: (c) => {
+        this.controllerSettings = { ...c };
+        this.input.setControllerSettings(c);
+        saveControllerSettings(c);
+      },
       onBack: () => this.showHome(),
+    });
+  }
+
+  /** On-screen driving buttons for touch devices only; desktop is untouched. */
+  private setupTouchControls(hudRoot: HTMLElement): void {
+    const coarse =
+      (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    if (!coarse) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'touch-controls';
+    wrap.innerHTML = `
+      <div class="touch-left">
+        <button data-touch="left">◀</button>
+        <button data-touch="right">▶</button>
+      </div>
+      <div class="touch-right">
+        <button data-touch="ers">ERS</button>
+        <button data-touch="handbrake">HB</button>
+        <button data-touch="brake">BRAKE</button>
+        <button data-touch="throttle">GO</button>
+      </div>
+    `;
+    hudRoot.appendChild(wrap);
+    wrap.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
+      const key = btn.dataset.touch as
+        | 'left'
+        | 'right'
+        | 'throttle'
+        | 'brake'
+        | 'handbrake'
+        | 'ers';
+      const set = (on: boolean) => (ev: Event) => {
+        ev.preventDefault();
+        this.input.setTouch({ [key]: on });
+        btn.classList.toggle('active', on);
+      };
+      btn.addEventListener('pointerdown', set(true));
+      btn.addEventListener('pointerup', set(false));
+      btn.addEventListener('pointercancel', set(false));
+      btn.addEventListener('pointerleave', set(false));
     });
   }
 
   private cycleResolution(): void {
     const name = this.renderer.cycleResolution();
     this.graphics = { ...this.graphics, res: name };
+    document.documentElement.dataset.res = name;
     saveGraphics(this.graphics);
     this.updateAspect();
     const msg = `RENDER ${name} PX`;
@@ -205,14 +311,7 @@ class App {
   }
 
   private customDefs(): TrackDef[] {
-    return this.savedTracks.map((t) => ({
-      id: t.id,
-      name: t.name,
-      points: t.points,
-      elevation: 0.55,
-      builtin: false,
-      banking: t.banking,
-    }));
+    return this.savedTracks.map((t) => savedToTrackDef(t));
   }
 
   private showHome(): void {
@@ -226,6 +325,8 @@ class App {
       onCircuits: () => this.showTracks('quick'),
       onTime: () => this.showTracks('time'),
       onChamp: () => this.openChampionship(),
+      onPractice: () => this.showTracks('practice'),
+      onQualify: () => this.showTracks('qualifying'),
       onGarage: () => this.showGarage('home'),
       onDraw: () => this.showDraw(),
       onSettings: () => this.showSettings(),
@@ -264,14 +365,30 @@ class App {
     this.ui.setup({
       track,
       mode,
-      settings: this.settings,
+      settings: effectiveSettings(track, this.settings),
       difficulty: this.difficulty,
       livery: this.livery,
-      bestLap: loadBest(track.name),
+      bestLap: loadBest(track.id),
       onChange: (s, d) => {
-        this.settings = s;
         this.difficulty = d;
-        saveSettings(s);
+        if (track.builtin) {
+          this.settings = { ...s };
+        } else {
+          // custom track width and kerb belong to that circuit, not the global defaults
+          this.settings = {
+            ...this.settings,
+            laps: s.laps,
+            theme: s.theme,
+            tyre: s.tyre,
+          };
+          track.width = s.width;
+          track.kerb = s.kerb;
+          this.savedTracks = this.savedTracks.map((t) =>
+            t.id === track.id ? { ...t, width: s.width, kerb: s.kerb, updated: Date.now() } : t,
+          );
+          saveSavedTracks(this.savedTracks);
+        }
+        saveSettings(this.settings);
         saveDifficulty(d);
       },
       onStart: () => this.startRace(track, mode),
@@ -281,10 +398,18 @@ class App {
       },
       onGarage: () => this.showGarage('setup'),
       onControls: () => this.showControls('setup'),
+      onQualify:
+        mode === 'quick' || mode === 'championship'
+          ? () => this.startRace(track, 'qualifying', { targetMode: mode })
+          : undefined,
     });
   }
 
-  private startRace(track: TrackDef, mode: GameMode): void {
+  private startRace(
+    track: TrackDef,
+    mode: GameMode,
+    opts?: { scoring?: boolean; gridOrder?: string[]; targetMode?: GameMode },
+  ): void {
     this.ui.clear();
     this.race?.dispose();
     this.race = null;
@@ -297,18 +422,25 @@ class App {
     this.setupTrack = track;
     this.setupMode = mode;
     this.selectedTrack = track;
+    if (mode === 'qualifying') this.qualiTargetMode = opts?.targetMode ?? 'quick';
+    const gridOrder = mode === 'qualifying' ? null : opts?.gridOrder ?? null;
+    this.lastGridOrder = gridOrder;
+    this.raceChampRound =
+      mode === 'championship' && this.champ && opts?.scoring !== false ? this.champ.round : null;
+    const raceSettings = effectiveSettings(track, this.settings);
 
-    const ghost = mode === 'time' ? loadGhost(track.name) : null;
+    const ghost = mode === 'time' ? loadGhost(track.id) : null;
     this.race = new Race({
       trackDef: track,
-      settings: this.settings,
+      settings: raceSettings,
       livery: this.livery,
       mode,
       difficulty: this.difficulty,
       ghostFrames: ghost,
-      ghostTimeMs: loadBest(track.name),
+      ghostTimeMs: loadBest(track.id),
       penalties: this.raceRules.penalties,
       collisions: this.raceRules.collisions,
+      gridOrder,
       onPlayerFinished: (result) => this.showFinishChoice(result),
     });
     this.race.setAspect(this.renderer.width / this.renderer.height);
@@ -318,7 +450,7 @@ class App {
       this.race.path,
       track.name,
       modeLabel(mode),
-      `${DIFFICULTY_LABEL[this.difficulty]} · ${THEME_LABEL[this.settings.theme]}`,
+      `${DIFFICULTY_LABEL[this.difficulty]} · ${THEME_LABEL[raceSettings.theme]}`,
     );
     this.hud.setControls(this.keybinds);
     // the briefing owns the screen: no timing tower or dash underneath it
@@ -331,8 +463,8 @@ class App {
       track,
       trackLength: race.path.length,
       mode,
-      weather: this.settings.theme,
-      laps: this.settings.laps,
+      weather: raceSettings.theme,
+      laps: raceSettings.laps,
       difficulty: this.difficulty,
       tyre: race.player.tyre,
       onTyre: (compound) => {
@@ -356,6 +488,11 @@ class App {
   /** Two seconds after the flag: watch the field, or go to the results. */
   private showFinishChoice(result: RaceResult): void {
     if (this.resultsOpen || this.finishOpen) return;
+    // qualifying has no field to wait for: the classification is ready at once
+    if (result.mode === 'qualifying') {
+      this.endRace(false);
+      return;
+    }
     const player = result.standings.find((s) => s.isPlayer);
     const running = result.standings.filter((s) => !s.finished && !s.retired).length;
     this.finishOpen = true;
@@ -373,10 +510,12 @@ class App {
         this.race.startSpectate();
         this.ui.spectateBar({
           running: this.race.liveSummary().running,
-          onResults: () => this.endRace(),
+          onResults: () => this.endRace(false),
+          onFinalizeEarly: () => this.endRace(true),
         });
       },
-      onResults: () => this.endRace(),
+      onResults: () => this.endRace(false),
+      onFinalizeEarly: () => this.endRace(true),
       onMenu: () => this.showHome(),
     });
   }
@@ -389,17 +528,21 @@ class App {
     if (this.liveClock < 0.4) return;
     this.liveClock = 0;
     const running = this.race.liveSummary().running;
-    this.ui.setFinishLive(running > 0 ? `${running} STILL RUNNING` : 'ALL CARS FINISHED');
-    if (this.spectating && this.race.fieldDone) this.endRace();
+    this.ui.setFinishLive(running > 0 ? `${running} STILL RUNNING` : 'ALL CARS FINISHED', running);
+    if (this.spectating && this.race.fieldDone) this.endRace(false);
   }
 
-  /** Stop the race and show the final classification. */
-  private endRace(): void {
+  /**
+   * Stop the race and show the final classification. Early finalisation
+   * only happens after the player confirms it in the UI: remaining cars
+   * are classified as DNF and score no championship points.
+   */
+  private endRace(early = false): void {
     if (!this.race || this.resultsOpen) return;
     this.finishOpen = false;
     this.spectating = false;
     this.liveClock = 0;
-    this.onRaceFinish(this.race.takeResult());
+    this.onRaceFinish(this.race.takeResult(early));
   }
 
   private onRaceFinish(result: RaceResult): void {
@@ -408,10 +551,19 @@ class App {
     this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
-    if (result.mode === 'championship') {
-      if (!this.champ) {
-        this.champ = createSeason(this.customDefs(), this.livery);
-      }
+    // Championship points are only applied to an official (non-provisional)
+    // classification, and only once for the scheduled round (restarts do not
+    // score again). Eligible finishers only: DNF and DSQ score nothing.
+    let saveFailed = false;
+    let applied = false;
+    if (
+      result.mode === 'championship' &&
+      !result.provisional &&
+      this.raceChampRound !== null &&
+      this.champ &&
+      this.champ.round === this.raceChampRound
+    ) {
+      this.champ = syncPlayerIdentity(this.champ, this.livery);
       this.champ = applyRaceResult(
         this.champ,
         result.standings.map((s) => ({
@@ -419,26 +571,54 @@ class App {
           team: s.team,
           position: s.position,
           isPlayer: s.isPlayer,
+          finished: s.finished,
+          retired: s.retired,
+          disqualified: s.disqualified,
         })),
       );
-      saveChampionship(this.champ);
+      applied = true;
+      if (!saveChampionship(this.champ)) saveFailed = true;
     }
+    this.raceChampRound = null;
     const champ = this.champ;
+    const qualiOrder =
+      result.mode === 'qualifying'
+        ? result.standings.map((s) => (s.isPlayer ? PLAYER_KEY : driverKey(s.name, s.team)))
+        : null;
     this.ui.results({
       result,
-      championship: result.mode === 'championship',
+      championship: result.mode === 'championship' && applied,
       roundInfo:
-        result.mode === 'championship' && champ
+        applied && champ
           ? { round: Math.max(0, champ.round - 1), total: champ.season.length }
           : undefined,
-      drivers: result.mode === 'championship' && champ ? sortedDrivers(champ) : undefined,
-      onRestart: () => this.startRace(this.setupTrack, this.setupMode),
+      drivers: applied && champ ? sortedDrivers(champ) : undefined,
+      onRestart: () => {
+        if (result.mode === 'qualifying') {
+          this.startRace(this.setupTrack, 'qualifying', { targetMode: this.qualiTargetMode });
+        } else {
+          this.startRace(this.setupTrack, this.setupMode, {
+            scoring: result.mode === 'championship' ? false : undefined,
+            gridOrder: this.lastGridOrder ?? undefined,
+          });
+        }
+      },
       onMenu: () => this.showHome(),
       onContinue: () => {
-        if (result.mode === 'championship') this.showChampionship();
-        else this.showHome();
+        if (result.mode === 'qualifying') {
+          if (qualiOrder) {
+            this.startRace(this.setupTrack, this.qualiTargetMode, { gridOrder: qualiOrder });
+          } else {
+            this.showSetup(this.setupTrack, this.qualiTargetMode);
+          }
+        } else if (result.mode === 'championship') {
+          this.showChampionship();
+        } else {
+          this.showHome();
+        }
       },
     });
+    if (saveFailed) this.ui.toast('SAVE FAILED · CHAMPIONSHIP NOT STORED');
   }
 
   private togglePause(): void {
@@ -471,6 +651,13 @@ class App {
         saveRaceRules(this.raceRules);
         this.race?.setCollisions(on);
       },
+      onRules: (rules) => {
+        this.raceRules = { ...rules };
+        saveRaceRules(this.raceRules);
+        this.race?.setPenalties(rules.penalties);
+        this.race?.setCollisions(rules.collisions);
+        this.showPause();
+      },
       onResume: () => this.togglePause(),
       onControls: () => this.showControls('pause'),
       onRestart: () => this.startRace(this.setupTrack, this.setupMode),
@@ -501,11 +688,23 @@ class App {
   private showGarage(from: 'home' | 'setup'): void {
     this.ui.garage({
       livery: this.livery,
+      autoRotate: this.garage.isAutoRotating,
       onChange: (l) => {
         this.livery = l;
         saveLivery(l);
         this.garage.setLivery(l);
+        // migrating the active season keeps championship progress when the
+        // player changes display name, team or number
+        if (this.champ) {
+          const synced = syncPlayerIdentity(this.champ, l);
+          if (synced !== this.champ) {
+            this.champ = synced;
+            saveChampionship(this.champ);
+          }
+        }
       },
+      onZoom: (delta) => this.garage.zoomBy(delta),
+      onAutoRotate: (on) => this.garage.setAutoRotate(on),
       onBack: () => {
         if (from === 'setup') this.showSetup(this.setupTrack, this.setupMode);
         else this.showHome();
@@ -518,19 +717,12 @@ class App {
     this.disposeRace();
     this.ui.draw({
       onSave: (def) => {
-        const saved: SavedTrack = {
-          id: def.id,
-          name: def.name,
-          points: def.points,
-          width: this.settings.width,
-          kerb: this.settings.kerb,
-          updated: Date.now(),
-          banking: def.banking,
-        };
+        const previous = this.savedTracks.find((t) => t.id === def.id) ?? null;
+        const saved = trackDefToSaved(def, this.settings, previous);
         this.savedTracks = [...this.savedTracks.filter((t) => t.id !== saved.id), saved];
-        saveSavedTracks(this.savedTracks);
-        this.ui.toast(`Saved "${saved.name}"`);
-        this.showSetup(def, 'quick');
+        const ok = saveSavedTracks(this.savedTracks);
+        this.ui.toast(ok ? `Saved "${saved.name}"` : 'SAVE FAILED · CIRCUIT NOT STORED');
+        this.showSetup(savedToTrackDef(saved), 'quick');
       },
       onCancel: () => this.showTracks('quick'),
     });
@@ -558,29 +750,15 @@ class App {
           : (parsed as { tracks?: unknown }).tracks;
         if (!Array.isArray(list)) throw new Error('invalid');
         const additions: SavedTrack[] = [];
-        for (const raw of list as Array<Record<string, unknown>>) {
-          const points = Array.isArray(raw.points) ? raw.points : null;
-          if (!points) continue;
-          const pts = points
-            .filter(
-              (p): p is { x: number; z: number } =>
-                !!p &&
-                typeof (p as { x?: unknown }).x === 'number' &&
-                typeof (p as { z?: unknown }).z === 'number',
-            )
-            .map((p) => ({ x: p.x, z: p.z }));
-          if (pts.length < 12) continue;
-          additions.push({
-            id: `import-${Date.now().toString(36)}-${additions.length}`,
-            name: String(raw.name ?? 'Imported Circuit').slice(0, 28),
-            points: pts,
-            width: Number(raw.width) || this.settings.width,
-            kerb: (raw.kerb as SavedTrack['kerb']) || this.settings.kerb,
-            updated: Date.now(),
-            banking: Array.isArray(raw.banking)
-              ? (raw.banking as unknown[]).map((v) => Number(v) || 0)
-              : undefined,
-          });
+        for (const raw of list) {
+          const valid = validateSavedTrack(raw);
+          if (!valid || valid.points.length < 12) continue;
+          valid.id = `import-${Date.now().toString(36)}-${additions.length}`;
+          valid.name = valid.name || 'Imported Circuit';
+          valid.width = valid.width || this.settings.width;
+          valid.kerb = valid.kerb || this.settings.kerb;
+          valid.updated = Date.now();
+          additions.push(valid);
         }
         if (!additions.length) {
           this.ui.toast('No valid circuits found');
@@ -600,10 +778,29 @@ class App {
   // --------------------------------------------------------- championship
   private openChampionship(): void {
     if (!this.champ) {
-      this.champ = createSeason(this.customDefs(), this.livery);
-      saveChampionship(this.champ);
+      this.showSeasonBuilder();
+      return;
     }
     this.showChampionship();
+  }
+
+  /** Choose the circuits and round order for a new championship season. */
+  private showSeasonBuilder(): void {
+    this.disposeRace();
+    this.ui.seasonBuilder({
+      presets: PRESETS,
+      customs: this.customDefs(),
+      initial: this.champ?.season ?? defaultCalendar(this.customDefs()),
+      onConfirm: (calendar) => {
+        this.champ = syncPlayerIdentity(createSeason(this.customDefs(), this.livery, calendar), this.livery);
+        saveChampionship(this.champ);
+        this.showChampionship();
+      },
+      onCancel: () => {
+        if (this.champ) this.showChampionship();
+        else this.showHome();
+      },
+    });
   }
 
   private showChampionship(): void {
@@ -626,9 +823,7 @@ class App {
       },
       onReset: () => {
         if (!window.confirm('Start a brand new season? Current standings will be erased.')) return;
-        this.champ = createSeason(this.customDefs(), this.livery);
-        saveChampionship(this.champ);
-        this.showChampionship();
+        this.showSeasonBuilder();
       },
       onBack: () => this.showHome(),
     });

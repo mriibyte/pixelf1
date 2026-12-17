@@ -3205,3 +3205,104 @@ input[type="range"].range::-moz-range-thumb {
   letter-spacing: 0.12em;
   color: var(--dim);
 }
+
+/* ------------------------------------------------------- audit additions */
+.mode-tag.provisional { color: var(--amber); border-color: var(--amber); }
+.race-msg {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  background: rgba(8, 14, 26, 0.92);
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  font-size: 12px;
+  letter-spacing: 1px;
+  z-index: 4;
+  white-space: nowrap;
+}
+.hud-times .sectors span.sb { color: var(--lime); }
+.hud-times .sectors span.pb { color: var(--cyan); }
+.finish-confirm {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.spectate-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  font-size: 10px;
+  color: var(--amber);
+}
+.race-stats {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.stats-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.stats-select { max-width: 220px; }
+.stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 11px; }
+.stat-block h4 { margin: 0 0 6px; color: var(--cyan); font-size: 11px; letter-spacing: 1px; }
+.stat-line { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.stat-sectors { display: flex; gap: 6px; flex-wrap: wrap; }
+.stat-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.stat-tags span { padding: 2px 5px; border: 1px solid var(--line-soft); font-size: 10px; }
+.stat-laps { display: grid; grid-template-columns: 1fr; gap: 2px; max-height: 210px; overflow-y: auto; }
+.stat-lap { display: flex; justify-content: space-between; padding: 1px 0; border-bottom: 1px dotted var(--line-soft); }
+.cal-wrap { margin: 12px 0; }
+.cal-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+.cal-row, .cal-pick { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); background: var(--panel-2); font-size: 11px; }
+.cal-row.done { opacity: 0.55; }
+.cal-row.next { border-color: var(--cyan); }
+.cal-round { color: var(--pink); min-width: 28px; }
+.cal-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-tag { font-size: 9px; color: var(--dim); letter-spacing: 1px; }
+.cal-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; margin: 12px 0; max-height: 55vh; overflow-y: auto; }
+.cal-pick.on { border-color: var(--cyan); }
+.ctrl-status { min-height: 18px; font-size: 11px; color: var(--cyan); margin: 8px 0; letter-spacing: 1px; }
+.ctrl-status.error { color: var(--amber); }
+.cal-pick button[disabled] { opacity: 0.35; pointer-events: none; }
+.garage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.touch-controls {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  display: none;
+  justify-content: space-between;
+  padding: 12px;
+  pointer-events: none;
+  z-index: 5;
+}
+.hud-root:not(.hidden) .touch-controls { display: flex; }
+.touch-controls button {
+  pointer-events: auto;
+  touch-action: none;
+  width: 64px;
+  height: 64px;
+  margin: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--cyan);
+  background: rgba(9, 15, 26, 0.75);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: bold;
+}
+.touch-controls button.active { background: rgba(53, 231, 255, 0.35); }
+.touch-left, .touch-right { display: flex; flex-wrap: wrap; align-items: flex-end; max-width: 50%; }
+.touch-right { justify-content: flex-end; }
+/* keep HUD legible at the lowest pixel resolution */
+html[data-res="320x180"] .hud-root { font-size: 105%; }
+html[data-res="640x360"] .hud-root { font-size: 100%; }
+@media (max-width: 700px) {
+  .stats-grid { grid-template-columns: 1fr; }
+  .results-panel { max-height: 92vh; overflow-y: auto; }
+}

@@ -6,6 +6,9 @@
  * require.
  */
 
+import type { AudioSettings } from '../types';
+import { loadAudioSettings, saveAudioSettings } from './storage';
+
 export interface EngineState {
   speed: number;
   maxSpeed: number;
@@ -18,21 +21,12 @@ export interface EngineState {
   offTrack: boolean;
 }
 
-const SOUND_KEY = 'apexf1.sound';
-
 const GEAR_COUNT = 8;
-
-function readMuted(): boolean {
-  try {
-    return localStorage.getItem(SOUND_KEY) === 'off';
-  } catch {
-    return false;
-  }
-}
 
 class RaceAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private effectsBus: GainNode | null = null;
   private oscA: OscillatorNode | null = null;
   private oscB: OscillatorNode | null = null;
   private oscSub: OscillatorNode | null = null;
@@ -44,7 +38,7 @@ class RaceAudio {
   private boostOsc: OscillatorNode | null = null;
   private boostGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private muted = readMuted();
+  private settings: AudioSettings = loadAudioSettings();
   private paused = false;
   private active = false;
 
@@ -59,7 +53,26 @@ class RaceAudio {
   }
 
   get isMuted(): boolean {
-    return this.muted;
+    return this.settings.muted;
+  }
+
+  get volumeSettings(): AudioSettings {
+    return { ...this.settings };
+  }
+
+  private masterLevel(): number {
+    if (this.settings.muted || this.paused || !this.active) return 0;
+    return 0.6 * this.settings.master;
+  }
+
+  private applyVolumes(): void {
+    if (!this.master) return;
+    const t = this.now();
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setTargetAtTime(this.masterLevel(), t, 0.03);
+    if (this.effectsBus) {
+      this.effectsBus.gain.setTargetAtTime(this.settings.effects, t, 0.03);
+    }
   }
 
   private ensure(): void {
@@ -74,9 +87,15 @@ class RaceAudio {
     comp.ratio.value = 4;
     comp.connect(ctx.destination);
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.5;
+    master.gain.value = this.masterLevel();
     master.connect(comp);
     this.master = master;
+
+    // one-shots (impacts, beeps, gear shift) go through their own bus
+    const effectsBus = ctx.createGain();
+    effectsBus.gain.value = this.settings.effects;
+    effectsBus.connect(master);
+    this.effectsBus = effectsBus;
 
     // one second of noise feeds wind, tyre squeal, rumble and impacts
     const frames = Math.floor(ctx.sampleRate);
@@ -169,28 +188,32 @@ class RaceAudio {
       this.glide(this.rumbleGain?.gain ?? null, 0, 0.1);
       this.glide(this.boostGain?.gain ?? null, 0, 0.1);
       this.glide(this.master?.gain ?? null, 0, 0.12);
-    } else if (this.master) {
-      this.glide(this.master.gain, this.muted ? 0 : 0.5, 0.15);
+    } else {
+      this.applyVolumes();
     }
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (!this.master) return;
-    this.glide(this.master.gain, paused || this.muted ? 0 : 0.5, 0.1);
+    this.applyVolumes();
+  }
+
+  /** Update one or more volume controls and persist immediately. */
+  setVolumes(patch: Partial<AudioSettings>): void {
+    const next: AudioSettings = { ...this.settings };
+    if (typeof patch.master === 'number') next.master = Math.min(1, Math.max(0, patch.master));
+    if (typeof patch.engine === 'number') next.engine = Math.min(1, Math.max(0, patch.engine));
+    if (typeof patch.environment === 'number') next.environment = Math.min(1, Math.max(0, patch.environment));
+    if (typeof patch.effects === 'number') next.effects = Math.min(1, Math.max(0, patch.effects));
+    if (typeof patch.muted === 'boolean') next.muted = patch.muted;
+    this.settings = next;
+    saveAudioSettings(next);
+    this.applyVolumes();
   }
 
   toggleMute(): boolean {
-    this.muted = !this.muted;
-    try {
-      localStorage.setItem(SOUND_KEY, this.muted ? 'off' : 'on');
-    } catch {
-      // storage unavailable: the toggle still works for this session
-    }
-    if (this.master) {
-      this.glide(this.master.gain, this.muted || this.paused || !this.active ? 0 : 0.5, 0.05);
-    }
-    return this.muted;
+    this.setVolumes({ muted: !this.settings.muted });
+    return this.settings.muted;
   }
 
   /** Engine, wind, tyre and rumble levels for this frame. */
@@ -204,18 +227,20 @@ class RaceAudio {
     this.glide(this.oscSub?.frequency ?? null, freq * 0.5, 0.03);
     this.glide(this.engineFilter?.frequency ?? null, 380 + band * 900 + s.throttle * 620, 0.05);
 
-    const load = 0.045 + s.throttle * 0.15 + band * 0.045;
+    const load = (0.045 + s.throttle * 0.15 + band * 0.045) * this.settings.engine;
     this.glide(this.engineGain?.gain ?? null, load, 0.05);
 
     const speedRatio = Math.min(1, s.speed / Math.max(1, s.maxSpeed));
-    this.glide(this.windGain?.gain ?? null, 0.012 + speedRatio * speedRatio * 0.075, 0.08);
-    this.glide(this.tyreGain?.gain ?? null, Math.min(0.12, s.slip * 0.11), 0.05);
+    const env = this.settings.environment;
+    const fx = this.settings.effects;
+    this.glide(this.windGain?.gain ?? null, (0.012 + speedRatio * speedRatio * 0.075) * env, 0.08);
+    this.glide(this.tyreGain?.gain ?? null, Math.min(0.12, s.slip * 0.11) * fx, 0.05);
     this.glide(
       this.rumbleGain?.gain ?? null,
-      s.offTrack ? 0.09 + speedRatio * 0.05 : 0,
+      s.offTrack ? (0.09 + speedRatio * 0.05) * env : 0,
       0.06,
     );
-    this.glide(this.boostGain?.gain ?? null, s.boost ? 0.035 : 0, 0.06);
+    this.glide(this.boostGain?.gain ?? null, s.boost ? 0.035 * this.settings.engine : 0, 0.06);
     if (s.boost) this.glide(this.boostOsc?.frequency ?? null, 620 + speedRatio * 500, 0.2);
   }
 
@@ -227,7 +252,7 @@ class RaceAudio {
       const t = this.now();
       gain.cancelScheduledValues(t);
       gain.setValueAtTime(Math.max(0.01, gain.value * 0.4), t);
-      gain.setTargetAtTime(0.16, t + 0.02, 0.06);
+      gain.setTargetAtTime(0.16 * this.settings.engine, t + 0.02, 0.06);
     }
   }
 
@@ -263,7 +288,7 @@ class RaceAudio {
     volume: number,
   ): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || this.muted || !this.active) return;
+    if (!ctx || !this.master || !this.effectsBus || this.settings.muted || !this.active) return;
     const t = this.now();
     const osc = ctx.createOscillator();
     osc.type = type;
@@ -274,14 +299,14 @@ class RaceAudio {
     g.gain.linearRampToValueAtTime(volume, t + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     osc.connect(g);
-    g.connect(this.master);
+    g.connect(this.effectsBus);
     osc.start(t);
     osc.stop(t + duration + 0.02);
   }
 
   private noiseBurst(freq: number, q: number, duration: number, volume: number): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.noiseBuffer || this.muted || !this.active) return;
+    if (!ctx || !this.master || !this.effectsBus || !this.noiseBuffer || this.settings.muted || !this.active) return;
     const t = this.now();
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -294,7 +319,7 @@ class RaceAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     src.connect(f);
     f.connect(g);
-    g.connect(this.master);
+    g.connect(this.effectsBus);
     src.start(t);
     src.stop(t + duration + 0.02);
   }
@@ -306,3 +331,5 @@ export function getAudio(): RaceAudio {
   if (!instance) instance = new RaceAudio();
   return instance;
 }
+
+export type { AudioSettings };

@@ -82,6 +82,12 @@ export interface HudState {
   raceMessage: string;
   wrongWay: boolean;
   sectors: Array<number | null>;
+  /** sector split times for the current lap */
+  sectorSplits?: Array<number | null>;
+  /** driver's personal best per sector */
+  sectorBest?: Array<number | null>;
+  /** fastest sector of the session across all cars */
+  sessionSectorBest?: Array<number | null>;
   cars: MiniCar[];
   message?: string;
 }
@@ -137,6 +143,7 @@ export class Hud {
         <div class="warning hidden" id="h-warning">WRONG WAY</div>
         <div class="warning limits hidden" id="h-limits">TRACK LIMITS</div>
         <div class="flag-banner hidden" id="h-flag"></div>
+        <div class="race-msg hidden" id="h-race-msg"></div>
         <div class="countdown hidden" id="h-countdown"></div>
         <div class="startlights" id="h-lights"></div>
         <div class="pitbanner hidden" id="h-pit"></div>
@@ -192,7 +199,7 @@ export class Hud {
 
     const ids = [
       'h-pos', 'h-total', 'h-lap', 'h-time', 'h-best', 'h-sectors', 'h-mode', 'h-track',
-      'h-extra', 'h-warning', 'h-limits', 'h-flag', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
+      'h-extra', 'h-warning', 'h-limits', 'h-flag', 'h-race-msg', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
       'h-tyre', 'h-tyrewear', 'h-tyrenext', 'h-pit', 'h-toast', 'h-help',
       'h-pitbox', 'h-pit-box', 'h-pit-dist', 'h-pit-tyres', 'h-pit-hint',
       'h-tower', 'h-tower-rows',
@@ -303,7 +310,7 @@ export class Hud {
     }
     set(
       'h-tyrenext',
-      `NEXT ${s.nextTyre.short}${s.stops ? ` · ${s.stops} STOP${s.stops > 1 ? 'S' : ''}` : ''}`,
+      `NEXT ${s.nextTyre.short} · ${Math.round((1 - s.tyreWear) * 100)}% LIFE${s.stops ? ` · ${s.stops} STOP${s.stops > 1 ? 'S' : ''}` : ''}`,
     );
     const pit = this.els['h-pit'];
     if (pit) {
@@ -336,9 +343,27 @@ export class Hud {
     const sectors = this.els['h-sectors'];
     if (sectors) {
       const spans = sectors.querySelectorAll('span');
+      const splits = s.sectorSplits ?? s.sectors;
       for (let i = 0; i < 3; i++) {
-        const v = s.sectors[i];
-        spans[i].textContent = `S${i + 1} ${v == null ? '--' : v.toFixed(1)}`;
+        const v = splits[i];
+        const span = spans[i];
+        if (!span) continue;
+        const text = `S${i + 1} ${v == null ? '--' : v.toFixed(2)}`;
+        if (span.textContent !== text) span.textContent = text;
+        const split = s.sectorSplits?.[i] ?? null;
+        const pb = s.sectorBest?.[i] ?? null;
+        const sb = s.sessionSectorBest?.[i] ?? null;
+        const isSession = split != null && sb != null && Math.abs(split - sb) < 0.0005;
+        const isPersonal = split != null && pb != null && Math.abs(split - pb) < 0.0005;
+        span.classList.toggle('sb', isSession);
+        span.classList.toggle('pb', isPersonal && !isSession);
+        span.title = isSession
+          ? 'SESSION BEST SECTOR'
+          : isPersonal
+            ? 'PERSONAL BEST SECTOR'
+            : pb != null
+              ? `PERSONAL BEST ${pb.toFixed(2)}`
+              : '';
       }
     }
 
@@ -381,6 +406,12 @@ export class Hud {
     if (warn) warn.classList.toggle('hidden', !s.wrongWay);
     const limits = this.els['h-limits'];
     if (limits) limits.classList.toggle('hidden', !s.limitsWarning);
+    const raceMsg = this.els['h-race-msg'];
+    if (raceMsg) {
+      const text = s.raceMessage || '';
+      raceMsg.classList.toggle('hidden', !text);
+      if (raceMsg.textContent !== text) raceMsg.textContent = text;
+    }
 
     const flag = this.els['h-flag'];
     if (flag) {

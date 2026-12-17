@@ -9,12 +9,18 @@ export class GarageScene {
   private car: CarVisual;
   private turntable = new THREE.Group();
   private time = 0;
+  private autoRotate = true;
+  private zoom = 1;
+  private dragging = false;
+  private lastPointerX = 0;
+  private readonly basePos = new THREE.Vector3(4.6, 2.9, 7.6);
+  private readonly lookTarget = new THREE.Vector3(0, 0.85, 0);
 
   constructor(livery: LiveryConfig) {
     this.scene.background = new THREE.Color(0x070b14);
     this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 120);
-    this.camera.position.set(4.6, 2.9, 7.6);
-    this.camera.lookAt(0, 0.85, 0);
+    this.camera.position.copy(this.basePos);
+    this.camera.lookAt(this.lookTarget);
 
     const hemi = new THREE.HemisphereLight(0x7ea8ff, 0x0a0e18, 1.1);
     this.scene.add(hemi);
@@ -118,9 +124,66 @@ export class GarageScene {
     this.car.setLivery(l);
   }
 
+  setAutoRotate(on: boolean): void {
+    this.autoRotate = on;
+  }
+
+  get isAutoRotating(): boolean {
+    return this.autoRotate;
+  }
+
+  setZoom(z: number): void {
+    this.zoom = Math.max(0.55, Math.min(1.8, z));
+    const offset = this.basePos.clone().sub(this.lookTarget).multiplyScalar(this.zoom);
+    this.camera.position.copy(this.lookTarget).add(offset);
+    this.camera.lookAt(this.lookTarget);
+  }
+
+  zoomBy(delta: number): void {
+    this.setZoom(this.zoom + delta);
+  }
+
+  rotateBy(deltaRadians: number): void {
+    this.turntable.rotation.y += deltaRadians;
+  }
+
+  /** Mouse / touch drag rotation and wheel zoom on the main canvas. */
+  attachControls(canvas: HTMLCanvasElement, isActive: () => boolean): void {
+    canvas.addEventListener('pointerdown', (ev) => {
+      if (!isActive() || ev.button > 0) return;
+      this.dragging = true;
+      this.lastPointerX = ev.clientX;
+      try {
+        canvas.setPointerCapture(ev.pointerId);
+      } catch {
+        /* synthetic pointers */
+      }
+    });
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!this.dragging || !isActive()) return;
+      const dx = ev.clientX - this.lastPointerX;
+      this.lastPointerX = ev.clientX;
+      this.rotateBy(dx * 0.012);
+    });
+    const end = () => {
+      this.dragging = false;
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener(
+      'wheel',
+      (ev) => {
+        if (!isActive()) return;
+        ev.preventDefault();
+        this.zoomBy(ev.deltaY > 0 ? 0.12 : -0.12);
+      },
+      { passive: false },
+    );
+  }
+
   update(dt: number): void {
     this.time += dt;
-    this.turntable.rotation.y += dt * 0.4;
+    if (this.autoRotate && !this.dragging) this.turntable.rotation.y += dt * 0.4;
     this.turntable.position.y = Math.sin(this.time * 0.8) * 0.015;
   }
 

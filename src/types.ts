@@ -19,6 +19,7 @@ export interface GraphicsSettings {
 
 export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '426x240', crt: true, steer: 1 };
 
+
 export interface RaceRules {
   /** award time penalties for running wide / cutting the circuit */
   penalties: boolean;
@@ -37,6 +38,10 @@ export interface TrackDef {
   builtin?: boolean;
   /** banking in degrees per auto-detected corner, in corner order */
   banking?: number[];
+  /** per-track width override (metres); falls back to global settings */
+  width?: number;
+  /** per-track kerb override; falls back to global settings */
+  kerb?: KerbStyle;
 }
 
 export interface TrackSettings {
@@ -45,6 +50,8 @@ export interface TrackSettings {
   laps: number;
   theme: ThemeId;
   tyre: TyreCompound;
+  /** player starting grid slot, 1 (pole) to 10 (last); ignored in time trial */
+  grid?: number;
 }
 
 export interface LiveryConfig {
@@ -65,9 +72,41 @@ export interface SavedTrack {
   kerb: KerbStyle;
   updated: number;
   banking?: number[];
+  elevation?: number;
+  theme?: ThemeId;
 }
 
-export type GameMode = 'quick' | 'time' | 'championship';
+export interface AudioSettings {
+  master: number;
+  engine: number;
+  environment: number;
+  effects: number;
+  muted: boolean;
+}
+
+export const DEFAULT_AUDIO: AudioSettings = {
+  master: 0.8,
+  engine: 0.8,
+  environment: 0.7,
+  effects: 0.8,
+  muted: false,
+};
+
+export interface ControllerSettings {
+  enabled: boolean;
+  /** analog stick deadzone, 0..0.5 */
+  deadzone: number;
+  /** analog steering sensitivity, 0.3..2 */
+  sensitivity: number;
+}
+
+export const DEFAULT_CONTROLLER: ControllerSettings = {
+  enabled: true,
+  deadzone: 0.14,
+  sensitivity: 1,
+};
+
+export type GameMode = 'quick' | 'time' | 'championship' | 'practice' | 'qualifying';
 
 export interface Keybinds {
   throttle: string;
@@ -103,6 +142,7 @@ export const DEFAULT_SETTINGS: TrackSettings = {
   laps: 3,
   theme: 'daylight',
   tyre: 'medium',
+  grid: 10,
 };
 
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {

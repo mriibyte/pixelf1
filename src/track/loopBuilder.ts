@@ -178,6 +178,7 @@ export function buildDrawnTrack(
   raw: Pt[],
   name: string,
   targetLength?: number,
+  id?: string,
 ): { def?: TrackDef; error?: string } {
   let pts = dedupe(raw, 0.006);
   if (pts.length < 8) return { error: 'Draw a loop first, then build it.' };
@@ -209,7 +210,7 @@ export function buildDrawnTrack(
   }
   return {
     def: {
-      id: `custom-${Date.now().toString(36)}`,
+      id: id || `custom-${Date.now().toString(36)}`,
       name: name.trim().slice(0, 28) || 'My Circuit',
       points: pts,
       elevation: 0.55,
