@@ -48,19 +48,34 @@ jobs:
       - name: Locate geckodriver
         run: echo "GECKODRIVER_BIN=$(command -v geckodriver)" >> "$GITHUB_ENV"
 
+      - name: Install Xvfb and Mesa software rendering
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libegl1 libgles2
+
       - name: Browser smoke test
         timeout-minutes: 8
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SMOKE_SHOTS: artifacts/apex-smoke
-        run: npm run test:browser
+          SMOKE_HEADLESS: '0'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          MOZ_ENABLE_WAYLAND: '0'
+          GDK_BACKEND: x11
+        run: xvfb-run -a --server-args="-screen 0 1280x720x24" npm run test:browser
 
       - name: Full-lap browser test
         timeout-minutes: 15
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SMOKE_SHOTS: artifacts/apex-smoke-full
-        run: npm run test:browser:full
+          SMOKE_HEADLESS: '0'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          MOZ_ENABLE_WAYLAND: '0'
+          GDK_BACKEND: x11
+        run: xvfb-run -a --server-args="-screen 0 1280x720x24" npm run test:browser:full
 
       - name: Show browser failure diagnostics
         if: failure()

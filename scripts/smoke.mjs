@@ -259,6 +259,10 @@ async function main() {
     .addArguments('--width=1280', '--height=720')
     .setPreference('webgl.force-enabled', true)
     .setPreference('webgl.disabled', false)
+    .setPreference('webgl.enable-webgl2', true)
+    .setPreference('webgl.forbid-software', false)
+    .setPreference('gfx.webrender.software', true)
+    .setPreference('gfx.webrender.software.opengl', true)
     .setPreference('media.volume_scale', '0.0');
   if (firefoxBin) options.setBinary(firefoxBin);
   if (HEADLESS) options.addArguments('-headless');
@@ -274,8 +278,8 @@ async function main() {
 
   // ---------------------------------------------------------------- home
   await driver.get(BASE);
-  await exists('.home-panel');
   await watchErrors();
+  await exists('.home-panel');
   const title = (await text('.brand h1')).replace(/\s+/g, '');
   assert(title.includes('APEX') && title.includes('PIXELS'), 'home title shows APEX PIXELS');
   for (const act of ['race', 'circuits', 'time', 'practice', 'qualify', 'champ', 'garage', 'draw', 'settings']) {
