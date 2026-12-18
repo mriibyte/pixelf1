@@ -270,8 +270,6 @@ export class AIDriver {
     const grip = (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
     // The previous margin left 20–35% of available lateral grip unused. Give
     // bots more racing pace while preserving a skill-based reserve for errors.
-    const latMax = maxLateralAcceleration(grip, phys.damage) *
-      (0.62 + 0.26 * THREE.MathUtils.clamp(this.skill, 0, 1));
     // Braking profile: for every corner ahead, the speed this car may carry
     // now and still slow to that corner's limit. This is what lets the car
     // stay flat on a straight instead of braking for a bend 300 m away.
