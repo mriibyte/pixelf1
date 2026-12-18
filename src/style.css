@@ -3311,7 +3311,7 @@ html[data-res="640x360"] .hud-root { font-size: 100%; }
 /* Track designer rework: responsive live metrics and geometry controls. */
 .draw-controls {
   display: grid;
-  grid-template-columns: minmax(150px, 0.9fr) repeat(2, minmax(180px, 1.1fr));
+  grid-template-columns: minmax(140px, 0.8fr) repeat(3, minmax(160px, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
