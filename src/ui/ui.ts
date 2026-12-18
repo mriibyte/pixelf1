@@ -34,6 +34,7 @@ import { buildDrawnTrack, polylineLength } from '../track/loopBuilder';
 import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
 import { formatTime } from '../core/format';
+import { RES_ORDER } from '../core/resolutions';
 import type { ChampDriver, ChampionshipState } from '../game/championship';
 import { POINTS_TABLE } from '../game/championship';
 
@@ -1623,7 +1624,7 @@ export class UI {
     const g: GraphicsSettings = { ...o.graphics };
     const a: AudioSettings = { ...o.audio };
     const c: ControllerSettings = { ...o.controller };
-    const resolutions: ResId[] = ['320x180', '426x240', '640x360'];
+    const resolutions: ResId[] = RES_ORDER;
     const steerPct = Math.round(g.steer * 100);
     this.mount(`
       <div class="ui-screen">
