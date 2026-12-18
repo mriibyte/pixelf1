@@ -116,11 +116,18 @@ export class TrackPath {
     for (let i = 0; i < res; i++) {
       const pos = raw[i].clone();
       pos.y = heights[i];
-      const prev = raw[(i - 1 + res) % res];
-      const next = raw[(i + 1) % res];
-      const tangent = new THREE.Vector3().subVectors(next, prev);
-      tangent.y *= 0.35;
-      tangent.normalize();
+      const prevIndex = (i - 1 + res) % res;
+      const nextIndex = (i + 1) % res;
+      const prev = raw[prevIndex];
+      const next = raw[nextIndex];
+      // Bridge ramps alter the height profile after the centreline is sampled.
+      // Derive the tangent from the final road heights as well, or cars and
+      // trackside geometry see a flat direction while the rendered road climbs.
+      const tangent = new THREE.Vector3(
+        next.x - prev.x,
+        heights[nextIndex] - heights[prevIndex],
+        next.z - prev.z,
+      ).normalize();
       const right = new THREE.Vector3().crossVectors(tangent, UP).normalize();
       this.samples.push({
         pos,
