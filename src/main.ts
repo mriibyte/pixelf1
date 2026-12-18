@@ -510,6 +510,11 @@ class App {
         this.race.startSpectate();
         this.ui.spectateBar({
           running: this.race.liveSummary().running,
+          drivers: this.race.getSpectateOptions(),
+          selectedDriverId: this.race.spectateDriverId,
+          onSelectDriver: (id) => this.race?.selectSpectateDriver(id),
+          onPreviousDriver: () => this.race?.cycleSpectateDriver(-1),
+          onNextDriver: () => this.race?.cycleSpectateDriver(1),
           onResults: () => this.endRace(false),
           onFinalizeEarly: () => this.endRace(true),
         });
@@ -529,6 +534,7 @@ class App {
     this.liveClock = 0;
     const running = this.race.liveSummary().running;
     this.ui.setFinishLive(running > 0 ? `${running} STILL RUNNING` : 'ALL CARS FINISHED', running);
+    if (this.spectating) this.ui.setSpectateDriver(this.race.spectateDriverId);
     if (this.spectating && this.race.fieldDone) this.endRace(false);
   }
 
