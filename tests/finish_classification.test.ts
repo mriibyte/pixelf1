@@ -10,9 +10,9 @@ describe('early race finalisation', () => {
     ];
     const order = classifyFinishOrder(cars, (car) => 100 + (1 - car.progress) * 100);
 
-    expect(order.map((entry) => entry.car.id)).toEqual([2, 3, 1]);
-    expect(order[0].totalTime).toBe(118);
-    expect(order[1].totalTime).toBe(106);
+    expect(order.map((entry) => entry.car.id)).toEqual([3, 2, 1]);
+    expect(order[0].totalTime).toBe(106);
+    expect(order[1].totalTime).toBe(118);
     expect(order[2].totalTime).toBe(118);
     expect(order.every((entry) => entry.totalTime !== null)).toBe(true);
     expect(cars.filter((car) => !car.finished).every((car) => !car.retired)).toBe(true);
