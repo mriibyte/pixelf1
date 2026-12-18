@@ -25,7 +25,6 @@ import {
   gridSlotTexture,
   kerbTexture,
   pitBoxTexture,
-  pitMarkerTexture,
   sponsorTexture,
 } from '../core/textures';
 
@@ -253,7 +252,7 @@ export interface BuiltCircuit {
   path: TrackPath;
   startLights: StartLight[];
   pitLane: PitLane;
-  /** sign hanging over the player's garage, shown while approaching the pits */
+  /** Floating mission marker above the player's actual pit box. */
   pitMarker: THREE.Group;
   dispose: () => void;
 }
@@ -269,9 +268,13 @@ export function buildCircuit(
   const N = path.count;
   /** distance to the nearest other stretch of the lap, per sample */
   const clearance = lateralClearance(path);
+  // Pit walls need a longer adjacency skip than ordinary run-off barriers:
+  // otherwise nearby samples from the same straight falsely push the wall
+  // into the service lane.
   /** largest offset from the centreline that stays clear of the rest of the lap */
   const clearOffset = (i: number, desired: number, margin = 1): number =>
     Math.max(hw + 2, Math.min(desired, clearance[path.wrap(i)] - hw - margin));
+  const pitClearance = lateralClearance(path, 90);
   const bounds = path.bounds();
   const worldRadius = Math.max(
     300,
@@ -460,7 +463,7 @@ export function buildCircuit(
   const pitSpan = N - pitFrom + pitTo;
   let pitClear = Infinity;
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
-    pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
+    pitClear = Math.min(pitClear, pitClearance[path.wrap(i)]);
   }
   const pitOuter = Math.max(hw + 11, Math.min(hw + 22, pitClear - 3));
   const pitInner = hw + 2.2;
@@ -484,8 +487,13 @@ export function buildCircuit(
   const barrierTex = track(barrierTexture());
   const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
   // along the pit lane the barrier is pushed out to make room for the lane
-  const outerBarrier = (i: number): number =>
-    clearOffset(i, inPitWindow(pitLane, i, N) ? pitLane.outer + 2.4 : hw + 9.2, 0.8);
+  const outerBarrier = (i: number): number => {
+    if (!inPitWindow(pitLane, i, N)) return clearOffset(i, hw + 9.2, 0.8);
+    return Math.max(
+      hw + 2,
+      Math.min(pitLane.outer + 2.4, pitClearance[path.wrap(i)] - hw - 0.8),
+    );
+  };
   const barrierPlan = (
     sign: 1 | -1,
     sampleIndexAt?: (i: number) => number,
@@ -792,33 +800,79 @@ export function buildCircuit(
     group.add(garage);
   }
 
-  // the player's garage carries a sign, so the bay is obvious on approach
+  // A floating, high-contrast mission marker sits over the actual service
+  // marks (not behind the outer barrier on the garage roof), so it remains
+  // visible from the driver's approach and points at the exact stopping spot.
   const pitMarker = new THREE.Group();
   {
     const s = path.sample(pitLane.boxIndex);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(9, 2.8),
-      track(
-        new THREE.MeshBasicMaterial({
-          map: track(pitMarkerTexture()),
-          transparent: true,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      ),
+    const gold = track(
+      new THREE.MeshPhongMaterial({
+        color: 0xffc928,
+        emissive: 0x8a4d00,
+        emissiveIntensity: 0.8,
+        shininess: 90,
+      }),
     );
-    sign.position.y = 7.6;
-    pitMarker.add(sign);
-    for (const x of [-4.2, 4.2]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3, 0.18), gantryMat);
-      post.position.set(x, 6, 0);
-      pitMarker.add(post);
-    }
+    const red = track(
+      new THREE.MeshBasicMaterial({ color: 0xff3b30, side: THREE.DoubleSide }),
+    );
+    const spinner = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.55, 2.1, 8, 1, true),
+      track(new THREE.MeshBasicMaterial({ color: 0xffc928, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })),
+    );
+    beam.position.y = 1.25;
+    spinner.add(beam);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.24, 8, 24), gold);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.28;
+    spinner.add(ring);
+
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.1, 6, 24), red);
+    innerRing.rotation.x = Math.PI / 2;
+    innerRing.position.y = 0.32;
+    spinner.add(innerRing);
+
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.9, 1.9, 6), gold);
+    arrow.rotation.x = Math.PI;
+    arrow.position.y = 3.25;
+    spinner.add(arrow);
+    pitMarker.add(spinner);
+
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 256;
+    labelCanvas.height = 64;
+    const ctx = labelCanvas.getContext('2d')!;
+    ctx.fillStyle = '#17100a';
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = '#ffc928';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(3, 3, 250, 58);
+    ctx.fillStyle = '#fff4c2';
+    ctx.font = 'bold 30px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('YOUR BOX', 128, 33);
+    const labelTexture = track(new THREE.CanvasTexture(labelCanvas));
+    labelTexture.magFilter = THREE.NearestFilter;
+    labelTexture.minFilter = THREE.NearestFilter;
+    labelTexture.generateMipmaps = false;
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.4, 1.6),
+      track(new THREE.MeshBasicMaterial({ map: labelTexture, side: THREE.DoubleSide, transparent: true, depthWrite: false })),
+    );
+    label.position.y = 4.65;
+    pitMarker.add(label);
+
     pitMarker.position.set(
-      s.pos.x + s.right.x * garageOff,
-      GROUND_Y,
-      s.pos.z + s.right.z * garageOff,
+      s.pos.x + s.right.x * pitLane.serviceLane,
+      s.pos.y + 0.15,
+      s.pos.z + s.right.z * pitLane.serviceLane,
     );
+    pitMarker.userData.baseY = s.pos.y + 0.15;
+    pitMarker.userData.spinner = spinner;
     pitMarker.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     pitMarker.visible = false;
     group.add(pitMarker);

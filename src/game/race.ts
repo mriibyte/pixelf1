@@ -705,17 +705,24 @@ export class Race {
     if (this.rain) this.rain.update(dt, this.cameraRig.camera);
   }
 
-  /** Sway the garage sign while the player is in the pit lane. */
+  /** Animate the floating pit-box marker and reveal it on the approach. */
   private updatePitMarker(): void {
     const marker = this.circuit.pitMarker;
+    const metresToBox =
+      Math.abs(boxDistance(this.player.index, this.path.count, this.player.pitBox)) *
+      this.path.spacing;
     const show =
       this.phase === 'racing' &&
-      this.playerInPit &&
       !this.player.pitExit &&
-      this.player.pitService <= 0;
+      this.player.pitService <= 0 &&
+      (this.playerInPit || metresToBox <= 220);
     marker.visible = show;
     if (!show) return;
-    marker.scale.setScalar(1 + 0.05 * Math.sin(this.time * 6));
+    const spinner = marker.userData.spinner as THREE.Group | undefined;
+    if (spinner) spinner.rotation.y = this.time * 0.85;
+    const baseY = Number(marker.userData.baseY ?? -0.75);
+    marker.position.y = baseY + Math.sin(this.time * 3.2) * 0.22;
+    marker.scale.setScalar(1 + 0.045 * Math.sin(this.time * 5.5));
   }
 
   private updateAudio(input: Input): void {

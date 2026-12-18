@@ -312,9 +312,14 @@ export class TrackPath {
 }
 
 /** Distance to the nearest non-adjacent part of the lap at every sample. */
-export function lateralClearance(path: TrackPath): Float32Array {
+const clearanceCache = new WeakMap<TrackPath, Map<number, Float32Array>>();
+
+export function lateralClearance(path: TrackPath, adjacentSkipMetres = 26): Float32Array {
+  const cachedBySkip = clearanceCache.get(path);
+  const cached = cachedBySkip?.get(adjacentSkipMetres);
+  if (cached) return cached;
   const n = path.count;
-  const skip = Math.max(10, Math.round(26 / path.spacing));
+  const skip = Math.max(10, Math.round(adjacentSkipMetres / path.spacing));
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = path.samples[i].pos;
@@ -328,6 +333,9 @@ export function lateralClearance(path: TrackPath): Float32Array {
     }
     out[i] = best;
   }
+  const cache = cachedBySkip ?? new Map<number, Float32Array>();
+  cache.set(adjacentSkipMetres, out);
+  if (!cachedBySkip) clearanceCache.set(path, cache);
   return out;
 }
 

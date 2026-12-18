@@ -34,13 +34,22 @@ export function makeSurfaceResolver(
 ): SurfaceResolver {
   const baseGrip = theme === 'wet' ? 0.8 : 1;
   const clearance = lateralClearance(path);
+  // Pit geometry ignores a wider stretch of the same continuous road when
+  // finding nearby track, so the pit barrier can sit beyond the service lane.
+  const pitClearance = pit ? lateralClearance(path, 90) : clearance;
   return {
     // Match the exact per-sample offset used to build the visible guardrails.
-    // On tight sections those rails are pulled inward to avoid another stretch
-    // of track; the collision boundary must follow them rather than stay fixed.
+    // The outer pit-lane barrier is deliberately moved outward to make room
+    // for the service lane. Keep the collision boundary in sync with it;
+    // otherwise cars hit an invisible copy of the normal track barrier before
+    // they can reach their own pit box.
     barrierOffsetAt(index) {
       const hw = path.halfWidth;
-      return Math.max(hw + 2, Math.min(hw + 9.2, clearance[path.wrap(index)] - hw - 1));
+      const i = path.wrap(index);
+      if (pit && inPitWindow(pit, i, path.count)) {
+        return Math.max(hw + 2, Math.min(pit.outer + 2.4, pitClearance[i] - hw - 0.8));
+      }
+      return Math.max(hw + 2, Math.min(hw + 9.2, clearance[i] - hw - 1));
     },
     resolve(pos, hint) {
       const n = path.nearest(pos, hint);
