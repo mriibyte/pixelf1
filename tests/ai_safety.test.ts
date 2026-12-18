@@ -24,12 +24,21 @@ describe('AI braking safety', () => {
     expect(target).toBe(32);
   });
 
-  it('still detects a stopped leader at the same progress instead of dropping it', () => {
+  it('ignores cars behind and follows the nearest car ahead', () => {
     const lead = closestTrafficLead([
       { gap: -0.2, lat: 0, speed: 0 },
       { gap: 3.4, lat: 4, speed: 25 },
+      { gap: 11, lat: -2, speed: 20 },
     ]);
-    expect(lead).toEqual({ gap: 0.05, lat: 0, speed: 0 });
+    expect(lead).toEqual({ gap: 3.4, lat: 4, speed: 25 });
+  });
+
+  it('does not invent a leader when every other car is behind', () => {
+    const lead = closestTrafficLead([
+      { gap: -0.2, lat: 0, speed: 0 },
+      { gap: -7, lat: 4, speed: 18 },
+    ]);
+    expect(lead).toBeNull();
   });
 
   it('keeps low-speed steering lock stronger than the old high fade', () => {
