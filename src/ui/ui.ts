@@ -1149,7 +1149,10 @@ export class UI {
       def.banking = banking.slice();
       built = def;
       if (selectedCorner >= corners.length) selectedCorner = -1;
-      updateLengthDisplay(path.length);
+      // Keep the automatic estimate visible even when the player chose a
+      // different target length with the manual slider.
+      if (autoLengthM <= 0) updateLengthDisplay(path.length);
+      else updateTargetDisplay();
       updatePreviewPoints(def.points);
       renderLayoutImpl(path);
       hint.textContent = 'CIRCUIT BUILT · REVIEW THE SHAPE AND SAVE WHEN READY';
