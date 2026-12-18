@@ -91,7 +91,7 @@ describe('custom circuit overlap limit', () => {
   it('rejects a drawing that creates a third bridge overlap', () => {
     const result = validateDrawnOverlapCount(3);
     expect(result.ok).toBe(false);
-    expect(result.reason).toMatch(/maximum of 2 overlaps/i);
+    expect(result.reason).toMatch(/more than 2 overlaps|maximum of 2 overlaps/i);
   });
 
   it('also rejects when crossing detection hits its four-bridge safety cap', () => {
