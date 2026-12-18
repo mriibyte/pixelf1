@@ -22,6 +22,8 @@ describe('vehicle-to-vehicle collision response', () => {
     expect(result.collided).toBe(true);
     expect(a.speed).toBeCloseTo(beforeA, 4);
     expect(b.speed).toBeCloseTo(beforeB, 4);
+    expect(a.yawRate).toBeCloseTo(0, 2);
+    expect(b.yawRate).toBeCloseTo(0, 2);
     expect(a.pos.x).toBeLessThan(b.pos.x);
   });
 
