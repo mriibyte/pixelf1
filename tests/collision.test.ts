@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { CarPhysics } from '../src/car/physics';
 import { resolveVehicleCollision } from '../src/car/collision';
 
 function makeCar(x: number, z: number, yaw = 0): CarPhysics {
   const car = new CarPhysics(90, 30);
-  car.reset(new (requireThreeVector())(x, 0, z), yaw);
+  car.reset(new THREE.Vector3(x, 0, z), yaw);
   return car;
-}
-
-function requireThreeVector(): typeof import('three').Vector3 {
-  // Kept as a function so the helper remains explicit at each test site.
-  return require('three').Vector3;
 }
 
 describe('vehicle-to-vehicle collision response', () => {
