@@ -1676,7 +1676,7 @@ export class UI {
             <div class="seg settings-res">
               ${resolutions.map((r) => `<button class="segbtn${g.res === r ? ' active' : ''}" data-res="${r}">${r.replace('x', ' × ')}</button>`).join('')}
             </div>
-            <div class="card-sub">LOWER IS CHUNKIER · HIGHER IS SHARPER</div>
+            <div class="card-sub">NEAREST-NEIGHBOUR PIXEL RENDERING · MORE DETAIL AT HIGHER SIZES</div>
           </section>
 
           <section class="set-section">
