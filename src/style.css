@@ -3306,3 +3306,71 @@ html[data-res="640x360"] .hud-root { font-size: 100%; }
   .stats-grid { grid-template-columns: 1fr; }
   .results-panel { max-height: 92vh; overflow-y: auto; }
 }
+
+
+/* Track designer rework: responsive live metrics and geometry controls. */
+.draw-controls {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) repeat(2, minmax(180px, 1.1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.draw-metric,
+.draw-control {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid rgba(72, 229, 245, 0.23);
+  background: linear-gradient(120deg, rgba(14, 30, 47, 0.9), rgba(6, 13, 22, 0.82));
+}
+.draw-metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.draw-metric b {
+  color: var(--amber);
+  font-size: clamp(20px, 2.2vw, 28px);
+  letter-spacing: 0.02em;
+}
+.draw-metric small,
+.draw-control small {
+  color: rgba(180, 200, 220, 0.68);
+  font-size: 8px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+}
+.draw-control {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.draw-control .field-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+.draw-control .field-label b {
+  color: var(--cyan);
+}
+.draw-control .range {
+  width: 100%;
+  margin: 2px 0;
+}
+@media (max-width: 700px) {
+  .draw-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .draw-metric {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 420px) {
+  .draw-controls {
+    grid-template-columns: 1fr;
+  }
+  .draw-metric {
+    grid-column: auto;
+  }
+}
