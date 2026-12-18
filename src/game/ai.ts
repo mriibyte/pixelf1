@@ -254,7 +254,7 @@ export class AIDriver {
     // now and still slow to that corner's limit. This is what lets the car
     // stay flat on a straight instead of braking for a bend 300 m away.
     const BRAKE_DECEL = maxBrakingDeceleration(grip);
-    const scanM = Math.min(440, 45 + speed * speed / (2 * BRAKE_DECEL));
+    const scanM = Math.min(700, 45 + speed * speed / (2 * BRAKE_DECEL));
     const stride = Math.max(1, Math.round(3 / path.spacing));
     let targetSpeed = 1e4;
     for (let k = 1; k * stride * path.spacing <= scanM; k++) {
