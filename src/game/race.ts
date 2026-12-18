@@ -718,8 +718,10 @@ export class Race {
       (this.playerInPit || metresToBox <= 220);
     marker.visible = show;
     if (!show) return;
-    marker.rotation.y = this.time * 0.85;
-    marker.position.y = -0.75 + Math.sin(this.time * 3.2) * 0.22;
+    const spinner = marker.userData.spinner as THREE.Group | undefined;
+    if (spinner) spinner.rotation.y = this.time * 0.85;
+    const baseY = Number(marker.userData.baseY ?? -0.75);
+    marker.position.y = baseY + Math.sin(this.time * 3.2) * 0.22;
     marker.scale.setScalar(1 + 0.045 * Math.sin(this.time * 5.5));
   }
 
