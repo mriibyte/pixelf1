@@ -1,13 +1,8 @@
 import * as THREE from 'three';
+import { RES_ORDER, RES_PRESETS } from './resolutions';
+import type { ResId } from '../types';
 
-export const RES_PRESETS = {
-  '320x180': [320, 180],
-  '426x240': [426, 240],
-  '640x360': [640, 360],
-} as const;
-
-export type ResName = keyof typeof RES_PRESETS;
-export const RES_ORDER: ResName[] = ['320x180', '426x240', '640x360'];
+export type ResName = ResId;
 
 /**
  * Renders the 3D scene into a small offscreen WebGLRenderTarget with nearest-neighbour
@@ -24,9 +19,9 @@ export class PixelRenderer {
   private quad: THREE.Mesh;
   width: number;
   height: number;
-  private resName: ResName = '426x240';
+  private resName: ResName = '640x360';
 
-  constructor(canvas: HTMLCanvasElement, res: ResName = '426x240') {
+  constructor(canvas: HTMLCanvasElement, res: ResName = '640x360') {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,

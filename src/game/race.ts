@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings } from '../types';
 import type { GhostFrame } from '../core/storage';
 import { saveBest, saveGhost } from '../core/storage';
+import { createReferenceGhostFrames } from './ghost';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
 import { buildCircuit, type BuiltCircuit } from '../track/geometry';
 import { gridSlots, type GridSlot } from '../track/grid';
@@ -245,6 +246,7 @@ export class Race {
   private ghostVisual: CarVisual | null = null;
   private ghostTimeMs: number | null;
   private storedGhostFrames: GhostFrame[] | null = null;
+  private referenceGhost = false;
   private onPlayerFinished: (r: RaceResult) => void;
   private camPos = new THREE.Vector3();
   private playerInPit = false;
@@ -396,12 +398,28 @@ export class Race {
       });
     }
 
-    if (opts.ghostFrames && opts.ghostFrames.length > 1) {
-      this.storedGhostFrames = opts.ghostFrames;
-      this.ghostVisual = createCarVisual(opts.livery);
-      this.ghostVisual.setGhost(true);
-      this.ghostVisual.group.visible = false;
-      this.scene.add(this.ghostVisual.group);
+    if (opts.mode === 'time') {
+      const savedFrames =
+        opts.ghostFrames && opts.ghostFrames.length > 1 ? opts.ghostFrames : null;
+      // A saved personal-best lap wins. On a fresh circuit, generate a
+      // beatable reference ghost so "CHASE THE GHOST" always has a car.
+      this.referenceGhost = !savedFrames;
+      this.storedGhostFrames =
+        savedFrames ??
+        createReferenceGhostFrames(
+          this.path,
+          this.ghostTimeMs == null ? null : this.ghostTimeMs / 1000,
+        );
+      if (this.ghostTimeMs == null) {
+        const lastFrame = this.storedGhostFrames[this.storedGhostFrames.length - 1];
+        this.ghostTimeMs = lastFrame ? lastFrame.t * 1000 : null;
+      }
+      if (this.storedGhostFrames.length > 1) {
+        this.ghostVisual = createCarVisual(opts.livery);
+        this.ghostVisual.setGhost(true);
+        this.ghostVisual.group.visible = false;
+        this.scene.add(this.ghostVisual.group);
+      }
     }
 
     // the safety car is a real car on the circuit, not a banner
@@ -869,6 +887,10 @@ export class Race {
       const surface = this.resolver.resolve(car.phys.pos, car.hint);
       car.hint = surface.index;
       car.lateral = surface.lateral;
+      // Physics integrates cars in X/Z only. Keep their world height locked to
+      // the selected road sample so a car stays on the upper or lower deck as
+      // it traverses an overpass instead of retaining its spawn height.
+      car.phys.pos.y = this.path.sample(surface.index).pos.y;
       const air = this.airFor(car);
       car.phys.draft = air.tow;
       car.phys.dirtyAir = air.dirty;
@@ -2028,6 +2050,7 @@ export class Race {
           saveGhost(this.trackId, car.lapTrace);
           this.ghostTimeMs = lapTime * 1000;
           this.storedGhostFrames = car.lapTrace;
+          this.referenceGhost = false;
         }
       }
     }
@@ -2252,7 +2275,7 @@ export class Race {
           : this.message ||
             (this.mode === 'time'
               ? best
-                ? `GHOST ${formatTime(best)}`
+                ? `${this.referenceGhost ? 'PACE GHOST' : 'GHOST'} ${formatTime(best)}`
                 : 'NO GHOST YET'
               : this.mode === 'qualifying'
                 ? 'QUALIFYING · BEST LAP SETS THE GRID'

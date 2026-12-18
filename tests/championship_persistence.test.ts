@@ -494,9 +494,15 @@ describe('save-data validation and failure handling', () => {
       JSON.stringify({ res: '9999x1', crt: 'yes', steer: 99 }),
     );
     const g = loadGraphics();
-    expect(g.res).toBe('426x240');
+    expect(g.res).toBe('640x360');
     expect(g.crt).toBe(true);
     expect(g.steer).toBe(2);
+
+    // Previously saved ultra-low modes migrate to the new readable floor.
+    for (const res of ['320x180', '426x240']) {
+      localStorage.setItem(STORAGE_KEYS.graphics, JSON.stringify({ res }));
+      expect(loadGraphics().res).toBe('640x360');
+    }
 
     localStorage.setItem(
       STORAGE_KEYS.livery,

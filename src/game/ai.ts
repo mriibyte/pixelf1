@@ -45,7 +45,28 @@ const DIFFICULTY_AGGRO: Record<Difficulty, number> = {
 };
 
 export function aiMaxSpeed(difficulty: Difficulty): number {
-  return difficulty === 'rookie' ? 92 : difficulty === 'pro' ? 99 : 105;
+  // Bots should be able to race alongside the player's 95 m/s cap instead of
+  // losing a straight-line drag race before cornering skill even matters.
+  return difficulty === 'rookie' ? 96 : difficulty === 'pro' ? 103 : 110;
+}
+
+export function aiPaceMultiplier(skill: number, seed: number, variation = 0.5): number {
+  const driverSkill = THREE.MathUtils.clamp(skill, 0, 1);
+  const machinerySpread = (Math.abs(Math.trunc(seed)) % 7) * 0.004;
+  const formSpread = THREE.MathUtils.clamp(variation, 0, 1) * 0.012;
+  return 1.015 + driverSkill * 0.045 + machinerySpread + formSpread;
+}
+
+export function aiCornerSpeedLimit(
+  curvature: number,
+  grip: number,
+  damage: number,
+  skill: number,
+): number {
+  if (curvature <= 1e-5) return Number.POSITIVE_INFINITY;
+  const margin = 0.62 + 0.26 * THREE.MathUtils.clamp(skill, 0, 1);
+  const lateralBudget = maxLateralAcceleration(grip, damage) * margin;
+  return Math.sqrt(lateralBudget / curvature);
 }
 
 export function aiSkill(difficulty: Difficulty): number {
@@ -59,14 +80,13 @@ export function aiSkill(difficulty: Difficulty): number {
 export function closestTrafficLead(
   traffic: ReadonlyArray<{ gap: number; lat: number; speed: number }>,
 ): { gap: number; lat: number; speed: number } | null {
-  // A car that is stopped directly ahead can have almost identical lap
-  // progress to the follower. Keep tiny negative gaps as overlap hazards,
-  // clamping them to a small positive headway instead of silently ignoring it.
+  // Progress is signed relative to this driver: positive means the other
+  // car is ahead, negative means it is behind. Treating a tiny negative gap
+  // as a stopped leader made the whole AI field brake for cars chasing them.
   let closest: { gap: number; lat: number; speed: number } | null = null;
   for (const car of traffic) {
-    if (car.gap < -0.75) continue;
-    const candidate = { ...car, gap: Math.max(0.05, car.gap) };
-    if (!closest || candidate.gap < closest.gap) closest = candidate;
+    if (!Number.isFinite(car.gap) || car.gap <= 0.05) continue;
+    if (!closest || car.gap < closest.gap) closest = car;
   }
   return closest;
 }
@@ -109,7 +129,7 @@ export class AIDriver {
     // start on the car's grid slot, not on the centre line: otherwise every
     // car pulls across at lights out and the rows drive into each other
     this.offset = startOffset;
-    this.pace = 0.945 + (seed % 7) * 0.011 + Math.random() * 0.02;
+    this.pace = aiPaceMultiplier(skill, seed, Math.random());
   }
 
   update(w: AIWorld, difficulty: Difficulty, dt: number): DriveInput {
@@ -248,8 +268,8 @@ export class AIDriver {
     // corner speed budget the tyres really give. The margin below it covers
     // the driver's line error: a skilled driver uses more of the tyres.
     const grip = (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
-    const cornerMargin = 0.56 + 0.25 * this.skill;
-    const latMax = maxLateralAcceleration(grip, phys.damage) * cornerMargin;
+    // The previous margin left 20–35% of available lateral grip unused. Give
+    // bots more racing pace while preserving a skill-based reserve for errors.
     // Braking profile: for every corner ahead, the speed this car may carry
     // now and still slow to that corner's limit. This is what lets the car
     // stay flat on a straight instead of braking for a bend 300 m away.
@@ -259,7 +279,7 @@ export class AIDriver {
     let targetSpeed = 1e4;
     for (let k = 1; k * stride * path.spacing <= scanM; k++) {
       const curv = Math.abs(path.sample(idx + k * stride).curvature);
-      const vCorner = curv > 1e-5 ? Math.sqrt(latMax / curv) : 1e4;
+      const vCorner = Math.min(1e4, aiCornerSpeedLimit(curv, grip, phys.damage, this.skill));
       const d = k * stride * path.spacing;
       targetSpeed = Math.min(targetSpeed, Math.sqrt(vCorner * vCorner + 2 * BRAKE_DECEL * d));
     }

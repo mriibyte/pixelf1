@@ -291,6 +291,11 @@ async function main() {
   // ------------------------------------------------------------ settings
   await click('[data-act="settings"]');
   await exists('.settings-panel');
+  const resolutionOptions = await js(`return Array.from(document.querySelectorAll('.settings-res [data-res]')).map((el) => el.dataset.res)`);
+  assert(
+    JSON.stringify(resolutionOptions) === JSON.stringify(['640x360', '800x450', '960x540', '1280x720']),
+    `settings offer readable pixel resolutions (got ${resolutionOptions.join(', ')})`,
+  );
   await setRange('[data-audio="master"]', 55);
   assert((await text('#val-audio-master')).includes('55%'), 'audio master slider updates label');
   const storedAudio = await js(`return localStorage.getItem('apexf1.audio.v1') || ''`);
@@ -497,6 +502,7 @@ async function main() {
   await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'time trial HUD');
   await textIncludes('#h-mode', 'TIME TRIAL');
   await sleep(5200);
+  assert((await text('#h-extra')).includes('GHOST'), 'time trial always has a visible ghost target');
   // next-tyre keys update the pit compound
   await press('3');
   await textIncludes('#h-tyrenext', 'H');
@@ -511,7 +517,8 @@ async function main() {
   assert(resBefore !== resAfter, `P cycles render resolution (${resBefore} -> ${resAfter})`);
   await press('p');
   await press('p');
-  assert((await js(`return document.documentElement.dataset.res`)) === resBefore, 'resolution cycles back after three presses');
+  await press('p');
+  assert((await js(`return document.documentElement.dataset.res`)) === resBefore, 'resolution cycles back after four presses');
   await shot('12-time-trial');
   ok('time trial starts, tyre keys, camera cycle and resolution key all work');
   await press(Key.ESCAPE);

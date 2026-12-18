@@ -116,11 +116,18 @@ export class TrackPath {
     for (let i = 0; i < res; i++) {
       const pos = raw[i].clone();
       pos.y = heights[i];
-      const prev = raw[(i - 1 + res) % res];
-      const next = raw[(i + 1) % res];
-      const tangent = new THREE.Vector3().subVectors(next, prev);
-      tangent.y *= 0.35;
-      tangent.normalize();
+      const prevIndex = (i - 1 + res) % res;
+      const nextIndex = (i + 1) % res;
+      const prev = raw[prevIndex];
+      const next = raw[nextIndex];
+      // Bridge ramps alter the height profile after the centreline is sampled.
+      // Derive the tangent from the final road heights as well, or cars and
+      // trackside geometry see a flat direction while the rendered road climbs.
+      const tangent = new THREE.Vector3(
+        next.x - prev.x,
+        heights[nextIndex] - heights[prevIndex],
+        next.z - prev.z,
+      ).normalize();
       const right = new THREE.Vector3().crossVectors(tangent, UP).normalize();
       this.samples.push({
         pos,
@@ -253,21 +260,32 @@ export class TrackPath {
   nearest(pos: THREE.Vector3, hint = -1): { index: number; lateral: number; distSq: number } {
     let best = -1;
     let bestD = Infinity;
+    let bestVerticalError = Infinity;
     const check = (i: number) => {
-      const p = this.samples[this.wrap(i)].pos;
+      const index = this.wrap(i);
+      const p = this.samples[index].pos;
       const dx = pos.x - p.x;
+      const dy = pos.y - p.y;
       const dz = pos.z - p.z;
-      const d = dx * dx + dz * dz;
+      // The track is a 3D loop: at a flyover, two road samples can share the
+      // same x/z but belong to different decks. Include height when resolving
+      // the surface so a car cannot snap to the road passing underneath.
+      const d = dx * dx + dy * dy + dz * dz;
       if (d < bestD) {
         bestD = d;
-        best = this.wrap(i);
+        bestVerticalError = Math.abs(dy);
+        best = index;
       }
     };
     if (hint >= 0) {
       for (let k = -30; k <= 30; k++) check(hint + k);
-      if (bestD > 3600) {
+      // If the hint belongs to the other level of a bridge, a local search
+      // alone cannot see the correct deck. Re-check the whole path whenever
+      // the closest hinted sample is several metres above/below the car.
+      if (bestD > 3600 || (this.bridges.length > 0 && bestVerticalError > 2.5)) {
         best = -1;
         bestD = Infinity;
+        bestVerticalError = Infinity;
       }
     }
     if (best < 0) {

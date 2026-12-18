@@ -223,6 +223,22 @@ export interface LoopValidation {
   reason?: string;
 }
 
+/** Custom drawings may create at most two automatic flyover crossings. */
+export const MAX_DRAWN_OVERLAPS = 2;
+
+export function validateDrawnOverlapCount(overlapCount: number): LoopValidation {
+  if (!Number.isFinite(overlapCount) || overlapCount < 0) {
+    return { ok: false, reason: 'Could not validate the circuit overlaps. Draw it again.' };
+  }
+  if (overlapCount > MAX_DRAWN_OVERLAPS) {
+    return {
+      ok: false,
+      reason: 'This drawing creates more than 2 overlaps. Keep a maximum of 2 bridge crossings.',
+    };
+  }
+  return { ok: true };
+}
+
 /** Self-crossings remain valid: TrackPath raises crossing sections into flyovers. */
 export function validateLoop(points: Pt[]): LoopValidation {
   if (points.length < 12) return { ok: false, reason: 'Draw a longer loop before building.' };
