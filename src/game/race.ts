@@ -410,7 +410,7 @@ export class Race {
           this.path,
           this.ghostTimeMs == null ? null : this.ghostTimeMs / 1000,
         );
-      if (this.referenceGhost && this.ghostTimeMs == null) {
+      if (this.ghostTimeMs == null) {
         const lastFrame = this.storedGhostFrames[this.storedGhostFrames.length - 1];
         this.ghostTimeMs = lastFrame ? lastFrame.t * 1000 : null;
       }
