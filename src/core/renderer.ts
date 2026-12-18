@@ -19,9 +19,9 @@ export class PixelRenderer {
   private quad: THREE.Mesh;
   width: number;
   height: number;
-  private resName: ResName = '426x240';
+  private resName: ResName = '640x360';
 
-  constructor(canvas: HTMLCanvasElement, res: ResName = '426x240') {
+  constructor(canvas: HTMLCanvasElement, res: ResName = '640x360') {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
