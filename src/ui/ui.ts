@@ -1414,7 +1414,7 @@ export class UI {
       const id = Number(driverSelect.value);
       if (Number.isFinite(id)) o.onSelectDriver(id);
     });
-    this.root.querySelector<HTMLElement>('[data-act="driver-prev]')?.addEventListener('click', o.onPreviousDriver);
+    this.root.querySelector<HTMLElement>('[data-act="driver-prev"]')?.addEventListener('click', o.onPreviousDriver);
     this.root.querySelector<HTMLElement>('[data-act="driver-next]')?.addEventListener('click', o.onNextDriver);
     resultsBtn?.addEventListener('click', () => {
       if (this.finishRunning > 0) {
