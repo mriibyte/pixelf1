@@ -538,7 +538,10 @@ export class Race {
     // Early finalisation freezes the live order and projects finish times for
     // the cars still running. It must not convert every unfinished car into a
     // retirement; only genuine mechanical/crash retirements are DNFs.
-    const final = !finalizeEarly || !hadRunning;
+    // Any classification made while cars are still running must remain
+    // provisional, including the automatic maximum-spectate-timeout path.
+    // Explicit finalisation is tracked separately for the results label.
+    const final = !hadRunning;
     return this.buildResult(final, finalizeEarly && hadRunning);
   }
 
