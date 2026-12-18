@@ -31,6 +31,9 @@ import { driverKey, PLAYER_KEY } from './championship';
 import type { Input } from '../core/input';
 import type { HudState, TimingRow } from '../ui/hud';
 import { formatTime } from '../core/format';
+import { resolveVehicleCollision } from '../car/collision';
+import { classifyFinishOrder } from './finish';
+import { cycleSpectateDriver, pickRunningSpectateDriver } from './spectate';
 
 interface Car {
   id: number;
@@ -445,31 +448,68 @@ export class Race {
    */
   private get viewCar(): Car {
     if (!this.spectating) return this.player;
-    if (
-      !this.spectateTarget ||
-      this.spectateTarget.finished ||
-      this.spectateTarget.retired
-    ) {
+    if (!this.spectateTarget || this.spectateTarget.retired) {
       this.spectateTarget = this.pickSpectate();
     }
     return this.spectateTarget ?? this.player;
+  }
+
+  /** Drivers available in the broadcast selector, ordered by current position. */
+  getSpectateOptions(): Array<{ id: number; name: string; position: number; isPlayer: boolean; finished: boolean }> {
+    return this.cars
+      .filter((car) => !car.retired)
+      .slice()
+      .sort((a, b) => a.position - b.position)
+      .map((car) => ({
+        id: car.id,
+        name: car.name,
+        position: car.position,
+        isPlayer: car.isPlayer,
+        finished: car.finished,
+      }));
+  }
+
+  get spectateDriverId(): number | null {
+    return this.spectateTarget?.id ?? null;
+  }
+
+  /** Change the broadcast camera to a specific non-retired driver. */
+  selectSpectateDriver(id: number): boolean {
+    if (!this.spectating) return false;
+    const car = this.cars.find((candidate) => candidate.id === id && !candidate.retired);
+    if (!car) return false;
+    this.spectateTarget = car;
+    this.refreshCamPos();
+    this.cameraRig.snap(this.camPosOf(car), car.phys.yaw);
+    return true;
+  }
+
+  /** Cycle through the field in position order, skipping retired cars. */
+  cycleSpectateDriver(direction: number): boolean {
+    if (!this.spectating) return false;
+    const next = cycleSpectateDriver(
+      this.cars,
+      this.spectateTarget?.id ?? null,
+      direction,
+    );
+    return next ? this.selectSpectateDriver(next.id) : false;
   }
 
   /** Start watching the rest of the field after the player's flag. */
   startSpectate(): void {
     this.spectating = true;
     this.spectateTarget = this.pickSpectate();
+    // A broadcast-style follow shot is steadier than the player's chase cam.
+    this.cameraRig.mode = 3;
+    this.lastViewCar = null;
     const car = this.spectateTarget ?? this.player;
     this.refreshCamPos();
     this.cameraRig.snap(this.camPosOf(car), car.phys.yaw);
   }
 
-  /** Best-placed car still running, or null when the field has finished. */
+  /** Best-placed car still racing, or null when the field has finished. */
   private pickSpectate(): Car | null {
-    const running = this.cars
-      .filter((c) => !c.finished && !c.retired)
-      .sort((a, b) => a.position - b.position);
-    return running[0] ?? null;
+    return pickRunningSpectateDriver(this.cars);
   }
 
   /** True when every car has taken the flag (or the wait has run out). */
@@ -495,12 +535,11 @@ export class Race {
     this.resultSent = true;
     this.spectating = false;
     const hadRunning = this.cars.some((c) => !c.finished && !c.retired);
-    if (finalizeEarly) {
-      for (const c of this.cars) {
-        if (!c.finished && !c.retired) c.retired = true;
-      }
-    }
-    return this.buildResult(true, finalizeEarly && hadRunning);
+    // Early finalisation freezes the live order and projects finish times for
+    // the cars still running. It must not convert every unfinished car into a
+    // retirement; only genuine mechanical/crash retirements are DNFs.
+    const final = !finalizeEarly || !hadRunning;
+    return this.buildResult(final, finalizeEarly && hadRunning);
   }
 
   /**
@@ -695,10 +734,9 @@ export class Race {
       this.camPos,
       view.phys.yaw,
       view.phys.speed,
-      view.shake,
+      this.spectating ? 0 : view.shake,
       null,
     );
-    this.player.shake = Math.max(0, this.player.shake - dt * 1.6);
     this.updateGhost();
     this.updatePitMarker();
     this.updateAudio(input);
@@ -814,7 +852,8 @@ export class Race {
     }
 
     for (const car of this.cars) {
-              if (car.startDelay > 0) {
+      car.shake = Math.max(0, car.shake - dt * 2.2);
+      if (car.startDelay > 0) {
         car.startDelay = Math.max(0, car.startDelay - dt);
         continue;
       }
@@ -907,7 +946,7 @@ export class Race {
               playerProgress: this.player.progress,
               // the AI plans its corner speeds on the grip it actually has:
               // rain and worn tyres both shorten the braking zone
-              grip: this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
+              grip: surface.grip * this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
               pit: this.aiPitTarget(pit),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
@@ -1337,16 +1376,6 @@ export class Race {
       car.shake = Math.min(1, car.shake + (car.isPlayer ? 0.35 : 0.25));
       if (car.isPlayer) getAudio().impact(0.3 + Math.abs(vn) * 0.12);
     }
-  }
-
-  /** Two circles per car approximate the long, narrow body. */
-  private carCircles(car: Car): Array<{ x: number; z: number }> {
-    const fx = Math.sin(car.phys.yaw) * 1.35;
-    const fz = Math.cos(car.phys.yaw) * 1.35;
-    return [
-      { x: car.phys.pos.x + fx, z: car.phys.pos.z + fz },
-      { x: car.phys.pos.x - fx, z: car.phys.pos.z - fz },
-    ];
   }
 
   /**
@@ -1885,16 +1914,10 @@ export class Race {
 
   private resolveCarCollisions(): void {
     if (!this.collisionsEnabled) return;
-    const RADIUS = 1.24;
-    const MIN_D = RADIUS * 2;
     for (let i = 0; i < this.cars.length; i++) {
       const a = this.cars[i];
       if (a.finished) continue;
-      // Two cars in the pit lane only pass each other when they are in
-      // different lanes, or when one sits being serviced. Cars in the same
-      // lane still touch instead of driving through one another.
       const aInPit = inPitWindow(this.circuit.pitLane, a.index, this.path.count);
-      const ca = this.carCircles(a);
       for (let j = i + 1; j < this.cars.length; j++) {
         const b = this.cars[j];
         if (b.finished) continue;
@@ -1903,67 +1926,19 @@ export class Race {
           const apart = Math.abs(a.lateral - b.lateral) > 2.2;
           if (apart || a.pitService > 0 || b.pitService > 0) continue;
         }
-        const far = 6.6;
-        const dx0 = b.phys.pos.x - a.phys.pos.x;
-        const dz0 = b.phys.pos.z - a.phys.pos.z;
-        if (dx0 * dx0 + dz0 * dz0 > far * far) continue;
-        const cb = this.carCircles(b);
-        let bestPen = 0;
-        let nx = 0;
-        let nz = 0;
-        let cx = 0;
-        let cz = 0;
-        for (const p of ca) {
-          for (const q of cb) {
-            const dx = q.x - p.x;
-            const dz = q.z - p.z;
-            const d2 = dx * dx + dz * dz;
-            if (d2 < 1e-6) continue;
-            const d = Math.sqrt(d2);
-            const pen = MIN_D - d;
-            if (pen > bestPen) {
-              bestPen = pen;
-              nx = dx / d;
-              nz = dz / d;
-              cx = (p.x + q.x) * 0.5;
-              cz = (p.z + q.z) * 0.5;
-            }
-          }
-        }
-        if (bestPen <= 0) continue;
-        // separate first so the cars never overlap, then exchange momentum
-        const push = bestPen * 0.5;
-        a.phys.pos.x -= nx * push;
-        a.phys.pos.z -= nz * push;
-        b.phys.pos.x += nx * push;
-        b.phys.pos.z += nz * push;
-        const rvx = b.phys.vel.x - a.phys.vel.x;
-        const rvz = b.phys.vel.z - a.phys.vel.z;
-        const vn = rvx * nx + rvz * nz;
-        if (vn >= 0) continue;
-        // equal masses: an equal and opposite velocity change, with a little
-        // restitution so the cars bounce apart instead of merging
-        const severity = -vn;
-        const jv = ((1 + 0.1) * severity) / 2;
-        // contact offset from each car's centre: a hit on a corner spins the
-        // car, a square hit on the side pushes it sideways
-        const arm = 0.18;
-        const rax = (cx - a.phys.pos.x) * arm;
-        const raz = (cz - a.phys.pos.z) * arm;
-        const rbx = (cx - b.phys.pos.x) * arm;
-        const rbz = (cz - b.phys.pos.z) * arm;
-        a.phys.applyImpulse(-nx * jv, -nz * jv, rax, raz);
-        b.phys.applyImpulse(nx * jv, nz * jv, rbx, rbz);
-        // damage grows with the square of the closing speed: a light rub is
-        // harmless, a 250 km/h impact is not
-        const dmg = Math.max(0, severity - 6) ** 2 / 4000;
-        a.phys.addDamage(dmg);
-        b.phys.addDamage(dmg);
-        if (severity > 6) {
-          a.shake = Math.min(1, severity / 22);
-          b.shake = Math.min(1, severity / 22);
+        const dx = b.phys.pos.x - a.phys.pos.x;
+        const dz = b.phys.pos.z - a.phys.pos.z;
+        if (dx * dx + dz * dz > 7.2 * 7.2) continue;
+
+        const contact = resolveVehicleCollision(a.phys, b.phys);
+        if (!contact.collided) continue;
+        if (contact.closingSpeed > 6) {
+          const severity = contact.closingSpeed;
+          const shake = Math.min(1, severity / 22);
+          a.shake = Math.max(a.shake, shake);
+          b.shake = Math.max(b.shake, shake);
           if (a.isPlayer || b.isPlayer) {
-            this.player.shake = Math.min(1, 0.3 + severity / 18);
+            this.player.shake = Math.max(this.player.shake, Math.min(1, 0.3 + severity / 18));
             getAudio().impact(Math.min(1, 0.2 + severity / 20));
           }
           this.control.notifyCollision(severity, a.index);
@@ -2340,27 +2315,17 @@ export class Race {
     // Final classification is based on penalty-adjusted elapsed time, not the
     // live on-track order. This matters when a time penalty drops a driver
     // behind another car, including cars that are still completing the race.
-    const classification = this.cars
-      .map((car) => ({
-        car,
-        totalTime: car.retired
-          ? Number.POSITIVE_INFINITY
-          : car.finished
-            ? car.finishTime
-            : this.projectFinish(car) + car.penalty,
-      }))
-      .sort((a, b) => {
-        if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
-        if (a.totalTime !== b.totalTime) return a.totalTime - b.totalTime;
-        return b.car.progress - a.car.progress;
-      });
+    const classification = classifyFinishOrder(
+      this.cars,
+      (car) => this.projectFinish(car),
+    );
 
     const prePenaltyPositions = new Map(
       [...classification]
         .sort((a, b) => {
           if (a.car.retired !== b.car.retired) return a.car.retired ? 1 : -1;
-          const aTime = a.totalTime - a.car.penalty;
-          const bTime = b.totalTime - b.car.penalty;
+          const aTime = a.totalTime === null ? Number.POSITIVE_INFINITY : a.totalTime - a.car.penalty;
+          const bTime = b.totalTime === null ? Number.POSITIVE_INFINITY : b.totalTime - b.car.penalty;
           if (aTime !== bTime) return aTime - bTime;
           return b.car.progress - a.car.progress;
         })
