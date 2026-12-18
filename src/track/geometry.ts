@@ -268,9 +268,13 @@ export function buildCircuit(
   const N = path.count;
   /** distance to the nearest other stretch of the lap, per sample */
   const clearance = lateralClearance(path);
+  // Pit walls need a longer adjacency skip than ordinary run-off barriers:
+  // otherwise nearby samples from the same straight falsely push the wall
+  // into the service lane.
   /** largest offset from the centreline that stays clear of the rest of the lap */
   const clearOffset = (i: number, desired: number, margin = 1): number =>
     Math.max(hw + 2, Math.min(desired, clearance[path.wrap(i)] - hw - margin));
+  const pitClearance = lateralClearance(path, 90);
   const bounds = path.bounds();
   const worldRadius = Math.max(
     300,
@@ -459,7 +463,7 @@ export function buildCircuit(
   const pitSpan = N - pitFrom + pitTo;
   let pitClear = Infinity;
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
-    pitClear = Math.min(pitClear, clearance[path.wrap(i)]);
+    pitClear = Math.min(pitClear, pitClearance[path.wrap(i)]);
   }
   const pitOuter = Math.max(hw + 11, Math.min(hw + 22, pitClear - 3));
   const pitInner = hw + 2.2;
@@ -483,8 +487,13 @@ export function buildCircuit(
   const barrierTex = track(barrierTexture());
   const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
   // along the pit lane the barrier is pushed out to make room for the lane
-  const outerBarrier = (i: number): number =>
-    clearOffset(i, inPitWindow(pitLane, i, N) ? pitLane.outer + 2.4 : hw + 9.2, 0.8);
+  const outerBarrier = (i: number): number => {
+    if (!inPitWindow(pitLane, i, N)) return clearOffset(i, hw + 9.2, 0.8);
+    return Math.max(
+      hw + 2,
+      Math.min(pitLane.outer + 2.4, pitClearance[path.wrap(i)] - hw - 0.8),
+    );
+  };
   const barrierPlan = (
     sign: 1 | -1,
     sampleIndexAt?: (i: number) => number,
@@ -840,7 +849,7 @@ export function buildCircuit(
     ctx.lineWidth = 5;
     ctx.strokeRect(3, 3, 250, 58);
     ctx.fillStyle = '#fff4c2';
-    ctx.font = 'bold  thirtypx monospace'.replace(' thirty', ' 30');
+    ctx.font = 'bold 30px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('YOUR BOX', 128, 33);
