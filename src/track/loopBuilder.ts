@@ -117,8 +117,11 @@ export function smoothClosed(points: Pt[], passes = 4, strength = 0.58): Pt[] {
       }
       const cosine = clamp((abx * bcx + abz * bcz) / (abLength * bcLength), -1, 1);
       const turn = Math.acos(cosine);
-      const cornerProtection = clamp((turn - 0.38) / 0.95, 0, 1);
-      const weight = amount * 0.28 * (1 - 0.88 * cornerProtection);
+      // Sharp local direction changes are where pointer jitter hides. Apply
+      // at least as much fairing there; sustained corners survive through the
+      // multi-pass curve and are identified later from the filtered curvature.
+      const cornerWeight = clamp((turn - 0.38) / 0.95, 0, 1);
+      const weight = amount * 0.28 * (0.72 + 0.28 * cornerWeight);
       const midpointX = (a.x + c.x) * 0.5;
       const midpointZ = (a.z + c.z) * 0.5;
       next[i] = {
