@@ -314,6 +314,11 @@ async function main() {
   // ----------------------------------------------------- draw and persist
   await click('[data-act="draw"]');
   await exists('#draw-canvas');
+  await exists('#draw-smooth');
+  await exists('#draw-width');
+  assert((await driver.findElements(By.css('#draw-len'))).length === 0, 'track length is automatic rather than a manual slider');
+  await setRange('#draw-smooth', 72);
+  await setRange('#draw-width', 18);
   await js(`
     const c = document.querySelector('#draw-canvas');
     const r = c.getBoundingClientRect();
@@ -334,6 +339,9 @@ async function main() {
     }
     fire('pointerup', 0, -0.5);
   `);
+  const autoLength = await text('#draw-len-val');
+  const estimatedKm = Number(autoLength.replace(/[^0-9.]/g, ''));
+  assert(estimatedKm >= 1 && estimatedKm <= 8, `drawing produces an adaptive 1–8 km estimate (got "${autoLength}")`);
   await click('[data-act="build"]');
   await waitFor(
     async () => (await driver.findElements(By.css('[data-act="save"]'))).length && await js(`return !document.querySelector('[data-act="save"]').classList.contains('hidden')`),
@@ -346,8 +354,14 @@ async function main() {
   await exists('.setup-panel');
   const savedName = await text('.track-summary .card-name');
   assert(savedName.toUpperCase().includes('SMOKE CIRCUIT'), 'saved custom track opens in setup');
-  const stored = await js(`return localStorage.getItem('apexf1.tracks.v1') || ''`);
-  assert(stored.includes('SMOKE CIRCUIT'), 'custom track is written to localStorage');
+  const savedTracks = await js(`return JSON.parse(localStorage.getItem('apexf1.tracks.v1') || '[]')`);
+  const smokeTrack = savedTracks.find((track) => track.name === 'SMOKE CIRCUIT');
+  assert(!!smokeTrack, 'custom track is written to localStorage');
+  assert(smokeTrack.width === 18, `chosen track width is stored (got ${smokeTrack.width})`);
+  const xs = smokeTrack.points.map((point) => point.x);
+  const zs = smokeTrack.points.map((point) => point.z);
+  const aspect = (Math.max(...xs) - Math.min(...xs)) / (Math.max(...zs) - Math.min(...zs));
+  assert(aspect > 1.5 && aspect < 2.0, `drawn aspect ratio is preserved (got ${aspect.toFixed(2)})`);
   await shot('04-draw-saved-setup');
   await click('[data-act="back"]');
   await exists('.track-grid');
