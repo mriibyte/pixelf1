@@ -817,27 +817,29 @@ export function buildCircuit(
     const red = track(
       new THREE.MeshBasicMaterial({ color: 0xff3b30, side: THREE.DoubleSide }),
     );
+    const spinner = new THREE.Group();
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.12, 0.55, 2.1, 8, 1, true),
       track(new THREE.MeshBasicMaterial({ color: 0xffc928, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })),
     );
     beam.position.y = 1.25;
-    pitMarker.add(beam);
+    spinner.add(beam);
 
     const ring = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.24, 8, 24), gold);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.28;
-    pitMarker.add(ring);
+    spinner.add(ring);
 
     const innerRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.1, 6, 24), red);
     innerRing.rotation.x = Math.PI / 2;
     innerRing.position.y = 0.32;
-    pitMarker.add(innerRing);
+    spinner.add(innerRing);
 
     const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.9, 1.9, 6), gold);
     arrow.rotation.x = Math.PI;
     arrow.position.y = 3.25;
-    pitMarker.add(arrow);
+    spinner.add(arrow);
+    pitMarker.add(spinner);
 
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 256;
@@ -866,9 +868,11 @@ export function buildCircuit(
 
     pitMarker.position.set(
       s.pos.x + s.right.x * pitLane.serviceLane,
-      GROUND_Y + 0.15,
+      s.pos.y + 0.15,
       s.pos.z + s.right.z * pitLane.serviceLane,
     );
+    pitMarker.userData.baseY = s.pos.y + 0.15;
+    pitMarker.userData.spinner = spinner;
     pitMarker.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     pitMarker.visible = false;
     group.add(pitMarker);
