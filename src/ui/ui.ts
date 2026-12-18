@@ -1324,9 +1324,24 @@ export class UI {
     this.root.querySelector<HTMLElement>('[data-act="confirm-early"]')?.addEventListener('click', o.onFinalizeEarly);
   }
 
-  setSpectateDriver(id: number | null): void {
+  setSpectateDrivers(
+    drivers: Array<{ id: number; name: string; position: number; isPlayer: boolean; finished: boolean }>,
+    selectedId: number | null,
+  ): void {
     const select = this.root.querySelector<HTMLSelectElement>('#spectate-driver');
-    if (select && id !== null && select.value !== String(id)) select.value = String(id);
+    if (!select || document.activeElement === select) return;
+    const signature = drivers
+      .map((driver) => [driver.id, driver.position, driver.finished ? 1 : 0].join(':'))
+      .join('|');
+    if (select.dataset.signature !== signature) {
+      select.innerHTML = drivers.map((driver) =>
+        `<option value="${driver.id}">P${driver.position} · ${driver.isPlayer ? 'YOU · ' : ''}${esc(driver.name)}${driver.finished ? ' · FINISHED' : ''}</option>`,
+      ).join('');
+      select.dataset.signature = signature;
+    }
+    if (selectedId !== null && select.value !== String(selectedId)) {
+      select.value = String(selectedId);
+    }
   }
 
   /** Live running count, on the finish card or the spectate bar. */
