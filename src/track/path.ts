@@ -260,21 +260,32 @@ export class TrackPath {
   nearest(pos: THREE.Vector3, hint = -1): { index: number; lateral: number; distSq: number } {
     let best = -1;
     let bestD = Infinity;
+    let bestVerticalError = Infinity;
     const check = (i: number) => {
-      const p = this.samples[this.wrap(i)].pos;
+      const index = this.wrap(i);
+      const p = this.samples[index].pos;
       const dx = pos.x - p.x;
+      const dy = pos.y - p.y;
       const dz = pos.z - p.z;
-      const d = dx * dx + dz * dz;
+      // The track is a 3D loop: at a flyover, two road samples can share the
+      // same x/z but belong to different decks. Include height when resolving
+      // the surface so a car cannot snap to the road passing underneath.
+      const d = dx * dx + dy * dy + dz * dz;
       if (d < bestD) {
         bestD = d;
-        best = this.wrap(i);
+        bestVerticalError = Math.abs(dy);
+        best = index;
       }
     };
     if (hint >= 0) {
       for (let k = -30; k <= 30; k++) check(hint + k);
-      if (bestD > 3600) {
+      // If the hint belongs to the other level of a bridge, a local search
+      // alone cannot see the correct deck. Re-check the whole path whenever
+      // the closest hinted sample is several metres above/below the car.
+      if (bestD > 3600 || (this.bridges.length > 0 && bestVerticalError > 2.5)) {
         best = -1;
         bestD = Infinity;
+        bestVerticalError = Infinity;
       }
     }
     if (best < 0) {
