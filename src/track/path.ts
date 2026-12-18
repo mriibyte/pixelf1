@@ -422,19 +422,16 @@ function findCorners(samples: PathSample[], spacing: number): CornerInfo[] {
     raw[raw.length - 1] = [last[0], first[1] + n];
   }
 
-  // Join nearby fragments in the same direction. Small opposite-direction
-  // blips are filtered below instead of splitting one real corner into many.
+  // Group bends that are connected by only a short transition. A chicane
+  // or a wobbly hand-drawn sequence should be one corner complex, not a new
+  // numbered turn for every tiny left/right change. A real straight separates
+  // neighbouring corners and leaves them as independent groups.
   const runs: Array<[number, number]> = [];
   for (const run of raw) {
     const prev = runs[runs.length - 1];
-    if (prev) {
-      const prevApex = apexOf(prev, curv);
-      const apex = apexOf(run, curv);
-      const sameWay = Math.sign(curv[prevApex]) === Math.sign(curv[apex]);
-      if (sameWay && run[0] - prev[1] <= mergeGap) {
-        prev[1] = run[1];
-        continue;
-      }
+    if (prev && run[0] - prev[1] <= mergeGap) {
+      prev[1] = run[1];
+      continue;
     }
     runs.push([...run] as [number, number]);
   }
@@ -447,11 +444,11 @@ function findCorners(samples: PathSample[], spacing: number): CornerInfo[] {
     const peak = Math.abs(curv[apex]);
     if (peak < enterThreshold) continue;
 
-    let signedTurn = 0;
+    let accumulatedTurn = 0;
     for (let i = a; i <= b; i++) {
-      signedTurn += curv[((i % n) + n) % n] * spacing;
+      accumulatedTurn += Math.abs(curv[((i % n) + n) % n]) * spacing;
     }
-    if (Math.abs(signedTurn) < minTurnRadians) continue;
+    if (accumulatedTurn < minTurnRadians) continue;
 
     // Widen to the stable curvature shoulders, but don't absorb a neighbouring
     // opposite bend into this corner.
