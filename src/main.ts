@@ -534,7 +534,7 @@ class App {
     this.liveClock = 0;
     const running = this.race.liveSummary().running;
     this.ui.setFinishLive(running > 0 ? `${running} STILL RUNNING` : 'ALL CARS FINISHED', running);
-    if (this.spectating) this.ui.setSpectateDriver(this.race.spectateDriverId);
+    if (this.spectating) this.ui.setSpectateDrivers(this.race.getSpectateOptions(), this.race.spectateDriverId);
     if (this.spectating && this.race.fieldDone) this.endRace(false);
   }
 
