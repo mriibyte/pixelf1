@@ -24,6 +24,22 @@ const BASE_MU = 1.8;
 const REVERSE_MAX = 12;
 const BRAKE_DECEL = 28;
 
+/** Actual tyre-limited straight-line deceleration available to the physics step. */
+export function maxBrakingDeceleration(grip: number): number {
+  return Math.min(BRAKE_DECEL, Math.max(0.1, grip * GRAVITY * 0.9));
+}
+
+/** Lateral acceleration limit shared by the physics and AI corner planner. */
+export function maxLateralAcceleration(grip: number, damage = 0): number {
+  const damageFactor = 1 - 0.1 * THREE.MathUtils.clamp(damage, 0, 1);
+  return Math.max(0, grip * GRAVITY * 5.2 * damageFactor);
+}
+
+/** Steering lock fades more gently with speed to keep slow hairpins playable. */
+export function steeringLock(speed: number): number {
+  return 0.72 / (1 + Math.max(0, speed) * 0.015);
+}
+
 export class CarPhysics {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
@@ -138,8 +154,7 @@ export class CarPhysics {
     const grip = Math.max(0.3, surface.grip * (1 - 0.16 * this.damage) * (offTrack ? 0.85 : 1));
 
     // steering lock tightens with speed
-    const lock = 0.65 / (1 + speed * 0.02);
-    const steerAngle = this.steerSmooth * lock;
+    const steerAngle = this.steerSmooth * steeringLock(speed);
 
     // longitudinal demand
     const top = this.topSpeed;
@@ -151,7 +166,7 @@ export class CarPhysics {
 
     let brakeForce = 0;
     if (input.brake > 0) {
-      brakeForce = Math.min(input.brake * MASS * BRAKE_DECEL, grip * MASS * GRAVITY * 0.9);
+      brakeForce = Math.min(input.brake * MASS * BRAKE_DECEL, MASS * maxBrakingDeceleration(grip));
     }
     // reverse
     if (input.throttle < 0.05 && input.brake > 0.5 && speed < 2) {
@@ -168,7 +183,7 @@ export class CarPhysics {
     // ensure brake opposes motion
     let ax = fx / MASS;
     if (input.brake > 0 && speed > 0.5) {
-      ax = Math.min(ax, -Math.min(BRAKE_DECEL, grip * GRAVITY * 0.9) * input.brake);
+      ax = Math.min(ax, -maxBrakingDeceleration(grip) * input.brake);
     }
     if (input.brake > 0 && speed < 0.5 && input.throttle < 0.05) {
       ax = brakeForce / MASS; // reverse
@@ -184,7 +199,7 @@ export class CarPhysics {
     const desiredYaw = (this.vLong / WHEELBASE) * Math.tan(steerAngle);
     // grip limit on lateral accel
     const latAccel = Math.abs(this.vLong * desiredYaw);
-    const maxLat = grip * GRAVITY * 5.0 * (1 - 0.1 * this.damage);
+    const maxLat = maxLateralAcceleration(grip, this.damage);
     let desiredLimited = desiredYaw;
     if (latAccel > maxLat && Math.abs(this.vLong) > 0.5) {
       desiredLimited = Math.sign(desiredYaw) * (maxLat / Math.abs(this.vLong));
