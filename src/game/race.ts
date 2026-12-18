@@ -887,6 +887,10 @@ export class Race {
       const surface = this.resolver.resolve(car.phys.pos, car.hint);
       car.hint = surface.index;
       car.lateral = surface.lateral;
+      // Physics integrates cars in X/Z only. Keep their world height locked to
+      // the selected road sample so a car stays on the upper or lower deck as
+      // it traverses an overpass instead of retaining its spawn height.
+      car.phys.pos.y = this.path.sample(surface.index).pos.y;
       const air = this.airFor(car);
       car.phys.draft = air.tow;
       car.phys.dirtyAir = air.dirty;
