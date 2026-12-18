@@ -679,7 +679,8 @@ export class UI {
             '<div class="draw-error hidden" id="draw-error"></div>' +
           '</div>' +
           '<div class="draw-controls">' +
-            '<div class="draw-metric"><span class="field-label">AUTO LAP LENGTH</span><b id="draw-len-val">— KM</b><small id="draw-len-note">LENGTH IS ESTIMATED FROM YOUR DRAWN LINE</small></div>' +
+            '<div class="draw-metric"><span class="field-label">AUTO LAP PREDICTION</span><b id="draw-len-val">— KM</b><small id="draw-len-note">ESTIMATED FROM THE DRAWN LINE</small></div>' +
+            '<label class="field draw-control"><span class="field-label">TARGET LENGTH <b id="draw-length-val">AUTO</b></span><input class="range" type="range" min="1" max="8" step="0.05" value="3" id="draw-length" /><small id="draw-length-note">AUTO TARGET · MOVE THE SLIDER TO OVERRIDE</small></label>' +
             '<label class="field draw-control"><span class="field-label">SMOOTHNESS <b id="draw-smooth-val">58%</b></span><input class="range" type="range" min="0" max="100" step="1" value="58" id="draw-smooth" /><small>LOW PRESERVES SHARP TURNS · HIGH CLEANS POINTER WOBBLE</small></label>' +
             '<label class="field draw-control"><span class="field-label">TRACK WIDTH <b id="draw-width-val">14 M</b></span><input class="range" type="range" min="8" max="24" step="1" value="14" id="draw-width" /><small>SET THE TARMAC WIDTH BEFORE BUILDING</small></label>' +
           '</div>' +
@@ -709,6 +710,9 @@ export class UI {
     const errEl = this.root.querySelector<HTMLElement>('#draw-error')!;
     const lenVal = this.root.querySelector<HTMLElement>('#draw-len-val')!;
     const lenNote = this.root.querySelector<HTMLElement>('#draw-len-note')!;
+    const lengthInput = this.root.querySelector<HTMLInputElement>('#draw-length')!;
+    const lengthVal = this.root.querySelector<HTMLElement>('#draw-length-val')!;
+    const lengthNote = this.root.querySelector<HTMLElement>('#draw-length-note')!;
     const smoothInput = this.root.querySelector<HTMLInputElement>('#draw-smooth')!;
     const smoothVal = this.root.querySelector<HTMLElement>('#draw-smooth-val')!;
     const widthInput = this.root.querySelector<HTMLInputElement>('#draw-width')!;
@@ -728,6 +732,9 @@ export class UI {
     let drawing = false;
     let smoothness = 0.58;
     let widthM = 14;
+    let autoLengthM = 0;
+    let targetLengthM = 3000;
+    let lengthOverridden = false;
     let built: TrackDef | null = null;
     let banking: number[] = [];
     let corners: CornerInfo[] = [];
@@ -856,13 +863,17 @@ export class UI {
       g.strokeRect(10, 10, w - 20, h - 20);
       g.setLineDash([]);
 
+      const loopClosed = !drawing && pts.length >= 8 && previewPts.length > 2;
+      canvas.dataset.loopClosed = String(loopClosed);
       if (pts.length > 1) drawLine(pts, 'rgba(155,184,206,0.42)', 2.2, false);
-      if (previewPts.length > 2) {
+      if (loopClosed) {
         drawLine(previewPts, 'rgba(53,231,255,0.12)', previewLineWidth + 18, true);
         drawLine(previewPts, '#152b3b', previewLineWidth + 8, true);
         drawLine(previewPts, 'rgba(73,172,204,0.9)', previewLineWidth, true);
         drawLine(previewPts, 'rgba(230,251,255,0.92)', 2, true, [9, 12]);
       } else if (pts.length > 1) {
+        // Keep the in-progress stroke open. The closure and road preview appear
+        // only after pointerup, so the player can draw without a live rubber band.
         drawLine(pts, '#35e7ff', 4, false);
       }
 
@@ -938,9 +949,21 @@ export class UI {
       paint();
     };
 
+    const updateTargetDisplay = (): void => {
+      const km = targetLengthM / 1000;
+      lengthInput.value = String(km);
+      lengthVal.textContent = km.toFixed(2) + ' KM';
+      lengthNote.textContent = lengthOverridden
+        ? 'MANUAL TARGET · AUTO PREDICTION REMAINS ABOVE'
+        : 'AUTO TARGET · MOVE THE SLIDER TO OVERRIDE';
+    };
+
     const updateLengthDisplay = (metres: number): void => {
+      autoLengthM = metres;
       lenVal.textContent = (metres / 1000).toFixed(2) + ' KM';
-      lenNote.textContent = 'AUTO · BASED ON THE SKETCHED LINE · ASPECT RATIO PRESERVED';
+      lenNote.textContent = 'ESTIMATED FROM YOUR SKETCH · ASPECT RATIO PRESERVED';
+      if (!lengthOverridden) targetLengthM = metres;
+      updateTargetDisplay();
     };
 
     let lastPreview = 0;
@@ -951,19 +974,30 @@ export class UI {
         return;
       }
       lastPreview = now;
-      const result = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId, {
-        smoothness,
-        width: widthM,
-      });
-      if (!result.def) {
+      const options = { smoothness, width: widthM };
+      const automatic = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId, options);
+      if (!automatic.def) {
         previewPts = [];
+        autoLengthM = 0;
         lenVal.textContent = '— KM';
-        lenNote.textContent = result.error ?? 'KEEP DRAWING TO ESTIMATE THE LAP';
+        lenNote.textContent = automatic.error ?? 'KEEP DRAWING TO ESTIMATE THE LAP';
+        if (!lengthOverridden) {
+          targetLengthM = 3000;
+          updateTargetDisplay();
+        }
         if (force) paint();
         return;
       }
-      const naturalLength = polylineLength(result.def.points, true);
+      const naturalLength = polylineLength(automatic.def.points, true);
       updateLengthDisplay(naturalLength);
+      const result = lengthOverridden
+        ? buildDrawnTrack(pts, 'PREVIEW', targetLengthM, sessionId, options)
+        : automatic;
+      if (!result.def) {
+        previewPts = [];
+        if (force) paint();
+        return;
+      }
       updatePreviewPoints(result.def.points);
       if (force) {
         const path = new TrackPath(result.def.points, widthM / 2, result.def.elevation);
@@ -1019,6 +1053,7 @@ export class UI {
         }
       }
       drawing = true;
+      canvas.dataset.loopClosed = 'false';
       pts = [];
       previewPts = [];
       invalidate();
@@ -1061,6 +1096,13 @@ export class UI {
       refreshGeometry(true);
     });
 
+    lengthInput.addEventListener('input', () => {
+      lengthOverridden = true;
+      targetLengthM = Math.max(1000, Math.min(8000, Number(lengthInput.value) * 1000));
+      updateTargetDisplay();
+      refreshGeometry(true);
+    });
+
     widthInput.addEventListener('input', () => {
       widthM = Number(widthInput.value);
       widthVal.textContent = widthM + ' M';
@@ -1074,8 +1116,13 @@ export class UI {
       errEl.classList.add('hidden');
       invalidate();
       layoutEl.classList.add('hidden');
+      autoLengthM = 0;
+      targetLengthM = 3000;
+      lengthOverridden = false;
       lenVal.textContent = '— KM';
-      lenNote.textContent = 'LENGTH IS ESTIMATED FROM YOUR DRAWN LINE';
+      lenNote.textContent = 'ESTIMATED FROM THE DRAWN LINE';
+      updateTargetDisplay();
+      canvas.dataset.loopClosed = 'false';
       hint.textContent = 'DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER';
       paint();
     });
@@ -1084,7 +1131,7 @@ export class UI {
 
     const buildCurrent = (): boolean => {
       const name = this.root.querySelector<HTMLInputElement>('#draw-name')?.value ?? 'My Circuit';
-      const result = buildDrawnTrack(pts, name, 0, sessionId, {
+      const result = buildDrawnTrack(pts, name, lengthOverridden ? targetLengthM : 0, sessionId, {
         smoothness,
         width: widthM,
       });
