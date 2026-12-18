@@ -32,6 +32,7 @@ import {
 } from '../types';
 import { buildDrawnTrack, polylineLength, validateDrawnOverlapCount } from '../track/loopBuilder';
 import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
+import { validatePitLaneGeometry } from '../track/geometry';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
 import { formatTime } from '../core/format';
 import { RES_ORDER } from '../core/resolutions';
@@ -1001,7 +1002,7 @@ export class UI {
       }
       updatePreviewPoints(result.def.points);
       if (force) {
-        const path = new TrackPath(result.def.points, widthM / 2, result.def.elevation);
+        const path = new TrackPath(result.def.points, widthM / 2, result.def.elevation, 2, [], result.def.elevationProfile);
         corners = path.corners;
         updateCornerMarkers(path);
         if (banking.length !== corners.length) {
@@ -1143,7 +1144,14 @@ export class UI {
       }
       errEl.classList.add('hidden');
       const def = result.def;
-      const path = new TrackPath(def.points, widthM / 2, def.elevation);
+      const path = new TrackPath(def.points, widthM / 2, def.elevation, 2, [], def.elevationProfile);
+      const pitValidation = validatePitLaneGeometry(path);
+      if (!pitValidation.ok) {
+        built = null;
+        errEl.textContent = pitValidation.reason ?? 'Not enough room for a pit lane.';
+        errEl.classList.remove('hidden');
+        return false;
+      }
       const overlapValidation = validateDrawnOverlapCount(path.bridges.length);
       if (!overlapValidation.ok) {
         built = null;

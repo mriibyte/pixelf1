@@ -10,6 +10,7 @@ export function savedToTrackDef(t: SavedTrack): TrackDef {
     builtin: false,
   };
   if (Array.isArray(t.banking)) def.banking = t.banking.slice();
+  if (Array.isArray(t.elevationProfile)) def.elevationProfile = t.elevationProfile.slice();
   if (typeof t.width === 'number') def.width = t.width;
   if (t.kerb) def.kerb = t.kerb;
   return def;
@@ -31,6 +32,7 @@ export function trackDefToSaved(
     elevation: typeof def.elevation === 'number' ? def.elevation : previous?.elevation ?? 0.55,
   };
   if (Array.isArray(def.banking)) saved.banking = def.banking.slice();
+  if (Array.isArray(def.elevationProfile)) saved.elevationProfile = def.elevationProfile.slice();
   if (previous?.theme) saved.theme = previous.theme;
   return saved;
 }

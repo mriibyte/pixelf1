@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Pt } from '../types';
+import { detectCrossings } from './intersections';
 
 export interface PathSample {
   pos: THREE.Vector3;
@@ -69,12 +70,23 @@ export class TrackPath {
   /** Signed cross-slope (rise per metre to the path's right) at each sample. */
   readonly bankSlopes: Float32Array;
 
-  constructor(points: Pt[], halfWidth: number, elevation = 0, waves = 2, banking: number[] = []) {
+  constructor(
+    points: Pt[],
+    halfWidth: number,
+    elevation = 0,
+    waves = 2,
+    banking: number[] = [],
+    elevationProfile: number[] = [],
+  ) {
     const n = points.length;
     const ctrl: THREE.Vector3[] = [];
+    const profile = elevationProfile.length >= 2 ? elevationProfile : null;
     for (let i = 0; i < n; i++) {
       const p = points[i];
-      const y = elevation * Math.sin((i / n) * Math.PI * 2 * waves);
+      const f = i / n;
+      const y = profile
+        ? sampleElevationProfile(profile, f)
+        : elevation * Math.sin(f * Math.PI * 2 * waves);
       ctrl.push(new THREE.Vector3(p.x, y, p.z));
     }
     this.curve = new THREE.CatmullRomCurve3(ctrl, true, 'catmullrom', 0.5);
@@ -92,11 +104,20 @@ export class TrackPath {
     // runs over itself, so an overlapping drawing becomes a real flyover.
     const heights = new Float32Array(res);
     for (let i = 0; i < res; i++) {
-      heights[i] = elevation * Math.sin((i / res) * Math.PI * 2 * waves);
+      const f = i / res;
+      heights[i] = profile
+        ? sampleElevationProfile(profile, f)
+        : elevation * Math.sin(f * Math.PI * 2 * waves);
     }
     const ramp = Math.max(10, Math.min(70, Math.round(80 / this.spacing)));
-    for (const span of this.findCrossings(raw, ramp)) {
-      const deck = { ...span, ramp, height: BRIDGE_HEIGHT };
+    const found = detectCrossings(raw, this.spacing, { minGapMetres: 24, maxCrossings: 8 });
+    for (const span of found) {
+      const deck = {
+        index: this.wrap(span.index),
+        lower: this.wrap(span.lower),
+        ramp,
+        height: BRIDGE_HEIGHT,
+      };
       this.bridges.push(deck);
       for (let k = -ramp; k <= ramp; k++) {
         const t = Math.min(1, Math.abs(k) / ramp);
@@ -172,57 +193,6 @@ export class TrackPath {
       }
     }
     this.drsZones = findDrsZones(this.samples, this.corners, this.spacing);
-  }
-
-  /**
-   * Finds places where the lap passes over itself. Sections that merely run
-   * close and parallel are ignored (a hairpin is not a crossing), and the
-   * later part of the lap becomes the elevated deck.
-   */
-  private findCrossings(raw: THREE.Vector3[], ramp: number): Array<{ index: number; lower: number }> {
-    const res = raw.length;
-    const out: Array<{ index: number; lower: number }> = [];
-    const minGap = Math.max(30, Math.ceil(170 / this.spacing));
-    const thresh = Math.min(6.5, Math.max(2.6, this.halfWidth * 0.85));
-    const thresh2 = thresh * thresh;
-    const near = (a: number, b: number) => {
-      const d = Math.abs(a - b);
-      return Math.min(d, res - d);
-    };
-    // a crossing near the seam of the loop is found twice; keep one deck per
-    // physical crossing by comparing where it sits in the world
-    const freshSpot = (x: number, z: number) =>
-      out.every((b) => {
-        const p = raw[b.index];
-        const l = raw[b.lower];
-        return Math.hypot(p.x - x, p.z - z) > 70 && Math.hypot(l.x - x, l.z - z) > 70;
-      });
-    for (let i = 0; i < res; i++) {
-      for (let j = i + minGap; j < res; j++) {
-        if (res - (j - i) < minGap) continue;
-        const dx = raw[j].x - raw[i].x;
-        const dz = raw[j].z - raw[i].z;
-        if (dx * dx + dz * dz > thresh2) continue;
-        const ai = (i + 3) % res;
-        const bi = (i - 3 + res) % res;
-        const aj = (j + 3) % res;
-        const bj = (j - 3 + res) % res;
-        const tix = raw[ai].x - raw[bi].x;
-        const tiz = raw[ai].z - raw[bi].z;
-        const tjx = raw[aj].x - raw[bj].x;
-        const tjz = raw[aj].z - raw[bj].z;
-        const l1 = Math.hypot(tix, tiz);
-        const l2 = Math.hypot(tjx, tjz);
-        if (l1 < 1e-6 || l2 < 1e-6) continue;
-        // parallel stretches (hairpins, pit straights running back) are not crossings
-        if (Math.abs(tix * tjz - tiz * tjx) / (l1 * l2) < 0.48) continue;
-        if (out.some((b) => near(b.index, j) < ramp * 2 || near(b.lower, i) < ramp * 2)) continue;
-        if (!freshSpot(raw[j].x, raw[j].z)) continue;
-        out.push({ index: j, lower: i });
-        if (out.length >= 4) return out;
-      }
-    }
-    return out;
   }
 
   wrap(i: number): number {
@@ -327,6 +297,21 @@ export class TrackPath {
     }
     return { minX, maxX, minZ, maxZ };
   }
+}
+
+/** Smooth periodic interpolation of an elevation profile in metres. */
+export function sampleElevationProfile(profile: number[], f: number): number {
+  const n = profile.length;
+  if (n === 0) return 0;
+  if (n === 1) return profile[0];
+  const t = ((f % 1) + 1) % 1;
+  const scaled = t * n;
+  const i0 = Math.floor(scaled) % n;
+  const i1 = (i0 + 1) % n;
+  const u = scaled - Math.floor(scaled);
+  // Smoothstep keeps the gradient continuous across profile keys.
+  const s = u * u * (3 - 2 * u);
+  return profile[i0] + (profile[i1] - profile[i0]) * s;
 }
 
 /** Distance to the nearest non-adjacent part of the lap at every sample. */

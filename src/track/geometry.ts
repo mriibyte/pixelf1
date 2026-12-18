@@ -264,7 +264,14 @@ export function buildCircuit(
   theme: ThemeConfig,
 ): BuiltCircuit {
   const group = new THREE.Group();
-  const path = new TrackPath(def.points, settings.width / 2, def.elevation, 2, def.banking);
+  const path = new TrackPath(
+    def.points,
+    settings.width / 2,
+    def.elevation,
+    2,
+    def.banking,
+    def.elevationProfile,
+  );
   const hw = path.halfWidth;
   const N = path.count;
   /** distance to the nearest other stretch of the lap, per sample */
@@ -466,7 +473,13 @@ export function buildCircuit(
   for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
     pitClear = Math.min(pitClear, pitClearance[path.wrap(i)]);
   }
-  const pitOuter = Math.max(hw + 11, Math.min(hw + 22, pitClear - 3));
+  // Keep the lane's outer edge clear of any other stretch of the lap: the
+  // distance is measured between centre-lines, so subtract both half-widths
+  // and a safety margin instead of treating it as a lateral offset.
+  const pitOuter = Math.max(
+    hw + 5.5,
+    Math.min(hw + 22, pitClear - hw - 2),
+  );
   const pitInner = hw + 2.2;
   const laneWidth = pitOuter - pitInner;
   // Two real lanes: a fast through lane on the wall side and a service lane
@@ -538,6 +551,7 @@ export function buildCircuit(
   const boardGeo = new THREE.BoxGeometry(8, 2.2, 0.25);
   for (let k = 0; k < 20; k++) {
     const idx = Math.floor((k / 20) * N) + 20;
+    if (clearance[path.wrap(idx)] - hw < 11.5) continue;
     const s = path.sample(idx);
     const sign = k % 2 === 0 ? 1 : -1;
     const mat = track(new THREE.MeshPhongMaterial({ map: sponsorTexture(k + 3), flatShading: true }));
@@ -585,6 +599,7 @@ export function buildCircuit(
     }
     const s = path.sample(zone.start + Math.min(span, Math.round(8 / path.spacing)));
     const side = path.sample(zone.start).curvature > 0 ? -1 : 1;
+    if (clearance[path.wrap(zone.start + Math.min(span, Math.round(8 / path.spacing)))] - hw < 12.5) continue;
     const board = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.5, 0.22), drsBoardMat);
     board.position.set(
       s.pos.x + s.right.x * side * (hw + 11.5),
@@ -1178,8 +1193,16 @@ export function buildCircuit(
 
   // ---- overhead sponsor gantries ---------------------------------------
   for (let k = 0; k < 5; k++) {
-    const idx = Math.floor((0.18 + k * 0.15) * N);
+    const idx = path.wrap(Math.floor((0.18 + k * 0.15) * N));
+    if (clearance[idx] - hw < 3.5) continue;
     const s = path.sample(idx);
+    let gantryClear = true;
+    for (const sign of [-1, 1]) {
+      const gx = s.pos.x + s.right.x * sign * (hw + 1.4);
+      const gz = s.pos.z + s.right.z * sign * (hw + 1.4);
+      if (!spotClear(path, gx, gz, hw + 1.4, idx, 8)) gantryClear = false;
+    }
+    if (!gantryClear) continue;
     const host = new THREE.Group();
     host.position.set(s.pos.x, s.pos.y, s.pos.z);
     host.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
@@ -1442,6 +1465,7 @@ export function buildCircuit(
     for (let k = 0; k < 32; k++) {
       const idx = Math.floor((k / 32) * N);
       if (inPitWindow(pitLane, idx, N)) continue;
+      if (clearance[path.wrap(idx)] - hw < 12.5) continue;
       const s = path.sample(idx);
       const sign = k % 2 === 0 ? 1 : -1;
       const off = hw + 11.5;
@@ -1479,4 +1503,27 @@ export function buildCircuit(
       for (const d of disposables) d.dispose();
     },
   };
+}
+
+/**
+ * Checks that the pit lane has enough room beside the start/finish stretch.
+ * A custom layout whose other sections run back alongside the main straight
+ * would put the pit road through the circuit, so it is rejected before save.
+ */
+export function validatePitLaneGeometry(path: TrackPath): { ok: boolean; reason?: string } {
+  const clearance = lateralClearance(path, 90);
+  const N = path.count;
+  const pitFrom = N - 78;
+  const span = N - pitFrom + 24;
+  let minimum = Infinity;
+  for (let i = 0; i <= span; i++) {
+    minimum = Math.min(minimum, clearance[path.wrap(pitFrom + i)]);
+  }
+  if (minimum < path.halfWidth * 2 + 8) {
+    return {
+      ok: false,
+      reason: 'Another section of the circuit is too close to the start/finish straight for a pit lane. Redraw the loop with more room there.',
+    };
+  }
+  return { ok: true };
 }

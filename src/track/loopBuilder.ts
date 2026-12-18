@@ -1,4 +1,5 @@
 import type { Pt, TrackDef } from '../types';
+import { validateTrackGeometry } from './intersections';
 
 export interface DrawBuildOptions {
   /** 0 keeps the sketch as-drawn; 1 applies the strongest cleanup. */
@@ -295,6 +296,10 @@ export function buildDrawnTrack(
 
   const validation = validateLoop(points);
   if (!validation.ok) return { error: validation.reason };
+  const geometry = validateTrackGeometry(points, points.length > 1
+    ? polylineLength(points, true) / points.length
+    : 1, MAX_DRAWN_OVERLAPS);
+  if (!geometry.ok) return { error: geometry.reason };
   return {
     def: {
       id: id || 'custom-' + Date.now().toString(36),

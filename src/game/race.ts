@@ -23,7 +23,8 @@ import { makeSurfaceResolver, type SurfaceInfo, type SurfaceResolver } from '../
 import { TYRES, tyreGrip, tyreTopSpeed, tyreWeatherGrip, type TyreCompound } from '../car/tyres';
 import { getAudio } from '../core/audio';
 import { CameraRig } from './camera';
-import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
+import { AIDriver, aiRaceMaxSpeed, aiSkill, type AIPitTarget } from './ai';
+import { prepareTrackPlan, type DriverPersonality } from './racingLine';
 import { ROSTER } from './roster';
 import { RaceControl } from './raceControl';
 import { gridAssignment, isFinishComplete, lapAdvance, orderGrid, stepTrackLimits } from './rules';
@@ -316,6 +317,9 @@ export class Race {
 
     this.circuit = buildCircuit(opts.trackDef, opts.settings, theme);
     this.path = this.circuit.path;
+    // Pre-race planning: build the racing line and speed profile once for
+    // every driver before the lights go out.
+    prepareTrackPlan(this.path);
     this.scene.add(this.circuit.group);
     this.resolver = makeSurfaceResolver(this.path, opts.settings.theme, this.circuit.pitLane);
     if (theme.rain) {
@@ -379,8 +383,8 @@ export class Race {
             livery: entry.livery,
             // a little machinery spread on top of driver skill, so the pack
             // does not travel as one identical block
-            maxSpeed: aiMaxSpeed(opts.difficulty) * (0.975 + ((i * 7) % 10) * 0.0045),
-            power: 30,
+            maxSpeed: aiRaceMaxSpeed(opts.difficulty) * (0.994 + ((i * 7) % 10) * 0.0009),
+            power: 33,
             skill,
             slot: slots[aiGrid.slot],
             // the field runs the rain tyre when it is wet
@@ -393,6 +397,7 @@ export class Race {
             pitBox: pitBay(this.circuit.pitLane, i + 1, this.path.count),
             pitSlot: i + 1,
             gridPosition: aiGrid.grid,
+            personality: entry.personality,
           }),
         );
       });
@@ -624,6 +629,7 @@ export class Race {
     pitBox: number;
     pitSlot: number;
     gridPosition: number;
+    personality?: DriverPersonality;
   }): Car {
     const visual = createCarVisual(o.livery);
     visual.group.position.set(o.slot.pos.x, o.slot.pos.y, o.slot.pos.z);
@@ -643,7 +649,7 @@ export class Race {
       phys,
       ai: o.isPlayer
         ? null
-        : new AIDriver(o.skill, this.cars.length, startLateral),
+        : new AIDriver(o.skill, this.cars.length, startLateral, o.personality),
       hint: o.slot.index,
       index: o.slot.index,
       lateral: 0,
@@ -872,6 +878,12 @@ export class Race {
       }
     }
 
+    let leaderProgress = -Infinity;
+    for (const c of this.cars) {
+      if (!c.retired) leaderProgress = Math.max(leaderProgress, c.progress);
+    }
+    if (!Number.isFinite(leaderProgress)) leaderProgress = 0;
+
     for (const car of this.cars) {
       car.shake = Math.max(0, car.shake - dt * 2.2);
       if (car.startDelay > 0) {
@@ -980,7 +992,8 @@ export class Race {
                 surface.index,
                 this.path.count,
               ),
-              launch: this.time < 2.2,
+              launch: this.time < 3.0,
+              leaderProgress,
               cars: this.cars
                 .filter((c) => c.id !== car.id)
                 .map((c) => ({
@@ -1175,7 +1188,8 @@ export class Race {
     const spec = TYRES[car.tyre];
     const speedRatio = Math.min(1, car.phys.speed / car.phys.maxSpeed);
     const slip = Math.abs(car.phys.steerSmooth) * speedRatio;
-    const rate = 0.0035 * spec.wearRate * (0.6 + slip * 2.2 + speedRatio * 0.5);
+    const styleWear = car.ai ? car.ai.tyreWearFactor : 1;
+    const rate = 0.0035 * spec.wearRate * styleWear * (0.6 + slip * 2.2 + speedRatio * 0.5);
     car.tyreWear = Math.min(1, car.tyreWear + rate * dt);
   }
 

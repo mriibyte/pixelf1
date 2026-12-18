@@ -70,7 +70,7 @@ export function makePath(def: TrackDef, settings: Partial<TrackSettings> = {}): 
     tyre: 'medium',
     ...settings,
   };
-  return new TrackPath(def.points, s.width / 2, def.elevation, 2, def.banking);
+  return new TrackPath(def.points, s.width / 2, def.elevation, 2, def.banking, def.elevationProfile);
 }
 
 /** Deterministic straight loop used by the custom track tests. */

@@ -35,6 +35,8 @@ export interface TrackDef {
   name: string;
   points: Pt[];
   elevation: number;
+  /** Optional lap elevation profile in metres, sampled evenly around the lap. */
+  elevationProfile?: number[];
   builtin?: boolean;
   /** banking in degrees per auto-detected corner, in corner order */
   banking?: number[];
@@ -73,6 +75,7 @@ export interface SavedTrack {
   updated: number;
   banking?: number[];
   elevation?: number;
+  elevationProfile?: number[];
   theme?: ThemeId;
 }
 

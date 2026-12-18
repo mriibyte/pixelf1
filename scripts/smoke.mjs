@@ -382,7 +382,10 @@ async function main() {
   await exists('.track-grid');
   const gridNames = await js(`return Array.from(document.querySelectorAll('.track-card .card-name')).map(e => e.textContent)`);
   assert(gridNames.some((n) => n.includes('SMOKE CIRCUIT')), 'custom track appears in circuit list');
-  ok('track editor draws, builds and saves a custom circuit that persists');
+  for (const real of ['Monza', 'Silverstone', 'Spa-Francorchamps', 'Suzuka', 'Monaco', 'Bahrain', 'Interlagos', 'Singapore']) {
+    assert(gridNames.some((n) => n.toLowerCase().includes(real.toLowerCase())), `real circuit listed: ${real}`);
+  }
+  ok('track editor draws, builds and saves a custom circuit that persists; all real circuits are listed');
 
   // ---------------------------------------------- practice, controls, HUD
   await click('[data-act="back"]'); // circuits -> home
