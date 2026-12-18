@@ -130,9 +130,11 @@ describe('pit-lane collision boundary', () => {
       pitLane.outer + 2.4,
       1,
     );
-    expect(resolver.barrierOffsetAt(path.wrap(pitLane.entry + pitLane.span + 20))).toBeCloseTo(
-      path.halfWidth + 9.2,
-      1,
+    const normalResolver = makeSurfaceResolver(path, 'daylight');
+    const outsidePit = path.wrap(pitLane.entry + pitLane.span + 20);
+    expect(resolver.barrierOffsetAt(outsidePit)).toBeCloseTo(
+      normalResolver.barrierOffsetAt(outsidePit),
+      6,
     );
   });
 });
