@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { DriveInput, CarPhysics } from '../car/physics';
+import {
+  maxBrakingDeceleration,
+  maxLateralAcceleration,
+  type DriveInput,
+  type CarPhysics,
+} from '../car/physics';
 import type { TrackPath } from '../track/path';
 import { wrapAngle } from '../track/path';
 import type { Difficulty } from '../types';
@@ -47,6 +52,24 @@ export function aiSkill(difficulty: Difficulty): number {
   return difficulty === 'rookie' ? 0.35 : difficulty === 'pro' ? 0.68 : 0.96;
 }
 
+/**
+ * Speed cap that lets a following car stop inside its headway if the leader
+ * brakes hard or is stationary. The returned speed never exceeds current pace.
+ */
+export function safeFollowingSpeed(
+  currentSpeed: number,
+  leaderSpeed: number,
+  gapMetres: number,
+  brakingDeceleration: number,
+): number {
+  const speed = Math.max(0, currentSpeed);
+  const leader = Math.max(0, leaderSpeed);
+  const headway = 6.5 + speed * 0.55;
+  const roomToBrake = Math.max(0, gapMetres - headway);
+  const safeSpeed = Math.sqrt(leader * leader + 2 * Math.max(0.1, brakingDeceleration) * roomToBrake);
+  return Math.min(speed, safeSpeed);
+}
+
 export class AIDriver {
   private offset: number;
   private phase = Math.random() * Math.PI * 2;
@@ -88,10 +111,10 @@ export class AIDriver {
 
     // racing line: hug the inside of the upcoming corner. On the launch the
     // car just holds its grid line until the field is rolling.
-    const aheadCurv = path.sample(idx + Math.round(14 / path.spacing)).curvature;
+    const aheadCurv = path.sample(idx + Math.round(24 / path.spacing)).curvature;
     let offsetTarget = launch
-      ? THREE.MathUtils.clamp(w.lateral, -hw + 2.2, hw - 2.2)
-      : THREE.MathUtils.clamp(aheadCurv * 320, -hw + 2.6, hw - 2.6);
+      ? THREE.MathUtils.clamp(w.lateral, -hw + 2.6, hw - 2.6)
+      : THREE.MathUtils.clamp(aheadCurv * (150 + 55 * this.skill), -hw + 3.0, hw - 3.0);
     // off the road: aim back at the centreline instead of following the
     // racing line off into the gravel
     if (Math.abs(w.lateral) > hw * 0.85) offsetTarget = 0;
@@ -101,35 +124,38 @@ export class AIDriver {
     const traffic: Array<{ gap: number; lat: number; speed: number }> = [];
     for (const other of w.cars) {
       const gap = (other.progress - w.progress) * path.length;
-      if (gap > -9 && gap < 34) {
+      if (gap > -9 && gap < 70) {
         traffic.push({ gap, lat: other.lateral, speed: other.speed });
       }
     }
     let lead: { gap: number; lat: number; speed: number } | null = null;
     for (const t of traffic) {
-      if (t.gap < 0.4) continue;
+      if (t.gap <= 0.05) continue;
       if (!lead || t.gap < lead.gap) lead = t;
     }
 
-    // overtaking: pull out around a slower car, but only onto a clear side
+    // Overtake a slower or stopped car only after finding a clear corridor.
+    // This is obstacle avoidance, not just a fixed racing-line offset: a parked
+    // car ahead is treated as a hazard even when it has no speed advantage.
     if (
       !launch &&
       !w.noOvertake &&
       lead &&
-      Math.abs(lead.lat - w.lateral) < 3 &&
-      speed > lead.speed + 4
+      lead.gap < 58 &&
+      Math.abs(lead.lat - offsetTarget) < 3.8 &&
+      (lead.speed < speed - 2 || lead.gap < Math.max(10, speed * 0.55))
     ) {
       const prefer =
         Math.abs(lead.lat) > 0.6 ? (lead.lat > 0 ? -1 : 1) : this.seed % 2 === 0 ? -1 : 1;
       for (const sign of [prefer, -prefer]) {
         const cand = THREE.MathUtils.clamp(
-          lead.lat + sign * (4.4 + (1 - aggro) * 2),
-          -hw + 2.2,
-          hw - 2.2,
+          lead.lat + sign * (4.2 + (1 - aggro) * 1.4),
+          -hw + 2.7,
+          hw - 2.7,
         );
-        if (Math.abs(cand - lead.lat) < 3.4) continue;
+        if (Math.abs(cand - lead.lat) < 3.1) continue;
         const blocked = traffic.some(
-          (t) => Math.abs(t.lat - cand) < 2.8 && t.gap > -6 && t.gap < 15,
+          (t) => Math.abs(t.lat - cand) < 3.0 && t.gap > -7 && t.gap < lead.gap + 18,
         );
         if (!blocked) {
           offsetTarget = cand;
@@ -211,14 +237,14 @@ export class AIDriver {
     // corner speed budget the tyres really give. The margin below it covers
     // the driver's line error: a skilled driver uses more of the tyres.
     const grip = (w.grip ?? 1) * (1 - 0.12 * phys.dirtyAir);
-    const cornerMargin = 0.58 + 0.3 * this.skill;
-    const latMax = 9.81 * 5 * grip * cornerMargin * (1 - 0.12 * phys.damage);
+    const cornerMargin = 0.56 + 0.25 * this.skill;
+    const latMax = maxLateralAcceleration(grip, phys.damage) * cornerMargin;
     // Braking profile: for every corner ahead, the speed this car may carry
     // now and still slow to that corner's limit. This is what lets the car
     // stay flat on a straight instead of braking for a bend 300 m away.
-    const BRAKE_DECEL = 20;
-    const scanM = Math.min(320, 45 + speed * speed / (2 * BRAKE_DECEL));
-    const stride = Math.max(1, Math.round(3.5 / path.spacing));
+    const BRAKE_DECEL = maxBrakingDeceleration(grip);
+    const scanM = Math.min(440, 45 + speed * speed / (2 * BRAKE_DECEL));
+    const stride = Math.max(1, Math.round(3 / path.spacing));
     let targetSpeed = 1e4;
     for (let k = 1; k * stride * path.spacing <= scanM; k++) {
       const curv = Math.abs(path.sample(idx + k * stride).curvature);
@@ -245,26 +271,25 @@ export class AIDriver {
     // a pitting car may need to stop completely, so it has no speed floor
     targetSpeed = Math.max(pit || w.cruise ? 0 : 15, targetSpeed);
 
-    // following: match the car ahead rather than driving through it. Only
-    // while still lined up behind it, so a completed pass is not braked.
+    // Follow the leader using the same tyre-limited deceleration as physics.
+    // The old fixed 20 m/s² estimate was more than twice the available dry
+    // braking force, and its 4 m/s floor made stopped cars impossible to avoid.
     if (lead && !pit && !launch) {
-      const latDiff = Math.abs(lead.lat - this.offset);
-      if (latDiff < 2.7) {
-        const follow = 18 + speed * 0.35 + (1 - this.skill) * 6;
-        if (lead.gap < follow) {
-          const close = 1 - lead.gap / follow;
-          targetSpeed = Math.min(
-            targetSpeed,
-            Math.max(4, lead.speed * (1 - 0.08 - close * 0.22)),
-          );
-        }
+      const stillInLane =
+        Math.abs(lead.lat - this.offset) < 3.4 ||
+        Math.abs(lead.lat - offsetTarget) < 3.0;
+      if (stillInLane) {
+        targetSpeed = Math.min(
+          targetSpeed,
+          safeFollowingSpeed(speed, lead.speed, lead.gap, BRAKE_DECEL),
+        );
       }
     }
 
-    // following the pit line: aim close in, so the car actually crosses over
-    // instead of drifting out over a hundred metres
+    // Shorter steering lookahead on tighter sections improves turn-in without
+    // making the car chase every small sample in a straight.
     const lookahead =
-      pit?.offset !== undefined ? 6 + speed * 0.16 : 9 + speed * 0.42;
+      pit?.offset !== undefined ? 6 + speed * 0.16 : 7 + speed * 0.3;
     const target = path.offsetPoint(
       path.wrap(idx + Math.round(lookahead / path.spacing)),
       this.offset,
@@ -275,7 +300,7 @@ export class AIDriver {
     // yaw-rate damping: with real tyre forces the car needs a stabilising
     // term, or a small heading error becomes an oscillation
     const steer = THREE.MathUtils.clamp(
-      err * 2.0 - phys.yawRate * 0.6 + wobble,
+      err * 2.2 - phys.yawRate * 0.68 + wobble,
       -1,
       1,
     );
