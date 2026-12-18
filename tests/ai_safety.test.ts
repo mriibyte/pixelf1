@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { closestTrafficLead, safeFollowingSpeed } from '../src/game/ai';
+import {
+  aiCornerSpeedLimit,
+  aiMaxSpeed,
+  aiPaceMultiplier,
+  closestTrafficLead,
+  safeFollowingSpeed,
+} from '../src/game/ai';
 import { maxBrakingDeceleration, steeringLock } from '../src/car/physics';
 
 describe('AI braking safety', () => {
@@ -44,5 +50,32 @@ describe('AI braking safety', () => {
   it('keeps low-speed steering lock stronger than the old high fade', () => {
     expect(steeringLock(35)).toBeGreaterThan(0.4);
     expect(steeringLock(35)).toBeLessThan(steeringLock(5));
+  });
+});
+
+
+describe('AI race pace', () => {
+  it('uses competitive top-speed ceilings at each difficulty', () => {
+    expect(aiMaxSpeed('rookie')).toBeGreaterThan(92);
+    expect(aiMaxSpeed('pro')).toBeGreaterThan(99);
+    expect(aiMaxSpeed('ace')).toBeGreaterThan(105);
+    expect(aiMaxSpeed('rookie')).toBeLessThan(aiMaxSpeed('pro'));
+    expect(aiMaxSpeed('pro')).toBeLessThan(aiMaxSpeed('ace'));
+  });
+
+  it('gives faster drivers a stronger but bounded personal pace target', () => {
+    const rookie = aiPaceMultiplier(0.35, 2, 0.5);
+    const pro = aiPaceMultiplier(0.68, 2, 0.5);
+    const ace = aiPaceMultiplier(0.96, 2, 0.5);
+    expect(rookie).toBeGreaterThan(1);
+    expect(pro).toBeGreaterThan(rookie);
+    expect(ace).toBeGreaterThan(pro);
+    expect(ace).toBeLessThan(1.12);
+  });
+
+  it('lets skilled drivers carry more speed through the same corner', () => {
+    const rookie = aiCornerSpeedLimit(0.012, 1, 0, 0.35);
+    const ace = aiCornerSpeedLimit(0.012, 1, 0, 0.96);
+    expect(ace).toBeGreaterThan(rookie);
   });
 });
