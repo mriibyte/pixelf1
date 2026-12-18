@@ -56,6 +56,21 @@ export function aiSkill(difficulty: Difficulty): number {
  * Speed cap that lets a following car stop inside its headway if the leader
  * brakes hard or is stationary. The returned speed never exceeds current pace.
  */
+export function closestTrafficLead(
+  traffic: ReadonlyArray<{ gap: number; lat: number; speed: number }>,
+): { gap: number; lat: number; speed: number } | null {
+  // A car that is stopped directly ahead can have almost identical lap
+  // progress to the follower. Keep tiny negative gaps as overlap hazards,
+  // clamping them to a small positive headway instead of silently ignoring it.
+  let closest: { gap: number; lat: number; speed: number } | null = null;
+  for (const car of traffic) {
+    if (car.gap < -0.75) continue;
+    const candidate = { ...car, gap: Math.max(0.05, car.gap) };
+    if (!closest || candidate.gap < closest.gap) closest = candidate;
+  }
+  return closest;
+}
+
 export function safeFollowingSpeed(
   currentSpeed: number,
   leaderSpeed: number,
@@ -128,11 +143,7 @@ export class AIDriver {
         traffic.push({ gap, lat: other.lateral, speed: other.speed });
       }
     }
-    let lead: { gap: number; lat: number; speed: number } | null = null;
-    for (const t of traffic) {
-      if (t.gap <= 0.05) continue;
-      if (!lead || t.gap < lead.gap) lead = t;
-    }
+    const lead = closestTrafficLead(traffic);
 
     // Overtake a slower or stopped car only after finding a clear corridor.
     // This is obstacle avoidance, not just a fixed racing-line offset: a parked
