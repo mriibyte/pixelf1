@@ -502,6 +502,7 @@ async function main() {
   await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'time trial HUD');
   await textIncludes('#h-mode', 'TIME TRIAL');
   await sleep(5200);
+  assert((await text('#h-extra')).includes('GHOST'), 'time trial always has a visible ghost target');
   // next-tyre keys update the pit compound
   await press('3');
   await textIncludes('#h-tyrenext', 'H');
