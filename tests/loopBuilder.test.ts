@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildDrawnTrack,
-  polylineLength,
-} from '../src/track/loopBuilder';
+import { buildDrawnTrack, polylineLength } from '../src/track/loopBuilder';
 import type { Pt } from '../src/types';
 
 function ellipse(rx: number, rz: number, count = 160, wobble = 0): Pt[] {
   return Array.from({ length: count }, (_, i) => {
     const angle = (i / count) * Math.PI * 2;
-    const radius = 1 + wobble * Math.sin(angle * 12);
+    const radius = (1 + wobble * Math.sin(angle * 12)) / (1 + wobble);
     return {
       x: 420 + Math.cos(angle) * rx * radius,
       z: 260 + Math.sin(angle) * rz * radius,
@@ -28,16 +25,16 @@ describe('hand-drawn track geometry', () => {
     expect(width / depth).toBeCloseTo(2, 1);
   });
 
-  it('derives the default lap length from the drawn loop perimeter', () => {
-    const compact = buildDrawnTrack(ellipse(200, 200), 'Compact', 0, 'compact');
-    const elongated = buildDrawnTrack(ellipse(250, 125), 'Elongated', 0, 'elongated');
-    expect(compact.def).toBeDefined();
-    expect(elongated.def).toBeDefined();
-    const compactLength = polylineLength(compact.def!.points);
-    const elongatedLength = polylineLength(elongated.def!.points);
-    expect(compactLength).toBeGreaterThan(2400);
-    expect(compactLength).toBeLessThan(3000);
-    expect(elongatedLength).toBeGreaterThan(compactLength);
+  it('derives lap length from the actual complexity of the drawn loop', () => {
+    const smooth = buildDrawnTrack(ellipse(200, 200), 'Smooth', 0, 'smooth');
+    const detailed = buildDrawnTrack(ellipse(200, 200, 320, 0.14), 'Detailed', 0, 'detailed');
+    expect(smooth.def).toBeDefined();
+    expect(detailed.def).toBeDefined();
+    const smoothLength = polylineLength(smooth.def!.points);
+    const detailedLength = polylineLength(detailed.def!.points);
+    expect(smoothLength).toBeGreaterThan(2400);
+    expect(smoothLength).toBeLessThan(3000);
+    expect(detailedLength).toBeGreaterThan(smoothLength * 1.02);
   });
 
   it('smooths pointer jitter while retaining the overall circuit shape', () => {
@@ -52,7 +49,7 @@ describe('hand-drawn track geometry', () => {
     expect(smoothedLength).toBeGreaterThan(rawLength * 0.8);
   });
 
-  it('still supports an explicit length override and track width', () => {
+  it('supports explicit length and width overrides', () => {
     const result = buildDrawnTrack(ellipse(200, 160), 'Manual', 4200, 'manual', {
       smoothness: 0.6,
       width: 18,
