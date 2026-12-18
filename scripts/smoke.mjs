@@ -516,7 +516,8 @@ async function main() {
   assert(resBefore !== resAfter, `P cycles render resolution (${resBefore} -> ${resAfter})`);
   await press('p');
   await press('p');
-  assert((await js(`return document.documentElement.dataset.res`)) === resBefore, 'resolution cycles back after three presses');
+  await press('p');
+  assert((await js(`return document.documentElement.dataset.res`)) === resBefore, 'resolution cycles back after four presses');
   await shot('12-time-trial');
   ok('time trial starts, tyre keys, camera cycle and resolution key all work');
   await press(Key.ESCAPE);
