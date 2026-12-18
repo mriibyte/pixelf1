@@ -748,6 +748,27 @@ export class UI {
       return { minX, maxX, minZ, maxZ };
     };
 
+    let previewLineWidth = 14;
+    const worldToCanvas = (
+      point: { x: number; z: number },
+      world: { minX: number; maxX: number; minZ: number; maxZ: number },
+      source: { minX: number; maxX: number; minZ: number; maxZ: number },
+    ) => {
+      const worldWidth = Math.max(1e-6, world.maxX - world.minX);
+      const worldDepth = Math.max(1e-6, world.maxZ - world.minZ);
+      const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
+      const sourceDepth = Math.max(1e-6, source.maxZ - source.minZ);
+      const scale = Math.min(sourceWidth / worldWidth, sourceDepth / worldDepth);
+      const worldCenterX = (world.minX + world.maxX) * 0.5;
+      const worldCenterZ = (world.minZ + world.maxZ) * 0.5;
+      const sourceCenterX = (source.minX + source.maxX) * 0.5;
+      const sourceCenterZ = (source.minZ + source.maxZ) * 0.5;
+      return {
+        x: sourceCenterX + (point.x - worldCenterX) * scale,
+        z: sourceCenterZ + (point.z - worldCenterZ) * scale,
+      };
+    };
+
     const updatePreviewPoints = (worldPoints: Array<{ x: number; z: number }>): void => {
       if (!pts.length || !worldPoints.length) {
         previewPts = [];
@@ -755,14 +776,14 @@ export class UI {
       }
       const source = boundsOf(pts);
       const world = boundsOf(worldPoints);
-      const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
-      const sourceDepth = Math.max(1e-6, source.maxZ - source.minZ);
-      const worldWidth = Math.max(1e-6, world.maxX - world.minX);
-      const worldDepth = Math.max(1e-6, world.maxZ - world.minZ);
-      previewPts = worldPoints.map((point) => ({
-        x: source.minX + ((point.x - world.minX) / worldWidth) * sourceWidth,
-        z: source.minZ + ((point.z - world.minZ) / worldDepth) * sourceDepth,
-      }));
+      const width = Math.max(1e-6, world.maxX - world.minX);
+      const depth = Math.max(1e-6, world.maxZ - world.minZ);
+      const scale = Math.min(
+        (source.maxX - source.minX) / width,
+        (source.maxZ - source.minZ) / depth,
+      );
+      previewLineWidth = Math.max(6, Math.min(40, widthM * scale));
+      previewPts = worldPoints.map((point) => worldToCanvas(point, world, source));
     };
 
     const updateCornerMarkers = (path: TrackPath): void => {
@@ -772,15 +793,9 @@ export class UI {
       }
       const source = boundsOf(pts);
       const bounds = path.bounds();
-      const worldWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
-      const worldDepth = Math.max(1e-6, bounds.maxZ - bounds.minZ);
-      cornerMarkerPoints = corners.map((corner) => {
-        const apex = path.samples[corner.apex].pos;
-        return {
-          x: source.minX + ((apex.x - bounds.minX) / worldWidth) * (source.maxX - source.minX),
-          z: source.minZ + ((apex.z - bounds.minZ) / worldDepth) * (source.maxZ - source.minZ),
-        };
-      });
+      cornerMarkerPoints = corners.map((corner) =>
+        worldToCanvas(path.samples[corner.apex].pos, bounds, source),
+      );
     };
 
     const invalidate = (keepBanking = false): void => {
@@ -843,9 +858,10 @@ export class UI {
 
       if (pts.length > 1) drawLine(pts, 'rgba(155,184,206,0.42)', 2.2, false);
       if (previewPts.length > 2) {
-        drawLine(previewPts, 'rgba(53,231,255,0.15)', 22, true);
-        drawLine(previewPts, 'rgba(53,231,255,0.45)', 12, true);
-        drawLine(previewPts, '#e6fbff', 3, true);
+        drawLine(previewPts, 'rgba(53,231,255,0.12)', previewLineWidth + 18, true);
+        drawLine(previewPts, '#152b3b', previewLineWidth + 8, true);
+        drawLine(previewPts, 'rgba(73,172,204,0.9)', previewLineWidth, true);
+        drawLine(previewPts, 'rgba(230,251,255,0.92)', 2, true, [9, 12]);
       } else if (pts.length > 1) {
         drawLine(pts, '#35e7ff', 4, false);
       }
@@ -930,7 +946,10 @@ export class UI {
     let lastPreview = 0;
     const previewLength = (force = false): void => {
       const now = performance.now();
-      if (!force && now - lastPreview < 120) return;
+      if (!force && now - lastPreview < 120) {
+        paint();
+        return;
+      }
       lastPreview = now;
       const result = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId, {
         smoothness,
