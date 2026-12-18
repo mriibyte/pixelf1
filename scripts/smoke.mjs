@@ -316,7 +316,8 @@ async function main() {
   await exists('#draw-canvas');
   await exists('#draw-smooth');
   await exists('#draw-width');
-  assert((await driver.findElements(By.css('#draw-len'))).length === 0, 'track length is automatic rather than a manual slider');
+  await exists('#draw-length');
+  assert((await driver.findElements(By.css('#draw-len'))).length === 0, 'old fixed length control is removed');
   await setRange('#draw-smooth', 72);
   await setRange('#draw-width', 18);
   await js(`
@@ -337,11 +338,15 @@ async function main() {
       const a = (i / 48) * Math.PI * 2 - Math.PI / 2;
       fire('pointermove', Math.cos(a) * 0.55, Math.sin(a) * 0.55);
     }
+    if (c.dataset.loopClosed !== 'false') throw new Error('track preview closed before pointer release');
     fire('pointerup', 0, -0.5);
+    if (c.dataset.loopClosed !== 'true') throw new Error('track preview did not close after pointer release');
   `);
   const autoLength = await text('#draw-len-val');
   const estimatedKm = Number(autoLength.replace(/[^0-9.]/g, ''));
   assert(estimatedKm >= 1 && estimatedKm <= 8, `drawing produces an adaptive 1–8 km estimate (got "${autoLength}")`);
+  await setRange('#draw-length', 4.2);
+  assert((await text('#draw-length-val')).includes('4.20 KM'), 'manual target length updates to 4.20 km');
   await click('[data-act="build"]');
   await waitFor(
     async () => (await driver.findElements(By.css('[data-act="save"]'))).length && await js(`return !document.querySelector('[data-act="save"]').classList.contains('hidden')`),
@@ -358,6 +363,11 @@ async function main() {
   const smokeTrack = savedTracks.find((track) => track.name === 'SMOKE CIRCUIT');
   assert(!!smokeTrack, 'custom track is written to localStorage');
   assert(smokeTrack.width === 18, `chosen track width is stored (got ${smokeTrack.width})`);
+  const savedLength = smokeTrack.points.reduce((total, point, index, points) => {
+    const next = points[(index + 1) % points.length];
+    return total + Math.hypot(next.x - point.x, next.z - point.z);
+  }, 0);
+  assert(savedLength > 4150 && savedLength < 4250, `manual track length override is used (got ${Math.round(savedLength)} m)`);
   const xs = smokeTrack.points.map((point) => point.x);
   const zs = smokeTrack.points.map((point) => point.z);
   const aspect = (Math.max(...xs) - Math.min(...xs)) / (Math.max(...zs) - Math.min(...zs));
