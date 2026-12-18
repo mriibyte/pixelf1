@@ -122,7 +122,7 @@ describe('pit-lane collision boundary', () => {
       fastLane: 15.8,
       serviceLane: 18,
     };
-    const resolver = makeSurfaceResolver(path, 'dry', pitLane);
+    const resolver = makeSurfaceResolver(path, 'daylight', pitLane);
 
     // The visible outer guardrail is built at outer + 2.4 m. The collision
     // boundary must use the same offset so the car can reach the service marks.
