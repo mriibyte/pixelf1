@@ -312,9 +312,9 @@ export class TrackPath {
 }
 
 /** Distance to the nearest non-adjacent part of the lap at every sample. */
-export function lateralClearance(path: TrackPath): Float32Array {
+export function lateralClearance(path: TrackPath, adjacentSkipMetres = 26): Float32Array {
   const n = path.count;
-  const skip = Math.max(10, Math.round(26 / path.spacing));
+  const skip = Math.max(10, Math.round(adjacentSkipMetres / path.spacing));
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = path.samples[i].pos;
