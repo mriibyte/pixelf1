@@ -30,7 +30,7 @@ import {
   PATTERN_LABEL,
   THEME_LABEL,
 } from '../types';
-import { buildDrawnTrack, polylineLength } from '../track/loopBuilder';
+import { buildDrawnTrack, polylineLength, validateDrawnOverlapCount } from '../track/loopBuilder';
 import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
 import { formatTime } from '../core/format';
@@ -1144,6 +1144,14 @@ export class UI {
       errEl.classList.add('hidden');
       const def = result.def;
       const path = new TrackPath(def.points, widthM / 2, def.elevation);
+      const overlapValidation = validateDrawnOverlapCount(path.bridges.length);
+      if (!overlapValidation.ok) {
+        built = null;
+        errEl.textContent = overlapValidation.reason ?? 'A maximum of 2 overlaps is allowed.';
+        errEl.classList.remove('hidden');
+        hint.textContent = 'SIMPLIFY THE SKETCH · MAXIMUM 2 BRIDGE CROSSINGS';
+        return false;
+      }
       corners = path.corners;
       updateCornerMarkers(path);
       banking = corners.map((corner, index) => banking[index] ?? autoBankFor(corner.radius));
