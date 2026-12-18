@@ -32,4 +32,17 @@ describe('automatic flyover geometry', () => {
     expect(rising.tangent.y).toBeGreaterThan(0.04);
     expect(falling.tangent.y).toBeLessThan(-0.04);
   });
+
+  it('resolves the correct deck when the same x/z point has two road heights', () => {
+    const path = new TrackPath(figureEight(), 9, 0, 0);
+    const bridge = path.bridges[0];
+    const deck = path.sample(bridge.index);
+    const underpass = path.sample(bridge.lower);
+
+    const fromUnderpassHint = path.nearest(deck.pos.clone(), bridge.lower);
+    const fromDeckHint = path.nearest(underpass.pos.clone(), bridge.index);
+
+    expect(fromUnderpassHint.index).toBe(bridge.index);
+    expect(fromDeckHint.index).toBe(bridge.lower);
+  });
 });
