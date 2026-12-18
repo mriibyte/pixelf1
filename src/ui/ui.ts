@@ -1095,10 +1095,10 @@ export class UI {
     const qual = r.mode === 'qualifying';
     const statusLabel = qual
       ? 'QUALIFYING CLASSIFICATION · BEST LAP SETS THE GRID'
-      : r.provisional
-        ? 'PROVISIONAL CLASSIFICATION · NO POINTS AWARDED'
-        : r.earlyFinalized
-          ? 'FINAL CLASSIFICATION · EARLY FINALIZE · REMAINING CARS DNF'
+      : r.earlyFinalized
+        ? 'EARLY FINALIZED · PROJECTED CLASSIFICATION · NO POINTS'
+        : r.provisional
+          ? 'PROVISIONAL CLASSIFICATION · NO POINTS AWARDED'
           : 'FINAL CLASSIFICATION';
     const pole = r.standings[0]?.bestLap ?? null;
     const rows = r.standings
@@ -1236,7 +1236,7 @@ export class UI {
           <div class="finish-sub">${o.retired ? 'THE RACE CONTINUES WITHOUT YOU' : `OF ${o.total} DRIVERS`} · PROVISIONAL UNTIL THE FIELD FINISHES</div>
           <div class="finish-live" id="finish-live">${o.running} STILL RUNNING</div>
           <div class="finish-confirm hidden" id="finish-confirm">
-            <div>FINALIZE EARLY? CARS STILL RUNNING WILL BE CLASSIFIED AS DNF AND SCORE NO POINTS.</div>
+            <div>FINALIZE EARLY? RUNNING CARS WILL USE PROJECTED FINISH TIMES. CLASSIFICATION IS PROVISIONAL; NO CHAMPIONSHIP POINTS ARE AWARDED.</div>
             <div class="finish-actions">
               <button class="btn small" data-act="wait">KEEP WAITING</button>
               <button class="btn small primary" data-act="confirm-early">FINALIZE EARLY</button>
@@ -1270,15 +1270,31 @@ export class UI {
   }
 
   /** Small bar that stays out of the way while the player watches the field. */
-  spectateBar(o: { running: number; onResults: () => void; onFinalizeEarly: () => void }): void {
+  spectateBar(o: {
+    running: number;
+    drivers: Array<{ id: number; name: string; position: number; isPlayer: boolean; finished: boolean }>;
+    selectedDriverId: number | null;
+    onSelectDriver: (id: number) => void;
+    onPreviousDriver: () => void;
+    onNextDriver: () => void;
+    onResults: () => void;
+    onFinalizeEarly: () => void;
+  }): void {
     this.finishRunning = o.running;
     this.mount(`
       <div class="spectate-bar">
         <span class="spectate-tag">SPECTATING</span>
+        <div class="spectate-driver-control">
+          <button class="btn small" data-act="driver-prev" aria-label="Previous driver">◀</button>
+          <select class="textin spectate-driver-select" id="spectate-driver" aria-label="Choose spectated driver">
+            ${o.drivers.map((driver) => `<option value="${driver.id}" ${driver.id === o.selectedDriverId ? 'selected' : ''}>P${driver.position} · ${driver.isPlayer ? 'YOU · ' : ''}${esc(driver.name)}${driver.finished ? ' · FINISHED' : ''}</option>`).join('')}
+          </select>
+          <button class="btn small" data-act="driver-next" aria-label="Next driver">▶</button>
+        </div>
         <span class="spectate-live" id="finish-live">${o.running} STILL RUNNING</span>
         <button class="btn small" data-act="results">RESULTS (ESC)</button>
         <span class="spectate-confirm hidden" id="spectate-confirm">
-          <span>FINALIZE EARLY? REMAINING CARS DNF · NO POINTS</span>
+          <span>FINALIZE EARLY? RUNNING CARS GET PROJECTED TIMES · NO POINTS</span>
           <button class="btn small" data-act="wait">WAIT</button>
           <button class="btn small primary" data-act="confirm-early">FINALIZE</button>
         </span>
@@ -1286,6 +1302,13 @@ export class UI {
     `);
     const confirmEl = this.root.querySelector<HTMLElement>('#spectate-confirm');
     const resultsBtn = this.root.querySelector<HTMLElement>('[data-act="results"]');
+    const driverSelect = this.root.querySelector<HTMLSelectElement>('#spectate-driver');
+    driverSelect?.addEventListener('change', () => {
+      const id = Number(driverSelect.value);
+      if (Number.isFinite(id)) o.onSelectDriver(id);
+    });
+    this.root.querySelector<HTMLElement>('[data-act="driver-prev"]')?.addEventListener('click', o.onPreviousDriver);
+    this.root.querySelector<HTMLElement>('[data-act="driver-next"]')?.addEventListener('click', o.onNextDriver);
     resultsBtn?.addEventListener('click', () => {
       if (this.finishRunning > 0) {
         confirmEl?.classList.remove('hidden');
@@ -1299,6 +1322,11 @@ export class UI {
       resultsBtn?.classList.remove('hidden');
     });
     this.root.querySelector<HTMLElement>('[data-act="confirm-early"]')?.addEventListener('click', o.onFinalizeEarly);
+  }
+
+  setSpectateDriver(id: number | null): void {
+    const select = this.root.querySelector<HTMLSelectElement>('#spectate-driver');
+    if (select && id !== null && select.value !== String(id)) select.value = String(id);
   }
 
   /** Live running count, on the finish card or the spectate bar. */
