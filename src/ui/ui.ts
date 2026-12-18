@@ -669,88 +669,50 @@ export class UI {
     onSave: (def: TrackDef) => void;
     onCancel: () => void;
   }): void {
-    this.mount(`
-      <div class="ui-screen">
-        <div class="panel-wide draw-panel">
-          <div class="screen-head">
-            <h2>DRAW A CIRCUIT</h2>
-            <span class="mode-tag">FREEHAND</span>
-          </div>
-          <div class="draw-wrap">
-            <canvas id="draw-canvas" class="draw-canvas" width="800" height="460"></canvas>
-            <div class="draw-hint" id="draw-hint">CLICK AND DRAG A LOOP · THE END JOINS THE PINK START MARKER · OVERLAPS BUILD AS BRIDGES</div>
-            <div class="draw-error hidden" id="draw-error"></div>
-          </div>
-          <label class="field draw-length">
-            <span class="field-label">TRACK LENGTH <b id="draw-len-val">3.00 KM</b></span>
-            <input class="range" type="range" min="1" max="6" step="0.01" value="3" id="draw-len" />
-            <span class="card-sub" id="draw-len-note">1–6 KM · DEFAULT 3 KM · DRAG TO STRETCH OR SHRINK IT</span>
-          </label>
-          <div class="draw-layout hidden" id="draw-layout">
-            <div class="layout-head">
-              <span class="field-label">CORNERS & DRS · LAID OUT AUTOMATICALLY</span>
-              <b id="layout-len">0.00 KM</b>
-            </div>
-            <div class="corner-bank hidden" id="corner-bank-panel">
-              <span class="field-label" id="corner-name">PICK A CORNER</span>
-              <input class="range" type="range" min="0" max="12" step="1" value="0" id="corner-bank" />
-              <b id="corner-bank-val">0°</b>
-            </div>
-            <div class="drs-list" id="drs-list"></div>
-          </div>
-          <div class="draw-bar">
-            <label class="field inline"><span class="field-label">CIRCUIT NAME</span>
-              <input class="textin" id="draw-name" maxlength="26" value="MY CIRCUIT" /></label>
-            <button class="btn small" data-act="clear">CLEAR</button>
-            <button class="btn small" data-act="cancel">BACK</button>
-            <button class="btn small primary" data-act="build">BUILD 3D CIRCUIT</button>
-            <button class="btn small primary hidden" data-act="save">SAVE CIRCUIT</button>
-          </div>
-        </div>
-      </div>
-    `);
+    this.mount(
+      '<div class="ui-screen">' +
+        '<div class="panel-wide draw-panel">' +
+          '<div class="screen-head"><h2>DRAW A CIRCUIT</h2><span class="mode-tag">TRACK DESIGNER</span></div>' +
+          '<div class="draw-wrap">' +
+            '<canvas id="draw-canvas" class="draw-canvas" width="900" height="520"></canvas>' +
+            '<div class="draw-hint" id="draw-hint">DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER</div>' +
+            '<div class="draw-error hidden" id="draw-error"></div>' +
+          '</div>' +
+          '<div class="draw-controls">' +
+            '<div class="draw-metric"><span class="field-label">AUTO LAP LENGTH</span><b id="draw-len-val">— KM</b><small id="draw-len-note">LENGTH IS ESTIMATED FROM YOUR DRAWN LINE</small></div>' +
+            '<label class="field draw-control"><span class="field-label">SMOOTHNESS <b id="draw-smooth-val">58%</b></span><input class="range" type="range" min="0" max="100" step="1" value="58" id="draw-smooth" /><small>LOW PRESERVES SHARP TURNS · HIGH CLEANS POINTER WOBBLE</small></label>' +
+            '<label class="field draw-control"><span class="field-label">TRACK WIDTH <b id="draw-width-val">14 M</b></span><input class="range" type="range" min="8" max="24" step="1" value="14" id="draw-width" /><small>SET THE TARMAC WIDTH BEFORE BUILDING</small></label>' +
+          '</div>' +
+          '<div class="draw-layout hidden" id="draw-layout">' +
+            '<div class="layout-head"><span class="field-label">CORNERS & DRS · DETECTED FROM THE BUILT LINE</span><b id="layout-len">0.00 KM</b></div>' +
+            '<div class="corner-bank hidden" id="corner-bank-panel">' +
+              '<span class="field-label" id="corner-name">PICK A CORNER</span>' +
+              '<input class="range" type="range" min="0" max="12" step="1" value="0" id="corner-bank" />' +
+              '<b id="corner-bank-val">0°</b>' +
+            '</div>' +
+            '<div class="drs-list" id="drs-list"></div>' +
+          '</div>' +
+          '<div class="draw-bar">' +
+            '<label class="field inline"><span class="field-label">CIRCUIT NAME</span><input class="textin" id="draw-name" maxlength="26" value="MY CIRCUIT" /></label>' +
+            '<button class="btn small" data-act="clear">CLEAR</button>' +
+            '<button class="btn small" data-act="cancel">BACK</button>' +
+            '<button class="btn small primary" data-act="build">BUILD 3D CIRCUIT</button>' +
+            '<button class="btn small primary hidden" data-act="save">SAVE CIRCUIT</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+
     const canvas = this.root.querySelector<HTMLCanvasElement>('#draw-canvas')!;
     const g = canvas.getContext('2d')!;
     const hint = this.root.querySelector<HTMLElement>('#draw-hint')!;
     const errEl = this.root.querySelector<HTMLElement>('#draw-error')!;
-    let pts: Array<{ x: number; z: number }> = [];
-    let drawing = false;
-    let lengthM = 3000;
-    let built: TrackDef | null = null;
-    let banking: number[] = [];
-    let corners: CornerInfo[] = [];
-    let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
-    let selectedCorner = -1;
-    let activePath: TrackPath | null = null;
-    let selectingCorner = false;
-    let savedOnce = false;
-    // keep one id for this editor session so rebuilding never creates a duplicate
-    const sessionId = `custom-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
-
-    // TrackPath works in metres (roughly a 400 m drawing extent), while the
-    // editor canvas uses the original pointer coordinates in [-1, 1].
-    // Convert the apexes back into the drawing's coordinate space.
-    const updateCornerMarkers = (path: TrackPath): void => {
-      if (!pts.length || !corners.length) {
-        cornerMarkerPoints = [];
-        return;
-      }
-      const drawMinX = Math.min(...pts.map((p) => p.x));
-      const drawMaxX = Math.max(...pts.map((p) => p.x));
-      const drawMinZ = Math.min(...pts.map((p) => p.z));
-      const drawMaxZ = Math.max(...pts.map((p) => p.z));
-      const bounds = path.bounds();
-      const worldWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
-      const worldDepth = Math.max(1e-6, bounds.maxZ - bounds.minZ);
-      cornerMarkerPoints = corners.map((corner) => {
-        const apex = path.samples[corner.apex].pos;
-        return {
-          x: drawMinX + ((apex.x - bounds.minX) / worldWidth) * (drawMaxX - drawMinX),
-          z: drawMinZ + ((apex.z - bounds.minZ) / worldDepth) * (drawMaxZ - drawMinZ),
-        };
-      });
-    };
-
+    const lenVal = this.root.querySelector<HTMLElement>('#draw-len-val')!;
+    const lenNote = this.root.querySelector<HTMLElement>('#draw-len-note')!;
+    const smoothInput = this.root.querySelector<HTMLInputElement>('#draw-smooth')!;
+    const smoothVal = this.root.querySelector<HTMLElement>('#draw-smooth-val')!;
+    const widthInput = this.root.querySelector<HTMLInputElement>('#draw-width')!;
+    const widthVal = this.root.querySelector<HTMLElement>('#draw-width-val')!;
     const layoutEl = this.root.querySelector<HTMLElement>('#draw-layout')!;
     const cornerPanelEl = this.root.querySelector<HTMLElement>('#corner-bank-panel')!;
     const cornerNameEl = this.root.querySelector<HTMLElement>('#corner-name')!;
@@ -760,24 +722,67 @@ export class UI {
     const lenEl = this.root.querySelector<HTMLElement>('#layout-len')!;
     const buildBtn = this.root.querySelector<HTMLElement>('[data-act="build"]')!;
     const saveBtn = this.root.querySelector<HTMLElement>('[data-act="save"]')!;
-    const lenInput = this.root.querySelector<HTMLInputElement>('#draw-len')!;
-    const lenVal = this.root.querySelector<HTMLElement>('#draw-len-val')!;
-    const lenNote = this.root.querySelector<HTMLElement>('#draw-len-note')!;
 
-        const clampP = (p: { x: number; z: number }): { x: number; z: number } => ({ x: Math.max(-0.98, Math.min(0.98, p.x)), z: Math.max(-0.98, Math.min(0.98, p.z)) });
+    let pts: Array<{ x: number; z: number }> = [];
+    let previewPts: Array<{ x: number; z: number }> = [];
+    let drawing = false;
+    let smoothness = 0.58;
+    let widthM = 14;
+    let built: TrackDef | null = null;
+    let banking: number[] = [];
+    let corners: CornerInfo[] = [];
+    let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
+    let selectedCorner = -1;
+    let activePath: TrackPath | null = null;
+    let selectingCorner = false;
+    const sessionId = 'custom-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
 
-
-    const showLength = (metres: number, note: string): void => {
-      const lo = 1000;
-      const hi = 6000;
-      lengthM = Math.max(lo, Math.min(hi, metres));
-      lenInput.value = (lengthM / 1000).toFixed(2);
-      lenVal.textContent = `${(lengthM / 1000).toFixed(2)} KM`;
-      lenNote.textContent = note;
+    const boundsOf = (points: Array<{ x: number; z: number }>) => {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const point of points) {
+        minX = Math.min(minX, point.x);
+        maxX = Math.max(maxX, point.x);
+        minZ = Math.min(minZ, point.z);
+        maxZ = Math.max(maxZ, point.z);
+      }
+      return { minX, maxX, minZ, maxZ };
     };
 
-    // A new stroke clears the corner banking; a length change keeps it so
-    // rebuilding preserves the angles the player already chose.
+    const updatePreviewPoints = (worldPoints: Array<{ x: number; z: number }>): void => {
+      if (!pts.length || !worldPoints.length) {
+        previewPts = [];
+        return;
+      }
+      const source = boundsOf(pts);
+      const world = boundsOf(worldPoints);
+      const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
+      const sourceDepth = Math.max(1e-6, source.maxZ - source.minZ);
+      const worldWidth = Math.max(1e-6, world.maxX - world.minX);
+      const worldDepth = Math.max(1e-6, world.maxZ - world.minZ);
+      previewPts = worldPoints.map((point) => ({
+        x: source.minX + ((point.x - world.minX) / worldWidth) * sourceWidth,
+        z: source.minZ + ((point.z - world.minZ) / worldDepth) * sourceDepth,
+      }));
+    };
+
+    const updateCornerMarkers = (path: TrackPath): void => {
+      if (!pts.length || !corners.length) {
+        cornerMarkerPoints = [];
+        return;
+      }
+      const source = boundsOf(pts);
+      const bounds = path.bounds();
+      const worldWidth = Math.max(1e-6, bounds.maxX - bounds.minX);
+      const worldDepth = Math.max(1e-6, bounds.maxZ - bounds.minZ);
+      cornerMarkerPoints = corners.map((corner) => {
+        const apex = path.samples[corner.apex].pos;
+        return {
+          x: source.minX + ((apex.x - bounds.minX) / worldWidth) * (source.maxX - source.minX),
+          z: source.minZ + ((apex.z - bounds.minZ) / worldDepth) * (source.maxZ - source.minZ),
+        };
+      });
+    };
+
     const invalidate = (keepBanking = false): void => {
       built = null;
       if (!keepBanking) {
@@ -795,73 +800,78 @@ export class UI {
       saveBtn.textContent = 'SAVE CIRCUIT';
     };
 
-    const paint = () => {
+    const drawLine = (
+      points: Array<{ x: number; z: number }>,
+      color: string,
+      width: number,
+      closed = false,
+      dash: number[] = [],
+    ): void => {
+      if (points.length < 2) return;
+      g.beginPath();
+      points.forEach((point, index) => {
+        if (index === 0) g.moveTo(point.x, point.z);
+        else g.lineTo(point.x, point.z);
+      });
+      if (closed) g.closePath();
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      g.setLineDash(dash);
+      g.stroke();
+      g.setLineDash([]);
+    };
+
+    const paint = (): void => {
       const w = canvas.width;
       const h = canvas.height;
       g.fillStyle = '#080d16';
       g.fillRect(0, 0, w, h);
-      g.strokeStyle = 'rgba(53,231,255,0.08)';
+      g.strokeStyle = 'rgba(53,231,255,0.075)';
       g.lineWidth = 1;
       for (let x = 0; x <= w; x += 40) {
-        g.beginPath();
-        g.moveTo(x, 0);
-        g.lineTo(x, h);
-        g.stroke();
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
       }
       for (let y = 0; y <= h; y += 40) {
-        g.beginPath();
-        g.moveTo(0, y);
-        g.lineTo(w, y);
-        g.stroke();
+        g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
       }
       g.strokeStyle = 'rgba(255,61,129,0.18)';
-      g.setLineDash([4, 6]);
+      g.setLineDash([5, 7]);
       g.strokeRect(10, 10, w - 20, h - 20);
       g.setLineDash([]);
-      if (pts.length > 1) {
-        g.lineJoin = 'round';
-        g.lineCap = 'round';
-        const toPx = (p: { x: number; z: number }) => ({
-          x: ((p.x + 1) / 2) * w,
-          y: ((p.z + 1) / 2) * h,
-        });
-        g.beginPath();
-        pts.forEach((p, i) => {
-          const q = toPx(p);
-          if (i === 0) g.moveTo(q.x, q.y);
-          else g.lineTo(q.x, q.y);
-        });
-        g.strokeStyle = 'rgba(53,231,255,0.35)';
-        g.lineWidth = 9;
-        g.stroke();
-        g.strokeStyle = '#35e7ff';
-        g.lineWidth = 4;
-        g.stroke();
-        const first = toPx(pts[0]);
-        const last = toPx(pts[pts.length - 1]);
-        if (!drawing) {
-          g.setLineDash([6, 6]);
-          g.strokeStyle = 'rgba(255,61,129,0.9)';
-          g.lineWidth = 3;
-          g.beginPath();
-          g.moveTo(last.x, last.y);
-          g.lineTo(first.x, first.y);
-          g.stroke();
-          g.setLineDash([]);
-        }
-        g.fillStyle = '#ff3d81';
-        g.fillRect(first.x - 4, first.y - 4, 8, 8);
+
+      if (pts.length > 1) drawLine(pts, 'rgba(155,184,206,0.42)', 2.2, false);
+      if (previewPts.length > 2) {
+        drawLine(previewPts, 'rgba(53,231,255,0.15)', 22, true);
+        drawLine(previewPts, 'rgba(53,231,255,0.45)', 12, true);
+        drawLine(previewPts, '#e6fbff', 3, true);
+      } else if (pts.length > 1) {
+        drawLine(pts, '#35e7ff', 4, false);
       }
 
-      // Number each detected corner directly on the drawing. These markers
-      // use the same apex samples and order as the selectable T1/T2/T3 chips.
+      if (pts.length) {
+        const first = pts[0];
+        g.fillStyle = '#ff3d81';
+        g.beginPath(); g.arc(first.x, first.z, 7, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = '#fff';
+        g.lineWidth = 2;
+        g.stroke();
+        if (pts.length > 1 && !drawing) {
+          const last = pts[pts.length - 1];
+          g.setLineDash([6, 6]);
+          g.strokeStyle = 'rgba(255,61,129,0.9)';
+          g.lineWidth = 2;
+          g.beginPath(); g.moveTo(last.x, last.z); g.lineTo(first.x, first.z); g.stroke();
+          g.setLineDash([]);
+        }
+      }
+
       if (!drawing && cornerMarkerPoints.length) {
-        cornerMarkerPoints.forEach((corner, i) => {
-          const x = ((corner.x + 1) / 2) * w;
-          const y = ((corner.z + 1) / 2) * h;
+        cornerMarkerPoints.forEach((corner, index) => {
           g.beginPath();
-          g.arc(x, y, 14, 0, Math.PI * 2);
-          g.fillStyle = i === selectedCorner ? '#ff3d81' : '#101a2c';
+          g.arc(corner.x, corner.z, 14, 0, Math.PI * 2);
+          g.fillStyle = index === selectedCorner ? '#ff3d81' : '#101a2c';
           g.fill();
           g.lineWidth = 2;
           g.strokeStyle = '#ffffff';
@@ -870,14 +880,10 @@ export class UI {
           g.font = 'bold 13px monospace';
           g.textAlign = 'center';
           g.textBaseline = 'middle';
-          g.fillText(String(i + 1), x, y + 0.5);
+          g.fillText(String(index + 1), corner.x, corner.z + 0.5);
         });
       }
     };
-
-    // handlers (merged from the broken draw-screen rewrite)
-    let previous: number[] = [];
-    let lastPreview = 0;
 
     const renderDrsZones = (path: TrackPath): void => {
       const n = path.count;
@@ -886,25 +892,27 @@ export class UI {
         drsEl.innerHTML = '<div class="drs-item"><span>NO DRS · LENGTHEN A STRAIGHT</span></div>';
         return;
       }
-      for (const [i, zone] of path.drsZones.entries()) {
+      for (const [index, zone] of path.drsZones.entries()) {
         const span = (zone.end - zone.start + n) % n;
         const metres = Math.round((span * path.spacing) / 10) * 10;
         drsEl.insertAdjacentHTML(
           'beforeend',
-          `<div class="drs-item"><b>DRS ${i + 1}</b> <span>T${zone.from} → T${zone.to}</span> <em>${metres} M</em></div>`,
+          '<div class="drs-item"><b>DRS ' + (index + 1) + '</b> <span>T' + zone.from + ' → T' + zone.to + '</span> <em>' + metres + ' M</em></div>',
         );
       }
     };
 
     const renderLayoutImpl = (path: TrackPath): void => {
       activePath = path;
-      lenEl.textContent = `${UI.fmtKm(path.length)} · ${corners.length} CORNERS`;
+      lenEl.textContent = (path.length / 1000).toFixed(2) + ' KM · ' + corners.length + ' CORNERS';
       renderDrsZones(path);
       if (corners[selectedCorner]) {
         cornerPanelEl.classList.remove('hidden');
-        cornerNameEl.textContent = `T${selectedCorner + 1}  R ${Math.round(corners[selectedCorner].radius)}M  ${UI.bankDeg(banking[selectedCorner] ?? 0)}° BANK`;
+        cornerNameEl.textContent = 'T' + (selectedCorner + 1) + '  R ' +
+          Math.round(corners[selectedCorner].radius) + 'M  ' +
+          UI.bankDeg(banking[selectedCorner] ?? 0) + '° BANK';
         bankEl.value = String(banking[selectedCorner] ?? 0);
-        bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner] ?? 0)}°`;
+        bankValEl.textContent = UI.bankDeg(banking[selectedCorner] ?? 0) + '°';
       } else {
         cornerPanelEl.classList.add('hidden');
         cornerNameEl.textContent = corners.length ? 'TAP A NUMBERED CORNER ON THE MAP' : 'NO CORNERS DETECTED';
@@ -914,131 +922,171 @@ export class UI {
       paint();
     };
 
-    const renderLayout = (path: TrackPath): void => {
-      layoutEl.classList.remove('hidden');
-      renderLayoutImpl(path);
+    const updateLengthDisplay = (metres: number): void => {
+      lenVal.textContent = (metres / 1000).toFixed(2) + ' KM';
+      lenNote.textContent = 'AUTO · BASED ON THE SKETCHED LINE · ASPECT RATIO PRESERVED';
     };
 
+    let lastPreview = 0;
     const previewLength = (force = false): void => {
       const now = performance.now();
       if (!force && now - lastPreview < 120) return;
       lastPreview = now;
-      const res = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId);
-      if (!res.def) return;
-      const natural = polylineLength(res.def.points, true);
-      const metres = Math.round(natural / 50) * 50;
+      const result = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId, {
+        smoothness,
+        width: widthM,
+      });
+      if (!result.def) {
+        previewPts = [];
+        lenVal.textContent = '— KM';
+        lenNote.textContent = result.error ?? 'KEEP DRAWING TO ESTIMATE THE LAP';
+        if (force) paint();
+        return;
+      }
+      const naturalLength = polylineLength(result.def.points, true);
+      updateLengthDisplay(naturalLength);
+      updatePreviewPoints(result.def.points);
       if (force) {
-        const path = new TrackPath(res.def.points, 7, 0.55);
+        const path = new TrackPath(result.def.points, widthM / 2, result.def.elevation);
         corners = path.corners;
         updateCornerMarkers(path);
-        if (banking.length !== corners.length) banking = corners.map((c) => autoBankFor(c.radius));
+        if (banking.length !== corners.length) {
+          banking = corners.map((corner) => autoBankFor(corner.radius));
+        }
         renderLayoutImpl(path);
+      } else {
+        paint();
       }
-      lenInput.min = '1';
-      lenInput.max = '6';
-      showLength(metres, 'NATURAL LENGTH OF YOUR LOOP · DRAG TO STRETCH OR SHRINK IT');
     };
 
-    const addPoint = (ev: PointerEvent) => {
-      const r = canvas.getBoundingClientRect();
-      const nx = ((ev.clientX - r.left) / r.width) * 2 - 1;
-      const nz = ((ev.clientY - r.top) / r.height) * 2 - 1;
-      const p = clampP({ x: nx, z: nz });
+    const addPoint = (event: PointerEvent): void => {
+      const rect = canvas.getBoundingClientRect();
+      const point = {
+        x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+        z: ((event.clientY - rect.top) / rect.height) * canvas.height,
+      };
+      const clamped = {
+        x: Math.max(12, Math.min(canvas.width - 12, point.x)),
+        z: Math.max(12, Math.min(canvas.height - 12, point.z)),
+      };
       const last = pts[pts.length - 1];
-      if (last && Math.hypot(last.x - p.x, last.z - p.z) < 0.005) return;
-      pts.push(p);
-      paint();
-      if (drawing) previewLength();
+      if (last && Math.hypot(last.x - clamped.x, last.z - clamped.z) < 1.25) return;
+      pts.push(clamped);
+      previewLength();
     };
 
-    canvas.addEventListener('pointerdown', (ev) => {
+    canvas.addEventListener('pointerdown', (event) => {
       if (!drawing && activePath && cornerMarkerPoints.length) {
         const rect = canvas.getBoundingClientRect();
-        const x = ((ev.clientX - rect.left) / rect.width) * canvas.width;
-        const y = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+        const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
+        const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
         let hit = -1;
-        let bestDistance = 20 * 20;
-        cornerMarkerPoints.forEach((corner, i) => {
-          const dx = ((corner.x + 1) / 2) * canvas.width - x;
-          const dy = ((corner.z + 1) / 2) * canvas.height - y;
+        let bestDistance = 22 * 22;
+        cornerMarkerPoints.forEach((corner, index) => {
+          const dx = corner.x - x;
+          const dy = corner.z - y;
           const distance = dx * dx + dy * dy;
           if (distance <= bestDistance) {
             bestDistance = distance;
-            hit = i;
+            hit = index;
           }
         });
         if (hit >= 0) {
           selectingCorner = true;
           selectedCorner = hit;
           renderLayoutImpl(activePath);
-          ev.preventDefault();
+          event.preventDefault();
           return;
         }
       }
       drawing = true;
       pts = [];
+      previewPts = [];
       invalidate();
-      savedOnce = false;
       errEl.classList.add('hidden');
-      try { canvas.setPointerCapture(ev.pointerId); } catch { /* synthetic/test pointers */ }
-      addPoint(ev);
-    });
-    canvas.addEventListener('pointermove', (ev) => {
-      if (drawing) addPoint(ev);
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* test/synthetic pointer */ }
+      addPoint(event);
     });
 
-    const stop = () => {
+    canvas.addEventListener('pointermove', (event) => {
+      if (drawing) addPoint(event);
+    });
+
+    const stop = (): void => {
       if (selectingCorner) {
         selectingCorner = false;
         return;
       }
+      if (!drawing) return;
       drawing = false;
       if (pts.length) {
-        paint();
         previewLength(true);
         layoutEl.classList.remove('hidden');
-        hint.textContent = 'TAP A NUMBERED CORNER ON THE TRACK MAP TO ADJUST ITS BANKING';
+        hint.textContent = 'SMOOTH THE LINE OR CHANGE WIDTH · TAP A NUMBERED CORNER TO BANK IT';
       }
     };
 
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
+    canvas.addEventListener('lostpointercapture', stop);
+
+    const refreshGeometry = (keepBanking = true): void => {
+      if (built || corners.length) invalidate(keepBanking);
+      if (pts.length >= 8) previewLength(true);
+      else paint();
+    };
+
+    smoothInput.addEventListener('input', () => {
+      smoothness = Number(smoothInput.value) / 100;
+      smoothVal.textContent = smoothInput.value + '%';
+      refreshGeometry(true);
+    });
+
+    widthInput.addEventListener('input', () => {
+      widthM = Number(widthInput.value);
+      widthVal.textContent = widthM + ' M';
+      refreshGeometry(true);
+    });
 
     this.root.querySelector<HTMLElement>('[data-act="clear"]')?.addEventListener('click', () => {
       pts = [];
+      previewPts = [];
+      banking = [];
       errEl.classList.add('hidden');
       invalidate();
       layoutEl.classList.add('hidden');
+      lenVal.textContent = '— KM';
+      lenNote.textContent = 'LENGTH IS ESTIMATED FROM YOUR DRAWN LINE';
+      hint.textContent = 'DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER';
       paint();
     });
+
     this.root.querySelector<HTMLElement>('[data-act="cancel"]')?.addEventListener('click', o.onCancel);
 
     const buildCurrent = (): boolean => {
       const name = this.root.querySelector<HTMLInputElement>('#draw-name')?.value ?? 'My Circuit';
-      const res = buildDrawnTrack(pts, name, lengthM, sessionId);
-      if (res.error || !res.def) {
-        errEl.textContent = res.error ?? 'Could not build that loop.';
+      const result = buildDrawnTrack(pts, name, 0, sessionId, {
+        smoothness,
+        width: widthM,
+      });
+      if (result.error || !result.def) {
+        errEl.textContent = result.error ?? 'Could not build that loop.';
         errEl.classList.remove('hidden');
         return false;
       }
       errEl.classList.add('hidden');
-      const def = res.def;
-      // carry over the banking chosen for each numbered corner
-      const prior = banking.slice();
-      const path = new TrackPath(def.points, 7, def.elevation);
+      const def = result.def;
+      const path = new TrackPath(def.points, widthM / 2, def.elevation);
       corners = path.corners;
       updateCornerMarkers(path);
-      banking = corners.map((c, i) => prior[i] ?? autoBankFor(c.radius));
+      banking = corners.map((corner, index) => banking[index] ?? autoBankFor(corner.radius));
       def.banking = banking.slice();
       built = def;
       if (selectedCorner >= corners.length) selectedCorner = -1;
-      // show the real geometry length, not just the requested slider value
-      lengthM = Math.max(1000, Math.min(6000, path.length));
-      lenInput.value = (path.length / 1000).toFixed(2);
-      lenVal.textContent = `${(path.length / 1000).toFixed(2)} KM`;
-      lenNote.textContent = `BUILT CIRCUIT LENGTH · MATCHES THE 3D GEOMETRY`;
+      updateLengthDisplay(path.length);
+      updatePreviewPoints(def.points);
       renderLayout(path);
-      hint.textContent = 'CIRCUIT BUILT · TAP A NUMBERED CORNER TO ADJUST BANKING';
+      hint.textContent = 'CIRCUIT BUILT · REVIEW THE SHAPE AND SAVE WHEN READY';
       return true;
     };
 
@@ -1048,33 +1096,23 @@ export class UI {
       saveBtn.classList.remove('hidden');
       saveBtn.textContent = 'SAVE CIRCUIT';
     });
+
     saveBtn.addEventListener('click', () => {
       if (!built) return;
       const name = this.root.querySelector<HTMLInputElement>('#draw-name')?.value ?? '';
       built.name = name.trim().slice(0, 28) || built.name;
       built.banking = banking.slice();
-      savedOnce = true;
       o.onSave(built);
     });
 
-    lenInput.addEventListener('input', () => {
-      lengthM = Math.max(1000, Math.min(6000, Number(lenInput.value) * 1000));
-      lenVal.textContent = `${(lengthM / 1000).toFixed(2)} KM`;
-      lenNote.textContent = 'LENGTH CHANGED · REBUILD BEFORE SAVING';
-      // an outdated circuit must never be saved; keep corner banking for the rebuild
-      if (built || corners.length) {
-        invalidate(true);
-        hint.textContent = 'LENGTH CHANGED · PRESS REBUILD 3D CIRCUIT · BANKING WILL BE KEPT';
-        paint();
-      }
-    });
     bankEl.addEventListener('input', () => {
       if (!corners[selectedCorner]) return;
       banking[selectedCorner] = Number(bankEl.value);
-      bankValEl.textContent = `${UI.bankDeg(banking[selectedCorner])}°`;
-      if (built) {
-        built.banking = banking.slice();
-      }
+      bankValEl.textContent = UI.bankDeg(banking[selectedCorner]) + '°';
+      cornerNameEl.textContent = 'T' + (selectedCorner + 1) + '  R ' +
+        Math.round(corners[selectedCorner].radius) + 'M  ' +
+        UI.bankDeg(banking[selectedCorner]) + '° BANK';
+      if (built) built.banking = banking.slice();
     });
 
     paint();
