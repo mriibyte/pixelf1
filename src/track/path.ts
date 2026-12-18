@@ -340,14 +340,20 @@ export function lateralClearance(path: TrackPath, adjacentSkipMetres = 26): Floa
 }
 
 /** Average of the signed curvature over a small window, to ignore pixel noise. */
-function smoothCurvature(samples: PathSample[]): Float32Array {
+function smoothCurvature(samples: PathSample[], spacing: number): Float32Array {
   const n = samples.length;
   const out = new Float32Array(n);
-  const k = 3;
+  // Filter in metres, not sample count, so the detector behaves consistently
+  // on short and long circuits. A ~40 m window suppresses hand-drawn ripples.
+  const k = Math.max(3, Math.min(22, Math.round(20 / Math.max(0.5, spacing))));
+  const weightSum = (k + 1) * (k + 1);
   for (let i = 0; i < n; i++) {
     let sum = 0;
-    for (let d = -k; d <= k; d++) sum += samples[(i + d + n) % n].curvature;
-    out[i] = sum / (k * 2 + 1);
+    for (let d = -k; d <= k; d++) {
+      const weight = k + 1 - Math.abs(d);
+      sum += samples[(i + d + n) % n].curvature * weight;
+    }
+    out[i] = sum / weightSum;
   }
   return out;
 }
@@ -373,27 +379,51 @@ function apexOf(run: [number, number], curv: Float32Array): number {
  */
 function findCorners(samples: PathSample[], spacing: number): CornerInfo[] {
   const n = samples.length;
-  const curv = smoothCurvature(samples);
-  const threshold = 0.0032; // roughly a 310 m radius
-  const merge = Math.max(6, Math.round(26 / spacing));
+  const curv = smoothCurvature(samples, spacing);
+  const enterThreshold = 0.0042; // ignore very broad, barely perceptible curvature
+  const exitThreshold = 0.0020;  // hysteresis prevents noisy threshold flicker
+  const mergeGap = Math.max(8, Math.round(48 / spacing));
+  const minRunSamples = Math.max(8, Math.round(38 / spacing));
+  const minTurnRadians = 0.22;
   const raw: Array<[number, number]> = [];
   let start = -1;
+  let direction = 0;
+
+  // Hysteresis and sign continuity turn the curvature signal into sustained
+  // bends instead of treating each one-frame bump as a new corner.
   for (let i = 0; i < n; i++) {
-    const on = Math.abs(curv[i]) >= threshold;
-    if (on && start < 0) start = i;
-    else if (!on && start >= 0) {
+    const value = curv[i];
+    const magnitude = Math.abs(value);
+    const sign = Math.sign(value);
+    if (start < 0) {
+      if (magnitude >= enterThreshold) {
+        start = i;
+        direction = sign;
+      }
+      continue;
+    }
+    if ((magnitude < exitThreshold) || (sign !== direction && magnitude >= enterThreshold)) {
       raw.push([start, i - 1]);
-      start = -1;
+      if (magnitude >= enterThreshold) {
+        start = i;
+        direction = sign;
+      } else {
+        start = -1;
+        direction = 0;
+      }
     }
   }
   if (start >= 0) raw.push([start, n - 1]);
-  // a bend straddling the start/finish line is one corner, not two
+
+  // A bend straddling the start/finish line is one continuous run.
   if (raw.length > 1 && raw[0][0] === 0 && raw[raw.length - 1][1] === n - 1) {
     const first = raw.shift()!;
     const last = raw[raw.length - 1];
     raw[raw.length - 1] = [last[0], first[1] + n];
   }
 
+  // Join nearby fragments in the same direction. Small opposite-direction
+  // blips are filtered below instead of splitting one real corner into many.
   const runs: Array<[number, number]> = [];
   for (const run of raw) {
     const prev = runs[runs.length - 1];
@@ -401,7 +431,7 @@ function findCorners(samples: PathSample[], spacing: number): CornerInfo[] {
       const prevApex = apexOf(prev, curv);
       const apex = apexOf(run, curv);
       const sameWay = Math.sign(curv[prevApex]) === Math.sign(curv[apex]);
-      if (sameWay && run[0] - prev[1] <= merge) {
+      if (sameWay && run[0] - prev[1] <= mergeGap) {
         prev[1] = run[1];
         continue;
       }
@@ -411,22 +441,42 @@ function findCorners(samples: PathSample[], spacing: number): CornerInfo[] {
 
   const corners: CornerInfo[] = [];
   for (const [a, b] of runs) {
+    const runSamples = b - a + 1;
+    if (runSamples < minRunSamples) continue;
     const apex = apexOf([a, b], curv);
     const peak = Math.abs(curv[apex]);
-    if (peak < threshold) continue;
-    // widen each bend to where it fades below a third of its own apex
+    if (peak < enterThreshold) continue;
+
+    let signedTurn = 0;
+    for (let i = a; i <= b; i++) {
+      signedTurn += curv[((i % n) + n) % n] * spacing;
+    }
+    if (Math.abs(signedTurn) < minTurnRadians) continue;
+
+    // Widen to the stable curvature shoulders, but don't absorb a neighbouring
+    // opposite bend into this corner.
+    const sign = Math.sign(curv[apex]) || 1;
     let lo = a;
     let hi = b;
-    for (let guard = 0; guard < n && Math.abs(curv[((lo - 1) % n + n) % n]) > peak * 0.3; guard++) lo--;
-    for (let guard = 0; guard < n && Math.abs(curv[(hi + 1) % n]) > peak * 0.3; guard++) hi++;
+    for (let guard = 0; guard < n; guard++) {
+      const value = curv[((lo - 1) % n + n) % n];
+      if (Math.sign(value) !== sign || Math.abs(value) < peak * 0.28) break;
+      lo--;
+    }
+    for (let guard = 0; guard < n; guard++) {
+      const value = curv[(hi + 1) % n];
+      if (Math.sign(value) !== sign || Math.abs(value) < peak * 0.28) break;
+      hi++;
+    }
+
     corners.push({
       apex,
       start: ((lo % n) + n) % n,
       end: ((hi % n) + n) % n,
-      dir: Math.sign(curv[apex]) || 1,
+      dir: sign,
       radius: 1 / peak,
     });
-    if (corners.length >= 24) break;
+    if (corners.length >= 18) break;
   }
   return corners;
 }
