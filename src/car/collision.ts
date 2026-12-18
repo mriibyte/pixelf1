@@ -38,11 +38,15 @@ function supportPoint(
 ): Axis {
   const along = direction.x * forward.x + direction.z * forward.z;
   const across = direction.x * right.x + direction.z * right.z;
+  // A face-on contact should use the middle of that face, not an arbitrary
+  // corner. Choosing +1 for a zero projection added fake torque to side hits.
+  const alongSign = Math.abs(along) < 1e-6 ? 0 : Math.sign(along);
+  const acrossSign = Math.abs(across) < 1e-6 ? 0 : Math.sign(across);
   return {
-    x: car.pos.x + forward.x * Math.sign(along || 1) * halfLength +
-      right.x * Math.sign(across || 1) * halfWidth,
-    z: car.pos.z + forward.z * Math.sign(along || 1) * halfLength +
-      right.z * Math.sign(across || 1) * halfWidth,
+    x: car.pos.x + forward.x * alongSign * halfLength +
+      right.x * acrossSign * halfWidth,
+    z: car.pos.z + forward.z * alongSign * halfLength +
+      right.z * acrossSign * halfWidth,
   };
 }
 
