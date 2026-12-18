@@ -36,11 +36,15 @@ export function makeSurfaceResolver(
   const clearance = lateralClearance(path);
   return {
     // Match the exact per-sample offset used to build the visible guardrails.
-    // On tight sections those rails are pulled inward to avoid another stretch
-    // of track; the collision boundary must follow them rather than stay fixed.
+    // The outer pit-lane barrier is deliberately moved outward to make room
+    // for the service lane. Keep the collision boundary in sync with it;
+    // otherwise cars hit an invisible copy of the normal track barrier before
+    // they can reach their own pit box.
     barrierOffsetAt(index) {
       const hw = path.halfWidth;
-      return Math.max(hw + 2, Math.min(hw + 9.2, clearance[path.wrap(index)] - hw - 1));
+      const i = path.wrap(index);
+      const desired = pit && inPitWindow(pit, i, path.count) ? pit.outer + 2.4 : hw + 9.2;
+      return Math.max(hw + 2, Math.min(desired, clearance[i] - hw - 0.8));
     },
     resolve(pos, hint) {
       const n = path.nearest(pos, hint);
