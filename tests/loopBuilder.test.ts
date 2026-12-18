@@ -37,6 +37,16 @@ describe('hand-drawn track geometry', () => {
     expect(detailedLength).toBeGreaterThan(smoothLength * 1.02);
   });
 
+  it('scales the generated lap to the actual size of the canvas drawing', () => {
+    const small = buildDrawnTrack(ellipse(140, 110), 'Small', 0, 'small');
+    const large = buildDrawnTrack(ellipse(280, 220), 'Large', 0, 'large');
+    expect(small.def).toBeDefined();
+    expect(large.def).toBeDefined();
+    const smallLength = polylineLength(small.def!.points);
+    const largeLength = polylineLength(large.def!.points);
+    expect(largeLength).toBeGreaterThan(smallLength * 1.9);
+  });
+
   it('smooths pointer jitter while retaining the overall circuit shape', () => {
     const noisy = ellipse(210, 170, 320, 0.045);
     const raw = buildDrawnTrack(noisy, 'Raw', 0, 'raw', { smoothness: 0 });
