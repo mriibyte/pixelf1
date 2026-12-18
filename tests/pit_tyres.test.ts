@@ -9,6 +9,8 @@ import {
   tyreWeatherGrip,
 } from '../src/car/tyres';
 import { CarPhysics } from '../src/car/physics';
+import { makeSurfaceResolver } from '../src/car/surface';
+import { TrackPath } from '../src/track/path';
 
 const pit: PitLane = {
   entry: 100,
@@ -101,6 +103,37 @@ describe('pit entry, stopping, servicing and exit', () => {
     expect(state.pitRequest).toBe(false);
     expect(missed.phase).toBe('out');
     expect(missed.hold).toBe(false);
+  });
+});
+
+describe('pit-lane collision boundary', () => {
+  it('moves the collision barrier out to match the widened pit lane', () => {
+    const points = Array.from({ length: 24 }, (_, i) => {
+      const angle = (i / 24) * Math.PI * 2;
+      return { x: Math.cos(angle) * 420, z: Math.sin(angle) * 420 };
+    });
+    const path = new TrackPath(points, 10);
+    const pitLane: PitLane = {
+      entry: 20,
+      span: 140,
+      boxIndex: 58,
+      inner: 12.2,
+      outer: 21,
+      fastLane: 15.8,
+      serviceLane: 18,
+    };
+    const resolver = makeSurfaceResolver(path, 'dry', pitLane);
+
+    // The visible outer guardrail is built at outer + 2.4 m. The collision
+    // boundary must use the same offset so the car can reach the service marks.
+    expect(resolver.barrierOffsetAt(pitLane.boxIndex)).toBeCloseTo(
+      pitLane.outer + 2.4,
+      1,
+    );
+    expect(resolver.barrierOffsetAt(path.wrap(pitLane.entry + pitLane.span + 20))).toBeCloseTo(
+      path.halfWidth + 9.2,
+      1,
+    );
   });
 });
 
