@@ -1104,7 +1104,7 @@ export class UI {
       if (selectedCorner >= corners.length) selectedCorner = -1;
       updateLengthDisplay(path.length);
       updatePreviewPoints(def.points);
-      renderLayout(path);
+      renderLayoutImpl(path);
       hint.textContent = 'CIRCUIT BUILT · REVIEW THE SHAPE AND SAVE WHEN READY';
       return true;
     };
