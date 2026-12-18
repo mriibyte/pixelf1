@@ -291,7 +291,7 @@ async function main() {
   // ------------------------------------------------------------ settings
   await click('[data-act="settings"]');
   await exists('.settings-panel');
-  const resolutionOptions = await js(`return Array.from(document.querySelectorAll('[data-res]')).map((el) => el.dataset.res)`);
+  const resolutionOptions = await js(`return Array.from(document.querySelectorAll('.settings-res [data-res]')).map((el) => el.dataset.res)`);
   assert(
     JSON.stringify(resolutionOptions) === JSON.stringify(['640x360', '800x450', '960x540', '1280x720']),
     `settings offer readable pixel resolutions (got ${resolutionOptions.join(', ')})`,
