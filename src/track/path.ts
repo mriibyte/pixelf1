@@ -317,6 +317,92 @@ export function sampleElevationProfile(profile: number[], f: number): number {
 /** Distance to the nearest non-adjacent part of the lap at every sample. */
 const clearanceCache = new WeakMap<TrackPath, Map<number, Float32Array>>();
 
+/** Minimum gap between the two barrier lines on neighbouring road sections. */
+export const BARRIER_WALL_GAP = 0.5;
+
+/**
+ * Clamps a track-side surface offset so that both sides of two nearby road
+ * sections stay on their own side of the gap between them. `clearance` is the
+ * distance from this centreline to the nearest other centreline.
+ */
+/**
+ * Safe maximum lateral offset on one side of a road sample. It accounts for
+ * the gap to the nearest other road and for the inside of a tight bend, where
+ * an offset strip would otherwise fold over itself.
+ */
+export function sideClearanceLimit(
+  path: TrackPath,
+  clearance: number,
+  index: number,
+  side: number,
+  gap = 0.3,
+): number {
+  const idx = path.wrap(index);
+  let limit = Number.isFinite(clearance)
+    ? clearance * 0.5 - gap * 0.5
+    : Infinity;
+  const curvature = path.samples[idx].curvature;
+  if (curvature * side > 1e-6) {
+    limit = Math.min(limit, 1 / Math.abs(curvature) - 0.75);
+  }
+  return limit;
+}
+
+export function safeLateralOffset(
+  clearance: number,
+  halfWidth: number,
+  desired: number,
+  gap = 0.3,
+  sideLimit = Infinity,
+): number {
+  const limit = Math.min(
+    Number.isFinite(clearance) ? clearance * 0.5 - gap * 0.5 : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth, Math.min(desired, limit));
+}
+
+/** Rendered and collision barrier offset for a normal guardrail. */
+export function normalBarrierOffset(
+  clearance: number,
+  halfWidth: number,
+  desired = halfWidth + 9.2,
+  sideLimit = Infinity,
+): number {
+  const limit = Math.min(
+    Number.isFinite(clearance)
+      ? clearance * 0.5 - BARRIER_WALL_GAP * 0.5
+      : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth + 0.2, Math.min(desired, limit));
+}
+
+/** Outer pit-lane barrier offset, kept clear of both the pit lane and roads. */
+export function pitBarrierOffset(
+  clearance: number,
+  halfWidth: number,
+  pitOuter: number,
+  sideLimit = Infinity,
+): number {
+  const other = normalBarrierOffset(clearance, halfWidth);
+  const limit = Math.min(
+    Number.isFinite(clearance) ? clearance - halfWidth - 0.6 : Infinity,
+    Number.isFinite(clearance) ? clearance - other - BARRIER_WALL_GAP : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth + 0.2, Math.min(pitOuter + 2.4, limit));
+}
+
+/** Pit lane outer edge, leaving room for its outer barrier and any road nearby. */
+export function pitOuterOffset(clearance: number, halfWidth: number): number {
+  if (!Number.isFinite(clearance)) return halfWidth + 22;
+  const other = normalBarrierOffset(clearance, halfWidth);
+  const maxOuter =
+    clearance - other - BARRIER_WALL_GAP - 0.8;
+  return Math.max(halfWidth + 5.5, Math.min(halfWidth + 22, maxOuter));
+}
+
 export function lateralClearance(path: TrackPath, adjacentSkipMetres = 26): Float32Array {
   const cachedBySkip = clearanceCache.get(path);
   const cached = cachedBySkip?.get(adjacentSkipMetres);

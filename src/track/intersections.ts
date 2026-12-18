@@ -20,6 +20,21 @@ export interface Crossing {
   z: number;
 }
 
+export interface TrackGeometryOptions {
+  /** Half of the road width. Enables width-aware checks. */
+  halfWidth?: number;
+  /** Minimum gap between the edges of two nearby road sections. */
+  minEdgeGap?: number;
+  /** Minimum corner radius that still fits the road width. */
+  minCornerRadius?: number;
+}
+
+export interface SectionSeparation {
+  distance: number;
+  a: number;
+  b: number;
+}
+
 /**
  * Robust 2D segment intersection. Returns the crossing point and both segment
  * parameters, or null for parallel, collinear or non-overlapping segments.
@@ -140,13 +155,86 @@ export function detectCrossings(
 }
 
 /**
+ * Closest approach between two non-adjacent stretches of the lap, ignoring
+ * the ramps around real bridge crossings where the road is raised.
+ */
+export function minSectionSeparation(
+  points: ReadonlyArray<Pt>,
+  spacing: number,
+  crossings: ReadonlyArray<Crossing> = [],
+  minGapMetres = 26,
+  rampMetres = 80,
+): SectionSeparation | null {
+  const n = points.length;
+  if (n < 8) return null;
+  const skip = Math.max(10, Math.ceil(minGapMetres / Math.max(0.1, spacing)));
+  const ramp = Math.max(10, Math.min(70, Math.round(rampMetres / Math.max(0.1, spacing))));
+  const raised = new Uint8Array(n);
+  for (const crossing of crossings) {
+    for (const base of [crossing.index, crossing.lower]) {
+      for (let k = -ramp; k <= ramp; k++) {
+        raised[((base + k) % n + n) % n] = 1;
+      }
+    }
+  }
+  let best = Infinity;
+  let bestA = -1;
+  let bestB = -1;
+  for (let i = 0; i < n; i++) {
+    if (raised[i]) continue;
+    const a = points[i];
+    for (let j = i + skip; j < n; j++) {
+      if (n - (j - i) < skip) continue;
+      if (raised[j]) continue;
+      const b = points[j];
+      const dx = a.x - b.x;
+      const dz = a.z - b.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) {
+        best = d2;
+        bestA = i;
+        bestB = j;
+      }
+    }
+  }
+  return bestA >= 0 ? { distance: Math.sqrt(best), a: bestA, b: bestB } : null;
+}
+
+/** Tightest radius of curvature along the sampled centreline. */
+function tightestRadius(points: ReadonlyArray<Pt>, spacing: number): number {
+  const n = points.length;
+  if (n < 12) return Infinity;
+  let tightest = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = points[(i - 3 + n) % n];
+    const b = points[i];
+    const c = points[(i + 3) % n];
+    const t1x = b.x - a.x;
+    const t1z = b.z - a.z;
+    const t2x = c.x - b.x;
+    const t2z = c.z - b.z;
+    const l1 = Math.hypot(t1x, t1z);
+    const l2 = Math.hypot(t2x, t2z);
+    if (l1 < 1e-6 || l2 < 1e-6) continue;
+    const cross = (t1x * t2z - t1z * t2x) / (l1 * l2);
+    const dot = Math.max(-1, Math.min(1, (t1x * t2x + t1z * t2z) / (l1 * l2)));
+    const angle = Math.atan2(cross, dot);
+    const curvature = Math.abs(angle) / (spacing * 6);
+    if (curvature > 1e-6) tightest = Math.min(tightest, 1 / curvature);
+  }
+  return tightest;
+}
+
+/**
  * Rejects drawings whose generated geometry is not a valid closed circuit:
- * bad points, zero-length segments or too many self-crossings.
+ * bad points, zero-length segments, too many self-crossings, corners too
+ * tight for the road width or nearby road sections that overlap.
  */
 export function validateTrackGeometry(
   points: ReadonlyArray<Pt>,
   spacing: number,
   maxCrossings = 2,
+  options: TrackGeometryOptions = {},
 ): { ok: boolean; reason?: string; crossings: Crossing[] } {
   if (points.length < 8) {
     return { ok: false, reason: 'Draw a longer loop before building.', crossings: [] };
@@ -168,6 +256,25 @@ export function validateTrackGeometry(
       reason: `This drawing creates ${crossings.length} overlaps. Keep a maximum of ${maxCrossings} bridge crossings.`,
       crossings,
     };
+  }
+  if (options.halfWidth !== undefined) {
+    const minRadius = options.minCornerRadius ?? options.halfWidth + 1.5;
+    if (tightestRadius(points, spacing) < minRadius) {
+      return {
+        ok: false,
+        reason: 'A corner is too tight for this track width. Widen the turn or reduce the width.',
+        crossings,
+      };
+    }
+    const gap = options.minEdgeGap ?? 2;
+    const separation = minSectionSeparation(points, spacing, crossings);
+    if (separation && separation.distance < options.halfWidth * 2 + gap) {
+      return {
+        ok: false,
+        reason: 'Two sections of the circuit are too close together. Leave more space between the roads, or make the track narrower.',
+        crossings,
+      };
+    }
   }
   return { ok: true, crossings };
 }

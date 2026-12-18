@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { PRESETS } from '../src/track/presets';
-import { TrackPath } from '../src/track/path';
+import {
+  BARRIER_WALL_GAP,
+  TrackPath,
+  lateralClearance,
+  normalBarrierOffset,
+  safeLateralOffset,
+  sideClearanceLimit,
+} from '../src/track/path';
 import { validatePitLaneGeometry } from '../src/track/geometry';
 import { gridSlots } from '../src/track/grid';
 
@@ -75,6 +82,66 @@ describe('real-world default circuits', () => {
     expect(ranges['builtin-interlagos']).toBeGreaterThan(25);
     expect(ranges['builtin-monza']).toBeLessThan(8);
     expect(ranges['builtin-singapore']).toBeLessThan(8);
+  });
+
+  it('keeps shoulders and barriers clear of nearby roads on tight circuits', () => {
+    for (const id of Object.keys(OFFICIAL)) {
+      const path = pathFor(id);
+      const hw = path.halfWidth;
+      const clearance = lateralClearance(path);
+      for (let i = 0; i < path.count; i++) {
+        const c = clearance[i];
+        const s = path.samples[i];
+        const radius = Math.abs(s.curvature) > 1e-6 ? 1 / Math.abs(s.curvature) : Infinity;
+        for (const side of [-1, 1]) {
+          const barrier = normalBarrierOffset(
+            c, hw, hw + 9.2,
+            sideClearanceLimit(path, c, i, side, BARRIER_WALL_GAP),
+          );
+          const shoulder = safeLateralOffset(
+            c, hw, hw + 13, 0.25,
+            sideClearanceLimit(path, c, i, side, 0.25),
+          );
+          // At real ground-level road gaps, neither feature enters the other road.
+          if (c > hw * 2 + 0.5) {
+            expect(barrier, `${id} barrier ${i}`).toBeLessThanOrEqual(c - hw + 1e-6);
+            expect(shoulder, `${id} shoulder ${i}`).toBeLessThanOrEqual(c - hw + 1e-6);
+            // Opposite barriers and shoulders do not overlap each other.
+            expect(barrier * 2, `${id} barrier gap ${i}`).toBeLessThan(c);
+            expect(shoulder * 2, `${id} shoulder gap ${i}`).toBeLessThan(c);
+          }
+          // Inside a tight corner the strip must not fold over its own centre.
+          if (s.curvature * side > 1e-6 && radius > hw + 1) {
+            expect(barrier, `${id} barrier fold ${i}`).toBeLessThan(radius - 0.5);
+            expect(shoulder, `${id} shoulder fold ${i}`).toBeLessThan(radius - 0.5);
+          }
+        }
+      }
+    }
+  });
+
+  it('does not fold the road surface into itself on tight corners', () => {
+    for (const id of Object.keys(OFFICIAL)) {
+      const path = pathFor(id);
+      const hw = path.halfWidth;
+      let worstMargin = Infinity;
+      for (let i = 0; i < path.count; i++) {
+        const a = path.samples[i];
+        for (const side of [-1, 1]) {
+          const px = a.pos.x + a.right.x * side * hw;
+          const pz = a.pos.z + a.right.z * side * hw;
+          for (let j = 0; j < path.count; j++) {
+            const b = path.samples[j];
+            // Separate bridge decks sit at different heights.
+            if (Math.abs(a.pos.y - b.pos.y) > 4) continue;
+            const margin = Math.hypot(b.pos.x - px, b.pos.z - pz) - hw;
+            if (margin < worstMargin) worstMargin = margin;
+          }
+        }
+      }
+      // Small negative tolerance covers discrete sampling and 0.1 m rounding.
+      expect(worstMargin, id).toBeGreaterThan(-0.15);
+    }
   });
 
   it('leaves room for a pit lane and unique grid slots on every circuit', () => {

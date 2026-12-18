@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import type { ThemeId } from '../types';
-import { lateralClearance, type TrackPath } from '../track/path';
+import {
+  BARRIER_WALL_GAP,
+  lateralClearance,
+  normalBarrierOffset,
+  pitBarrierOffset,
+  sideClearanceLimit,
+  type TrackPath,
+} from '../track/path';
 import { inPitWall, inPitWindow, type PitLane } from '../track/pit';
 
 export interface SurfaceInfo {
@@ -19,7 +26,8 @@ export interface SurfaceInfo {
 }
 
 export interface SurfaceResolver {
-  barrierOffsetAt(index: number): number;
+  /** Barrier offset on one side: +1 = track right, -1 = track left. */
+  barrierOffsetAt(index: number, side?: number): number;
   resolve(pos: THREE.Vector3, hint: number): SurfaceInfo & { index: number };
 }
 
@@ -43,13 +51,20 @@ export function makeSurfaceResolver(
     // for the service lane. Keep the collision boundary in sync with it;
     // otherwise cars hit an invisible copy of the normal track barrier before
     // they can reach their own pit box.
-    barrierOffsetAt(index) {
+    barrierOffsetAt(index, side = 1) {
       const hw = path.halfWidth;
       const i = path.wrap(index);
-      if (pit && inPitWindow(pit, i, path.count)) {
-        return Math.max(hw + 2, Math.min(pit.outer + 2.4, pitClearance[i] - hw - 0.8));
+      const dir = side < 0 ? -1 : 1;
+      if (pit && dir > 0 && inPitWindow(pit, i, path.count)) {
+        const sideLimit = sideClearanceLimit(
+          path, pitClearance[i], i, dir, BARRIER_WALL_GAP,
+        );
+        return pitBarrierOffset(pitClearance[i], hw, pit.outer, sideLimit);
       }
-      return Math.max(hw + 2, Math.min(hw + 9.2, clearance[i] - hw - 1));
+      const sideLimit = sideClearanceLimit(
+        path, clearance[i], i, dir, BARRIER_WALL_GAP,
+      );
+      return normalBarrierOffset(clearance[i], hw, hw + 9.2, sideLimit);
     },
     resolve(pos, hint) {
       const n = path.nearest(pos, hint);

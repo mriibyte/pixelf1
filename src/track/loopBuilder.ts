@@ -298,7 +298,11 @@ export function buildDrawnTrack(
   if (!validation.ok) return { error: validation.reason };
   const geometry = validateTrackGeometry(points, points.length > 1
     ? polylineLength(points, true) / points.length
-    : 1, MAX_DRAWN_OVERLAPS);
+    : 1, MAX_DRAWN_OVERLAPS, {
+    halfWidth: width / 2,
+    minEdgeGap: 2,
+    minCornerRadius: width / 2 + 1.5,
+  });
   if (!geometry.ok) return { error: geometry.reason };
   return {
     def: {

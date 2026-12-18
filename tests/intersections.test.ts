@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   detectCrossings,
+  minSectionSeparation,
   segmentIntersection,
   validateTrackGeometry,
 } from '../src/track/intersections';
@@ -83,5 +84,46 @@ describe('robust 2D intersection detection', () => {
     expect(result.ok).toBe(false);
     expect(result.crossings.length).toBeGreaterThan(2);
     expect(result.reason).toMatch(/more than 2 overlaps|maximum of 2/i);
+  });
+
+  it('rejects drawn circuits whose road sections are too close for their width', () => {
+    const thinLoop = resampleClosed(
+      [
+        { x: 0, z: 0 },
+        { x: 300, z: 0 },
+        { x: 300, z: 20 },
+        { x: 0, z: 20 },
+      ],
+      2,
+    );
+    const separation = minSectionSeparation(thinLoop, 2);
+    expect(separation).not.toBeNull();
+    expect(separation!.distance).toBeLessThan(22);
+    const result = validateTrackGeometry(thinLoop, 2, 2, {
+      halfWidth: 11,
+      minEdgeGap: 2,
+      minCornerRadius: 0,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/too close/i);
+  });
+
+  it('rejects corners that are too tight for the track width', () => {
+    const sharpLoop = resampleClosed(
+      [
+        { x: 0, z: 0 },
+        { x: 300, z: 0 },
+        { x: 300, z: 20 },
+        { x: 0, z: 20 },
+      ],
+      2,
+    );
+    const result = validateTrackGeometry(sharpLoop, 2, 2, {
+      halfWidth: 4,
+      minEdgeGap: 2,
+      minCornerRadius: 8,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/corner is too tight/i);
   });
 });

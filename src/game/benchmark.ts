@@ -253,9 +253,9 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
 
         // keep cars inside the circuit barriers, like Race.handleWalls
         const near = path.nearest(car.phys.pos, car.idx);
-        const limit = resolver.barrierOffsetAt(near.index) - 0.95;
+        const sign = Math.sign(near.lateral) || 1;
+        const limit = resolver.barrierOffsetAt(near.index, sign) - 0.95;
         if (Math.abs(near.lateral) > limit) {
-          const sign = Math.sign(near.lateral) || 1;
           const sample = path.sample(near.index);
           const excess = Math.abs(near.lateral) - limit;
           car.phys.pos.x -= sample.right.x * sign * excess;
