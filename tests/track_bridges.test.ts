@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TrackPath } from '../src/track/path';
+import { makeSurfaceResolver } from '../src/car/surface';
 import type { Pt } from '../src/types';
 
 function figureEight(): Pt[] {
@@ -44,5 +45,13 @@ describe('automatic flyover geometry', () => {
 
     expect(fromUnderpassHint.index).toBe(bridge.index);
     expect(fromDeckHint.index).toBe(bridge.lower);
+
+    const resolver = makeSurfaceResolver(path, 'daylight');
+    const deckSurface = resolver.resolve(deck.pos.clone(), bridge.lower);
+    const underpassSurface = resolver.resolve(underpass.pos.clone(), bridge.index);
+    expect(deckSurface.index).toBe(bridge.index);
+    expect(deckSurface.onTrack).toBe(true);
+    expect(underpassSurface.index).toBe(bridge.lower);
+    expect(underpassSurface.onTrack).toBe(true);
   });
 });
