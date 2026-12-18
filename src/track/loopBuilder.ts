@@ -7,7 +7,7 @@ export interface DrawBuildOptions {
   width?: number;
 }
 
-const AUTO_TRACK_SPAN_METRES = 850;
+const DRAW_METRES_PER_PIXEL = 2;
 const MIN_TRACK_LENGTH_METRES = 1000;
 const MAX_TRACK_LENGTH_METRES = 8000;
 
@@ -162,8 +162,12 @@ export function polylineLength(points: Pt[], closed = true): number {
   return total;
 }
 
-/** Uniformly maps the longer drawn axis to a physical span, preserving aspect. */
-export function normalizeLoop(points: Pt[], targetExtent = AUTO_TRACK_SPAN_METRES): Pt[] {
+/**
+ * Converts drawing-canvas units to metres with one uniform scale. The input
+ * canvas has a fixed internal resolution, so a larger sketch becomes a longer
+ * circuit while a smaller sketch stays smaller. Centering avoids world drift.
+ */
+export function mapSketchToWorld(points: Pt[], metresPerPixel = DRAW_METRES_PER_PIXEL): Pt[] {
   if (!points.length) return [];
   let minX = Infinity;
   let maxX = -Infinity;
@@ -177,8 +181,7 @@ export function normalizeLoop(points: Pt[], targetExtent = AUTO_TRACK_SPAN_METRE
   }
   const centerX = (minX + maxX) * 0.5;
   const centerZ = (minZ + maxZ) * 0.5;
-  const extent = Math.max(maxX - minX, maxZ - minZ, 1e-6);
-  const scale = targetExtent / extent;
+  const scale = clamp(metresPerPixel, 0.1, 10);
   return points.map((point) => ({
     x: (point.x - centerX) * scale,
     z: (point.z - centerZ) * scale,
@@ -256,7 +259,7 @@ export function buildDrawnTrack(
   if (points.length < 8) return { error: 'Draw a wider loop with more shape.' };
 
   points = smoothClosed(points, smoothing > 0 ? 2 + Math.round(smoothing * 4) : 0, smoothing);
-  points = normalizeLoop(points, AUTO_TRACK_SPAN_METRES);
+  points = mapSketchToWorld(points);
   points = resampleClosed(points, 4.25);
   points = smoothClosed(points, 1, smoothing * 0.22);
   points = resampleClosed(points, 3.75);
