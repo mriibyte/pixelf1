@@ -3374,3 +3374,38 @@ html[data-res="640x360"] .hud-root { font-size: 100%; }
     grid-column: auto;
   }
 }
+
+
+/* Broadcast driver selection stays compact without covering the race view. */
+.spectate-driver-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.spectate-driver-select {
+  width: min(230px, 24vw);
+  min-width: 125px;
+  padding: 6px 8px;
+  font-size: 10px;
+  background: rgba(8, 15, 26, 0.92);
+}
+.spectate-bar [data-act="driver-prev"],
+.spectate-bar [data-act="driver-next"] {
+  min-width: 30px;
+  padding: 5px 7px;
+}
+@media (max-width: 700px) {
+  .spectate-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .spectate-driver-control {
+    order: 3;
+    width: 100%;
+  }
+  .spectate-driver-select {
+    flex: 1;
+    width: auto;
+  }
+}
