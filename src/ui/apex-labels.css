@@ -1,0 +1,26 @@
+/* Editorial labels for the paddock home screen. */
+.brand-kicker,.brand-sub {font-size:0!important}
+.brand-kicker::after {content:"APEX MOTORSPORTS · SEASON 2026";font-size:9px;font-weight:800;letter-spacing:.18em;color:#aab4ac}
+.brand-sub::after {content:"THE ART OF GOING FLAT OUT.";font-size:10px;font-weight:750;letter-spacing:.19em;color:#a4ada5}
+.home-menu .btn span {font-size:0!important}
+.home-menu .btn span::after {font-size:12px;line-height:1.2}
+.home-menu .btn small {font-size:0!important}
+.home-menu .btn small::after {font-size:8px;line-height:1.35;color:#94a098;letter-spacing:.07em}
+.home-menu .btn[data-act="race"] span::after {content:"ENTER THE GRID";font-size:20px}
+.home-menu .btn[data-act="race"] small::after {content:"QUICK RACE · STRAIGHT TO LIGHTS OUT"}
+.home-menu .btn[data-act="circuits"] span::after {content:"CIRCUITS"}
+.home-menu .btn[data-act="circuits"] small::after {content:"THE WORLD IS YOUR TRACK"}
+.home-menu .btn[data-act="time"] span::after {content:"TIME TRIAL"}
+.home-menu .btn[data-act="time"] small::after {content:"CHASE THE PERFECT LAP"}
+.home-menu .btn[data-act="practice"] span::after {content:"PRACTICE"}
+.home-menu .btn[data-act="practice"] small::after {content:"LEARN THE CIRCUIT"}
+.home-menu .btn[data-act="qualify"] span::after {content:"QUALIFYING"}
+.home-menu .btn[data-act="qualify"] small::after {content:"EARN YOUR GRID SLOT"}
+.home-menu .btn[data-act="champ"] span::after {content:"CHAMPIONSHIP"}
+.home-menu .btn[data-act="champ"] small::after {content:"FIGHT FOR THE TITLE"}
+.home-menu .btn[data-act="garage"] span::after {content:"THE GARAGE"}
+.home-menu .btn[data-act="garage"] small::after {content:"YOUR TEAM · YOUR COLORS"}
+.home-menu .btn[data-act="draw"] span::after {content:"TRACK STUDIO"}
+.home-menu .btn[data-act="draw"] small::after {content:"DRAW SOMETHING LEGENDARY"}
+.home-menu .btn[data-act="settings"] span::after {content:"SETTINGS"}
+.home-menu .btn[data-act="settings"] small::after {content:"CONTROLS · GRAPHICS · SOUND"}
