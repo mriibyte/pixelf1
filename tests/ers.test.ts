@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { advanceERS, ERS_BRAKE_HARVEST_RATE, ERS_DEPLOY_RATE, ERS_LIFT_HARVEST_RATE } from '../src/car/ers';
 
 describe('ERS energy timing', () => {
-  it('deploys a full charge for roughly 6–8 seconds', () => {
-    expect(1 / ERS_DEPLOY_RATE).toBeGreaterThanOrEqual(6);
-    expect(1 / ERS_DEPLOY_RATE).toBeLessThanOrEqual(8);
+  it('deploys a full charge in about five seconds', () => {
+    expect(1 / ERS_DEPLOY_RATE).toBeGreaterThanOrEqual(4.8);
+    expect(1 / ERS_DEPLOY_RATE).toBeLessThanOrEqual(5.2);
     let charge = 1;
-    for (let i = 0; i < 420; i++) charge = advanceERS(charge, { deploy: true, throttle: 1, brake: 0, speed: 50 }, 1 / 60);
+    for (let i = 0; i < 300; i++) charge = advanceERS(charge, { deploy: true, throttle: 1, brake: 0, speed: 50 }, 1 / 60);
     expect(charge).toBeLessThan(0.03);
   });
   it('recharges about one second faster under braking and lift-off', () => {

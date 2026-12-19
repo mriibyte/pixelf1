@@ -171,13 +171,13 @@ export class Hud {
         </div>
         <div class="panel hud-ers">
           <span class="lbl">ERS</span>
-          <div class="ersbar"><i id="h-ers"></i></div>
+          <div class="ersbar" role="meter" aria-label="ERS charge" aria-valuemin="0" aria-valuemax="100"><span id="h-ers"></span></div>
           <span class="sub" id="h-boost">BOOST</span>
         </div>
         <div class="panel hud-tyre">
           <span class="lbl">TYRE</span>
           <span class="tyrebig" id="h-tyre">M</span>
-          <div class="tyrebar"><i id="h-tyrewear"></i></div>
+          <div class="tyrebar" role="meter" aria-label="Tyre life" aria-valuemin="0" aria-valuemax="100"><span id="h-tyrewear"></span></div>
           <span class="sub" id="h-tyrenext">NEXT M</span>
         </div>
         <div class="panel minimap-panel">
@@ -299,7 +299,10 @@ export class Hud {
 
     const ers = this.els['h-ers'];
     if (ers) {
-      ers.style.width = `${Math.round(s.ers * 100)}%`;
+      const charge = Math.max(0, Math.min(1, s.ers));
+      ers.style.width = `${Math.round(charge * 100)}%`;
+      ers.parentElement?.setAttribute('aria-valuenow', String(Math.round(charge * 100)));
+      ers.style.display = 'block';
       ers.classList.toggle('active', s.boostActive);
       ers.classList.toggle('low', s.ers < 0.2);
     }
@@ -310,7 +313,10 @@ export class Hud {
     }
     const wearEl = this.els['h-tyrewear'];
     if (wearEl) {
-      wearEl.style.width = `${Math.round((1 - s.tyreWear) * 100)}%`;
+      const tyreLife = Math.max(0, Math.min(1, 1 - s.tyreWear));
+      wearEl.style.width = `${Math.round(tyreLife * 100)}%`;
+      wearEl.parentElement?.setAttribute('aria-valuenow', String(Math.round(tyreLife * 100)));
+      wearEl.style.display = 'block';
       wearEl.style.background = s.tyre.color;
       wearEl.classList.toggle('worn', s.tyreWear > 0.72);
     }

@@ -1,5 +1,5 @@
 export interface ERSInputs { deploy: boolean; throttle: number; brake: number; speed: number; }
-export const ERS_DEPLOY_RATE = 0.15;
+export const ERS_DEPLOY_RATE = 0.20;
 export const ERS_BRAKE_HARVEST_RATE = 0.15;
 export const ERS_LIFT_HARVEST_RATE = 0.064;
 export const ERS_CRUISE_HARVEST_RATE = 0.012;
