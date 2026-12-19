@@ -1,178 +1,83 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Race } from '../src/game/race';
-import { PRESETS } from '../src/track/presets';
-import { DEFAULT_LIVERY, DEFAULT_SETTINGS } from '../src/types';
-import { ROSTER } from '../src/game/roster';
-import { driverKey, PLAYER_KEY } from '../src/game/championship';
-import { gridSlots } from '../src/track/grid';
-import { buildDrawnTrack } from '../src/track/loopBuilder';
-import { ovalPoints } from './helpers';
+²×hº×.¶Ø^•«-ãM4¡ÿ9ÓFòµë\•[ŠJNÂˆBˆBˆHš[˜[HÂˆ˜XÙK™\ÜÜÙJ
+NÂˆBˆBˆJNÂ‚ˆ]
+	İ\Ù\ÈHÙ[XİYÜšYÛİÛˆHİ\İÛHÚ\˜İZ]ÛÉË
 
-/** Minimal 2D canvas stub so Race can build its textures without a DOM. */
-function installCanvasStub(): void {
-  const context = () =>
-    new Proxy(
-      {},
-      {
-        get(_target, prop) {
-          if (prop === 'measureText') return () => ({ width: 0 });
-          if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
-            return () => ({ addColorStop() {} });
-          }
-          if (prop === 'getImageData') {
-            return () => ({ data: new Uint8ClampedArray(4) });
-          }
-          if (prop === 'canvas') return undefined;
-          return () => undefined;
-        },
-        set() {
-          return true;
-        },
-      },
-    ) as unknown as CanvasRenderingContext2D;
-  const canvas = () => ({
-    width: 0,
-    height: 0,
-    style: {},
-    getContext: () => context(),
-  });
-  vi.stubGlobal('document', {
-    createElement: (tag: string) => (tag === 'canvas' ? canvas() : { style: {} }),
-  });
-}
+HOˆÂˆÛÛœİİ\İÛHHZ[˜]Û•˜XÚÊİ˜[Ú[Ê
+K	ÑÜšYİ˜[	ËL	ÙÜšY[İ˜[	ÊK™YˆNÂˆÛÛœİ˜XÙHHXZÙT˜XÙJ	Ü]ZXÚÉËÂˆ˜XÚÑYˆİ\İÛKˆÙ][™ÜÎˆÈ‹‹‘QUSÔÑUS‘ÔË\ÎˆKÜšYˆKÚYˆİ\İÛKÚYÏÈMKˆJNÂˆHÂˆ^Xİ
+˜XÙKœ^Y\‹™ÜšYÜÚ][ÛŠKĞ™JJNÂˆÛÛœİÛİÈHÜšYÛİÊ˜XÙKœ]L
+NÂˆ^Xİ
+˜XÙKœ^Y\‹œ\ËœÜË™\İ[˜ÙUÊÛİÖÍKœÜÊJKĞ™S\ÜÕ[ŠŒJNÂˆHš[˜[HÂˆ˜XÙK™\ÜÜÙJ
+NÂˆBˆJNÂ‚ˆ]
+	ÙÙ\È›İØ\œHH™]š[İ\ÈÙ[Xİ[Ûˆ[ÈH™]È˜XÙHÚ]Y˜][Ù][™ÜÉË
 
-beforeAll(() => installCanvasStub());
-afterAll(() => vi.unstubAllGlobals());
+HOˆÂˆÛÛœİš\œİHXZÙT˜XÙJ	Ü]ZXÚÉËÈÙ][™ÜÎˆÈ‹‹‘QUSÔÑUS‘ÔË\ÎˆKÜšYˆÈHJNÂˆ^Xİ
+š\œİœ^Y\‹™ÜšYÜÚ][ÛŠKĞ™JÊNÂˆš\œİ™\ÜÜÙJ
+NÂˆÛÛœİÙXÛÛ™HXZÙT˜XÙJ	Ü]ZXÚÉËÈÙ][™ÜÎˆÈ‹‹‘QUSÔÑUS‘ÔË\ÎˆKÜšYˆLHJNÂˆHÂˆ^Xİ
+ÙXÛÛ™œ^Y\‹™ÜšYÜÚ][ÛŠKĞ™JL
+NÂˆHš[˜[HÂˆÙXÛÛ™™\ÜÜÙJ
+NÂˆBˆJNÂ‚ˆ]
+	İ\Ù\ÈH]X[YZ[™ÈÜšYÜ™\ˆ›ÜˆH˜XÙIË
 
-function makeRace(
-  mode: 'quick' | 'practice' | 'qualifying' | 'time' | 'championship',
-  extra: Partial<ConstructorParameters<typeof Race>[0]> = {},
-): Race {
-  return new Race({
-    trackDef: PRESETS[0],
-    settings: { ...DEFAULT_SETTINGS, laps: 1 },
-    livery: DEFAULT_LIVERY,
-    mode,
-    difficulty: 'pro',
-    ghostFrames: null,
-    ghostTimeMs: null,
-    onPlayerFinished: () => {},
-    ...extra,
-  });
-}
+HOˆÂˆÛÛœİÜ™\ˆHÂˆ‹‹”“ÔÕT‹›X\
 
-describe('race modes and grid placement', () => {
-  it('puts the player on pole when the grid setting is 1', () => {
-    const race = makeRace('quick', { settings: { ...DEFAULT_SETTINGS, laps: 1, grid: 1 } });
-    try {
-      expect(race.cars).toHaveLength(10);
-      expect(race.player.gridPosition).toBe(1);
-      const grids = race.cars.map((c) => c.gridPosition).sort((a, b) => a - b);
-      expect(grids).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    } finally {
-      race.dispose();
-    }
-  });
+ŠHOˆš]™\’Ù^J‹›˜[YK‹X[JJKœ™]™\œÙJ
+KˆVQT—ÒÑVKˆNÂˆÛÛœİ˜XÙHHXZÙT˜XÙJ	Ü]ZXÚÉËÈÜšYÜ™\ˆÜ™\ˆJNÂˆHÂˆ^Xİ
+˜XÙKœ^Y\‹™ÜšYÜÚ][ÛŠKĞ™JL
+NÂˆÛÛœİRÙ^HH™]ÈX\
+ˆ˜XÙK˜Ø\œË›X\
 
-  it('places the player on the actual selected slot for P1, P3, P5 and P10', () => {
-    for (const grid of [1, 3, 5, 10]) {
-      const race = makeRace('quick', {
-        settings: { ...DEFAULT_SETTINGS, laps: 1, grid },
-      });
-      try {
-        expect(race.player.gridPosition, `P${grid}`).toBe(grid);
-        const slots = gridSlots(race.path, 10);
-        expect(race.player.phys.pos.distanceTo(slots[grid - 1].pos)).toBeLessThan(0.01);
-        // Every car occupies its own grid slot: no duplicate grid positions or
-        // cars spawning on top of each other.
-        const gridPositions = race.cars.map((c) => c.gridPosition).sort((a, b) => a - b);
-        expect(gridPositions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-        for (let a = 0; a < race.cars.length; a++) {
-          for (let b = a + 1; b < race.cars.length; b++) {
-            expect(race.cars[a].phys.pos.distanceTo(race.cars[b].phys.pos)).toBeGreaterThan(1);
-          }
-        }
-      } finally {
-        race.dispose();
-      }
-    }
-  });
+ÊHOˆÂˆËš\Ô^Y\ˆÈVQT—ÒÑVHˆš]™\’Ù^JË›˜[YKËX[JKˆË™ÜšYÜÚ][Û‹ˆJKˆ
+NÂˆÜ™\‹™›Ü‘XXÚ
 
-  it('uses the selected grid slot on a custom circuit too', () => {
-    const custom = buildDrawnTrack(ovalPoints(), 'Grid Oval', 2500, 'grid-oval').def!;
-    const race = makeRace('quick', {
-      trackDef: custom,
-      settings: { ...DEFAULT_SETTINGS, laps: 1, grid: 5, width: custom.width ?? 14 },
-    });
-    try {
-      expect(race.player.gridPosition).toBe(5);
-      const slots = gridSlots(race.path, 10);
-      expect(race.player.phys.pos.distanceTo(slots[4].pos)).toBeLessThan(0.01);
-    } finally {
-      race.dispose();
-    }
-  });
+Ù^KJHOˆ^Xİ
+RÙ^K™Ù]
+Ù^JJKĞ™JH
+ÈJJNÂˆÛÛœİÜšYÈH˜XÙK˜Ø\œË›X\
 
-  it('does not carry a previous selection into a new race with default settings', () => {
-    const first = makeRace('quick', { settings: { ...DEFAULT_SETTINGS, laps: 1, grid: 3 } });
-    expect(first.player.gridPosition).toBe(3);
-    first.dispose();
-    const second = makeRace('quick', { settings: { ...DEFAULT_SETTINGS, laps: 1, grid: 10 } });
-    try {
-      expect(second.player.gridPosition).toBe(10);
-    } finally {
-      second.dispose();
-    }
-  });
+ÊHOˆË™ÜšYÜÚ][ÛŠKœÛÜ
 
-  it('uses a qualifying grid order for the race', () => {
-    const order = [
-      ...ROSTER.map((r) => driverKey(r.name, r.team)).reverse(),
-      PLAYER_KEY,
-    ];
-    const race = makeRace('quick', { gridOrder: order });
-    try {
-      expect(race.player.gridPosition).toBe(10);
-      const byKey = new Map(
-        race.cars.map((c) => [
-          c.isPlayer ? PLAYER_KEY : driverKey(c.name, c.team),
-          c.gridPosition,
-        ]),
-      );
-      order.forEach((key, i) => expect(byKey.get(key)).toBe(i + 1));
-      const grids = race.cars.map((c) => c.gridPosition).sort((a, b) => a - b);
-      expect(grids).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    } finally {
-      race.dispose();
-    }
-  });
+KŠHOˆHHŠNÂˆ^Xİ
+ÜšYÊKÑ\]X[
+ÌK‹ËK‹ËKLJNÂˆHš[˜[HÂˆ˜XÙK™\ÜÜÙJ
+NÂˆBˆJNÂ‚ˆ]
+	Ü[œÈ˜XİXÙHÚ]H[ÜšY	Ë
 
-  it('runs practice with the full grid', () => {
-    const race = makeRace('practice');
-    try {
-      expect(race.cars).toHaveLength(10);
-      expect(race.mode).toBe('practice');
-    } finally {
-      race.dispose();
-    }
-  });
+HOˆÂˆÛÛœİ˜XÙHHXZÙT˜XÙJ	Ü˜XİXÙIÊNÂˆHÂˆ^Xİ
+˜XÙK˜Ø\œÊKÒ]™S[™İ
+L
+NÂˆ^Xİ
+˜XÙK›[ÙJKĞ™J	Ü˜XİXÙIÊNÂˆHš[˜[HÂˆ˜XÙK™\ÜÜÙJ
+NÂˆBˆJNÂ‚ˆ]
+	Ü[œÈ]X[YZ[™ÈÚ]H]™H[‹XØ\ˆšY[[™Û\ÜÚYšY\ÈÛ›HÛÛ\]Y™X[\ÉË
 
-  it('runs qualifying with a live ten-car field and only classifies completed real laps', () => {
-    const race = makeRace('qualifying');
-    try {
-      expect(race.cars).toHaveLength(10);
-      expect(race.cars.filter((car) => car.isPlayer)).toHaveLength(1);
-      const result = race.takeResult(false);
-      expect(result.mode).toBe('qualifying');
-      expect(result.provisional).toBe(false);
-      expect(result.standings).toHaveLength(10);
-      expect(result.standings.filter((s) => s.isPlayer)).toHaveLength(1);
-      // Opponent times are not fabricated on entry; each is recorded when a
-      // real AI car completes its flying lap in the timed session.
-      expect(result.standings.every((row) => row.bestLap === null)).toBe(true);
-      expect(result.fastestLap).toBeNull();
-    } finally {
-      race.dispose();
-    }
-  });
-});
+HOˆÂˆÛÛœİ˜XÙHHXZÙT˜XÙJ	Ü]X[YZ[™ÉÊNÂˆHÂˆ^Xİ
+˜XÙK˜Ø\œÊKÒ]™S[™İ
+L
+NÂˆ^Xİ
+˜XÙK˜Ø\œË™š[\Š
+Ø\ŠHOˆØ\‹š\Ô^Y\ŠJKÒ]™S[™İ
+JNÂˆÛÛœİ™\İ[H˜XÙKZÙT™\İ[
+˜[ÙJNÂˆ^Xİ
+™\İ[›[ÙJKĞ™J	Ü]X[YZ[™ÉÊNÂˆ^Xİ
+™\İ[œ›İš\Ú[Û˜[
+KĞ™J˜[ÙJNÂˆ^Xİ
+™\İ[œİ[™[™ÜÊKÒ]™S[™İ
+L
+NÂˆ^Xİ
+™\İ[œİ[™[™ÜË™š[\Š
+ÊHOˆËš\Ô^Y\ŠJKÒ]™S[™İ
+JNÂˆÛÛœİ^Y\ˆH™\İ[œİ[™[™ÜË™š[™
+
+ÊHOˆËš\Ô^Y\ŠHNÂˆ^Xİ
+^Y\‹˜™\İ\
+KĞ™S[
+
+NÂˆËÈ›È˜ZÙH\[Y\È\™H[š™XİY]Ù\ÜÚ[Ûˆİ\ˆRH›İÜÈ™XÛÛYH[YYˆËÈÛ›HY\ˆÜÙHXİX[Ø\œÈÛÛ\]HH›Z[™È\‚ˆ^Xİ
+™\İ[œİ[™[™ÜË™]™\J
+›İÊHOˆ›İË˜™\İ\OOH[
+JKĞ™JYJNÂˆ^Xİ
+™\İ[™˜\İ\İ\
+KĞ™S[
+
+NÂˆHš[˜[HÂˆ˜XÙK™\ÜÜÙJ
+NÂˆBˆJNÂŸJNÂ
