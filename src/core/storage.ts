@@ -24,6 +24,7 @@ import {
 } from '../types';
 import { sanitizeKeybinds } from './keybinds';
 import { PRESETS } from '../track/presets';
+import { RES_ORDER } from './resolutions';
 import type { TyreCompound } from '../car/tyres';
 
 const KEYS = {
@@ -44,7 +45,7 @@ const KEYS = {
 const KERBS: KerbStyle[] = ['redwhite', 'bluewhite', 'yellowblack'];
 const THEMES: ThemeId[] = ['daylight', 'sunset', 'night', 'wet'];
 const DIFFICULTIES: Difficulty[] = ['rookie', 'pro', 'ace'];
-const RESOLUTIONS: ResId[] = ['320x180', '426x240', '640x360'];
+const RESOLUTIONS: ResId[] = RES_ORDER;
 const PATTERNS: PatternId[] = ['stripes', 'swoop', 'twotone', 'block'];
 const TYRE_IDS: TyreCompound[] = ['soft', 'medium', 'hard', 'inter', 'wet'];
 

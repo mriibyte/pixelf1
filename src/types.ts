@@ -8,7 +8,7 @@ import type { TyreCompound } from './car/tyres';
 export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
 export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
 export type Difficulty = 'rookie' | 'pro' | 'ace';
-export type ResId = '320x180' | '426x240' | '640x360';
+export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';
 
 export interface GraphicsSettings {
   res: ResId;
@@ -17,7 +17,7 @@ export interface GraphicsSettings {
   steer: number;
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '426x240', crt: true, steer: 1 };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1 };
 
 
 export interface RaceRules {

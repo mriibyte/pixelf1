@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildDrawnTrack, polylineLength } from '../src/track/loopBuilder';
+import {
+  buildDrawnTrack,
+  polylineLength,
+  validateDrawnOverlapCount,
+} from '../src/track/loopBuilder';
 import type { Pt } from '../src/types';
 
 function ellipse(rx: number, rz: number, count = 160, wobble = 0): Pt[] {
@@ -73,5 +77,24 @@ describe('hand-drawn track geometry', () => {
     const result = buildDrawnTrack([{ x: 0, z: 0 }, { x: 1, z: 1 }], 'Tiny');
     expect(result.def).toBeUndefined();
     expect(result.error).toMatch(/longer loop|draw a loop/i);
+  });
+});
+
+
+describe('custom circuit overlap limit', () => {
+  it('allows circuits with zero, one or two bridge overlaps', () => {
+    expect(validateDrawnOverlapCount(0).ok).toBe(true);
+    expect(validateDrawnOverlapCount(1).ok).toBe(true);
+    expect(validateDrawnOverlapCount(2).ok).toBe(true);
+  });
+
+  it('rejects a drawing that creates a third bridge overlap', () => {
+    const result = validateDrawnOverlapCount(3);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toMatch(/more than 2 overlaps|maximum of 2 overlaps/i);
+  });
+
+  it('also rejects when crossing detection hits its four-bridge safety cap', () => {
+    expect(validateDrawnOverlapCount(4).ok).toBe(false);
   });
 });

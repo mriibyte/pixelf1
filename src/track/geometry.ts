@@ -14,6 +14,7 @@ import {
   type PitLane,
 } from './pit';
 import type { ThemeConfig } from '../core/environment';
+import { isWithinPitLaneExclusionZone, type PointXZ } from './scenery';
 import {
   asphaltTexture,
   barrierTexture,
@@ -484,6 +485,17 @@ export function buildCircuit(
   };
   // the lane concrete, its walls and its bays all run entry..entry+span
   const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
+  const pitLaneCenterline: PointXZ[] = pitSamples.map((sample) => ({
+    x: sample.pos.x,
+    z: sample.pos.z,
+  }));
+  const inPitLaneKeepout = (x: number, z: number, margin: number): boolean =>
+    isWithinPitLaneExclusionZone(
+      { x, z },
+      pitLaneCenterline,
+      pitLane.outer,
+      margin,
+    );
   const barrierTex = track(barrierTexture());
   const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
   // along the pit lane the barrier is pushed out to make room for the lane
@@ -1304,7 +1316,7 @@ export function buildCircuit(
     guard++;
     const x = (Math.random() - 0.5) * scatter;
     const z = (Math.random() - 0.5) * scatter;
-    if (minDistanceToTrack(path, x, z) < 26) continue;
+    if (minDistanceToTrack(path, x, z) < 26 || inPitLaneKeepout(x, z, 8)) continue;
     const scale = 0.7 + Math.random() * 1.3;
     dummy.position.set(x, GROUND_Y + 1.5 * scale, z);
     dummy.scale.setScalar(scale);
@@ -1336,7 +1348,7 @@ export function buildCircuit(
     broadGuard++;
     const x = (Math.random() - 0.5) * scatter;
     const z = (Math.random() - 0.5) * scatter;
-    if (minDistanceToTrack(path, x, z) < 22) continue;
+    if (minDistanceToTrack(path, x, z) < 22 || inPitLaneKeepout(x, z, 8)) continue;
     const scale = 0.7 + Math.random() * 1.2;
     dummy.position.set(x, GROUND_Y + 3.1 * scale, z);
     dummy.scale.set(scale * 1.12, scale * 0.92, scale * 1.12);
@@ -1373,7 +1385,7 @@ export function buildCircuit(
     guard++;
     const x = (Math.random() - 0.5) * scatter * 0.75;
     const z = (Math.random() - 0.5) * scatter * 0.75;
-    if (minDistanceToTrack(path, x, z) < 20) continue;
+    if (minDistanceToTrack(path, x, z) < 20 || inPitLaneKeepout(x, z, 6)) continue;
     const scale = 0.6 + Math.random() * 1.5;
     const isRock = rockPlaced < rockCount && Math.random() < 0.25;
     dummy.position.set(x, GROUND_Y + (isRock ? 0.4 : 0.5) * scale, z);
@@ -1429,6 +1441,7 @@ export function buildCircuit(
     const bulbGeo = track(new THREE.SphereGeometry(0.42, 6, 4));
     for (let k = 0; k < 32; k++) {
       const idx = Math.floor((k / 32) * N);
+      if (inPitWindow(pitLane, idx, N)) continue;
       const s = path.sample(idx);
       const sign = k % 2 === 0 ? 1 : -1;
       const off = hw + 11.5;

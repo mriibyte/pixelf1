@@ -30,10 +30,11 @@ import {
   PATTERN_LABEL,
   THEME_LABEL,
 } from '../types';
-import { buildDrawnTrack, polylineLength } from '../track/loopBuilder';
+import { buildDrawnTrack, polylineLength, validateDrawnOverlapCount } from '../track/loopBuilder';
 import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
 import { formatTime } from '../core/format';
+import { RES_ORDER } from '../core/resolutions';
 import type { ChampDriver, ChampionshipState } from '../game/championship';
 import { POINTS_TABLE } from '../game/championship';
 
@@ -1143,6 +1144,14 @@ export class UI {
       errEl.classList.add('hidden');
       const def = result.def;
       const path = new TrackPath(def.points, widthM / 2, def.elevation);
+      const overlapValidation = validateDrawnOverlapCount(path.bridges.length);
+      if (!overlapValidation.ok) {
+        built = null;
+        errEl.textContent = overlapValidation.reason ?? 'A maximum of 2 overlaps is allowed.';
+        errEl.classList.remove('hidden');
+        hint.textContent = 'SIMPLIFY THE SKETCH · MAXIMUM 2 BRIDGE CROSSINGS';
+        return false;
+      }
       corners = path.corners;
       updateCornerMarkers(path);
       banking = corners.map((corner, index) => banking[index] ?? autoBankFor(corner.radius));
@@ -1623,7 +1632,7 @@ export class UI {
     const g: GraphicsSettings = { ...o.graphics };
     const a: AudioSettings = { ...o.audio };
     const c: ControllerSettings = { ...o.controller };
-    const resolutions: ResId[] = ['320x180', '426x240', '640x360'];
+    const resolutions: ResId[] = RES_ORDER;
     const steerPct = Math.round(g.steer * 100);
     this.mount(`
       <div class="ui-screen">
@@ -1675,7 +1684,7 @@ export class UI {
             <div class="seg settings-res">
               ${resolutions.map((r) => `<button class="segbtn${g.res === r ? ' active' : ''}" data-res="${r}">${r.replace('x', ' × ')}</button>`).join('')}
             </div>
-            <div class="card-sub">LOWER IS CHUNKIER · HIGHER IS SHARPER</div>
+            <div class="card-sub">NEAREST-NEIGHBOUR PIXEL RENDERING · MORE DETAIL AT HIGHER SIZES</div>
           </section>
 
           <section class="set-section">
