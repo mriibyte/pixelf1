@@ -59,6 +59,12 @@ export class CarPhysics {
   yawRate = 0;
   slipAngle = 0;
   damage = 0;
+  /** 0..1 lateral load fraction of available grip (0 straight, 1 at limit). */
+  lateralLoad = 0;
+  /** 0..1 unused traction during throttle application. */
+  wheelspin = 0;
+  /** 0..1 brake demand above available braking grip. */
+  locking = 0;
 
   private vLong = 0;
   private vLat = 0;
@@ -84,6 +90,9 @@ export class CarPhysics {
     this.wallImpact = 0;
     this.draft = 0;
     this.dirtyAir = 0;
+    this.lateralLoad = 0;
+    this.wheelspin = 0;
+    this.locking = 0;
   }
 
   private syncBodyVelocity(): void {
@@ -159,14 +168,26 @@ export class CarPhysics {
     // longitudinal demand
     const top = this.topSpeed;
     const driveFall = Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(this.vLong) / Math.max(8, top)), 2));
-    let driveForce = input.throttle * MASS * this.power * driveFall * (boosting ? 1.5 : 1);
+    const rawDriveForce = input.throttle * MASS * this.power * driveFall * (boosting ? 1.5 : 1);
     // traction limit
     const tractionCap = grip * MASS * GRAVITY * 1.0;
-    driveForce = Math.min(driveForce, tractionCap);
+    this.wheelspin =
+      input.throttle > 0.05 && tractionCap > 0
+        ? THREE.MathUtils.clamp((rawDriveForce - tractionCap) / tractionCap, 0, 1)
+        : 0;
+    let driveForce = Math.min(rawDriveForce, tractionCap);
 
     let brakeForce = 0;
     if (input.brake > 0) {
-      brakeForce = Math.min(input.brake * MASS * BRAKE_DECEL, MASS * maxBrakingDeceleration(grip));
+      const maxBrake = maxBrakingDeceleration(grip);
+      const demand = input.brake * BRAKE_DECEL;
+      this.locking =
+        speed > 2 && demand > maxBrake
+          ? THREE.MathUtils.clamp((demand - maxBrake) / Math.max(1, maxBrake), 0, 1)
+          : 0;
+      brakeForce = Math.min(input.brake * MASS * BRAKE_DECEL, MASS * maxBrake);
+    } else {
+      this.locking = 0;
     }
     // reverse
     if (input.throttle < 0.05 && input.brake > 0.5 && speed < 2) {
@@ -218,6 +239,11 @@ export class CarPhysics {
 
     this.yaw += this.yawRate * dt;
     this.slipAngle = Math.atan2(this.vLat, Math.abs(this.vLong) + 0.6);
+    const latLimit = maxLateralAcceleration(grip, this.damage);
+    this.lateralLoad =
+      latLimit > 0.01
+        ? THREE.MathUtils.clamp(Math.abs(this.vLong * this.yawRate) / latLimit, 0, 1.2)
+        : 0;
 
     const nfx = Math.sin(this.yaw);
     const nfz = Math.cos(this.yaw);

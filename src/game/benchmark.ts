@@ -38,6 +38,9 @@ export interface BenchmarkResult {
   drivers: DriverBenchmark[];
   winnerTime: number | null;
   lastFinisherTime: number | null;
+  /** Winner to last classified finisher, valid with any number of DNFs. */
+  p1ToLastFinisherGap: number | null;
+  /** Winner to P10, only set when ten drivers actually finish. */
   p1ToP10Gap: number | null;
   overtakes: number;
   collisions: number;
@@ -55,6 +58,53 @@ export interface BenchmarkOptions {
   seed?: number;
   maxSeconds?: number;
   width?: number;
+}
+
+/** Consistent benchmark progress: grid starts slightly negative, line is 0. */
+export function progressFromIndex(index: number, count: number): number {
+  return -1 + index / Math.max(1, count);
+}
+
+/** Advance lap progress by the shortest signed change in sample index. */
+export function advanceProgress(
+  progress: number,
+  prevIdx: number,
+  idx: number,
+  count: number,
+  spacing: number,
+  length: number,
+): number {
+  let d = idx - prevIdx;
+  if (d > count / 2) d -= count;
+  if (d < -count / 2) d += count;
+  return progress + (d * spacing) / Math.max(1e-9, length);
+}
+
+/** Signed gap in metres using one shared progress representation. */
+export function progressGapMetres(aProgress: number, bProgress: number, length: number): number {
+  return (aProgress - bProgress) * length;
+}
+
+/** Truthful finish-gap metrics: P1-P10 exists only when ten drivers finish. */
+export function finishGapMetrics(finishTimes: number[]): {
+  winnerTime: number | null;
+  lastFinisherTime: number | null;
+  p1ToLastFinisherGap: number | null;
+  p1ToP10Gap: number | null;
+} {
+  const times = finishTimes.filter((t) => Number.isFinite(t)).sort((a, b) => a - b);
+  const winnerTime = times.length ? times[0] : null;
+  const lastFinisherTime = times.length ? times[times.length - 1] : null;
+  const tenth = times.length >= 10 ? times[9] : null;
+  return {
+    winnerTime,
+    lastFinisherTime,
+    p1ToLastFinisherGap:
+      winnerTime !== null && lastFinisherTime !== null
+        ? lastFinisherTime - winnerTime
+        : null,
+    p1ToP10Gap: winnerTime !== null && tenth !== null ? tenth - winnerTime : null,
+  };
 }
 
 function seededRandom(seed: number): () => number {
@@ -140,7 +190,7 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
         ai,
         idx: near.index,
         lateral: near.lateral,
-        progress: -1 + near.index / path.count,
+        progress: progressFromIndex(near.index, path.count),
         crossings: 0,
         lapStart: 0,
         lapTimes: [],
@@ -172,7 +222,7 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
     }
     const finishOrder: SimCar[] = [];
 
-    const progressOf = (c: SimCar) => c.crossings + c.idx / path.count;
+    const progressOf = (c: SimCar) => c.progress;
 
     while (t < maxSeconds) {
       if (cars.every((c) => c.finished || c.retired)) break;
@@ -184,10 +234,14 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
         car.lateral = surf.lateral;
         car.phys.pos.y = path.sample(surf.index).pos.y;
 
-        let d = car.idx - prevIdx;
-        if (d > path.count / 2) d -= path.count;
-        if (d < -path.count / 2) d += path.count;
-        car.progress += (d * path.spacing) / path.length;
+        car.progress = advanceProgress(
+          car.progress,
+          prevIdx,
+          car.idx,
+          path.count,
+          path.spacing,
+          path.length,
+        );
 
         if (prevIdx > path.count * 0.75 && car.idx < path.count * 0.25) {
           car.crossings++;
@@ -358,10 +412,10 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
     const finishers = driverResults
       .filter((d) => d.finished && d.finishTime !== null)
       .sort((a, b) => (a.finishTime ?? 0) - (b.finishTime ?? 0));
-    const winnerTime = finishers.length ? finishers[0].finishTime : null;
-    const lastFinisherTime = finishers.length
-      ? finishers[finishers.length - 1].finishTime
-      : null;
+    const gaps = finishGapMetrics(
+      finishers.map((d) => d.finishTime ?? Number.POSITIVE_INFINITY),
+    );
+    const { winnerTime, lastFinisherTime } = gaps;
     const allLapTimes = driverResults.flatMap((d) => d.lapTimes);
 
     return {
@@ -373,10 +427,8 @@ export function runBenchmark(options: BenchmarkOptions): BenchmarkResult {
       drivers: driverResults,
       winnerTime,
       lastFinisherTime,
-      p1ToP10Gap:
-        winnerTime !== null && lastFinisherTime !== null
-          ? lastFinisherTime - winnerTime
-          : null,
+      p1ToLastFinisherGap: gaps.p1ToLastFinisherGap,
+      p1ToP10Gap: gaps.p1ToP10Gap,
       overtakes,
       collisions: totalCollisions,
       dnfCount: driverResults.filter((d) => d.retired).length,

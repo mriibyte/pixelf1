@@ -12,7 +12,7 @@ import type {
   TrackDef,
   TrackSettings,
 } from './types';
-import { DIFFICULTY_LABEL, THEME_LABEL } from './types';
+import { DEFAULT_SETTINGS, DIFFICULTY_LABEL, THEME_LABEL } from './types';
 import { PixelRenderer } from './core/renderer';
 import { getAudio } from './core/audio';
 import { Input } from './core/input';
@@ -358,10 +358,13 @@ class App {
     });
   }
 
-  private showSetup(track: TrackDef, mode: GameMode): void {
+  private showSetup(track: TrackDef, mode: GameMode, preserveGrid = false): void {
     this.disposeRace();
     this.setupTrack = track;
     this.setupMode = mode;
+    // A fresh setup starts from the default grid slot; only returning from
+    // garage/controls keeps the slot the player just chose for this session.
+    if (!preserveGrid) this.settings = { ...this.settings, grid: DEFAULT_SETTINGS.grid ?? 10 };
     this.ui.setup({
       track,
       mode,
@@ -377,6 +380,7 @@ class App {
           // custom track width and kerb belong to that circuit, not the global defaults
           this.settings = {
             ...this.settings,
+            grid: s.grid ?? 10,
             laps: s.laps,
             theme: s.theme,
             tyre: s.tyre,
@@ -683,7 +687,7 @@ class App {
       },
       onBack: () => {
         this.controlsOpen = false;
-        if (from === 'setup') this.showSetup(this.setupTrack, this.setupMode);
+        if (from === 'setup') this.showSetup(this.setupTrack, this.setupMode, true);
         else if (this.paused) this.showPause();
         else this.showHome();
       },
@@ -712,7 +716,7 @@ class App {
       onZoom: (delta) => this.garage.zoomBy(delta),
       onAutoRotate: (on) => this.garage.setAutoRotate(on),
       onBack: () => {
-        if (from === 'setup') this.showSetup(this.setupTrack, this.setupMode);
+        if (from === 'setup') this.showSetup(this.setupTrack, this.setupMode, true);
         else this.showHome();
       },
     });

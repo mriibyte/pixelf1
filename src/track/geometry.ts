@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TrackDef, TrackSettings } from '../types';
 import {
   BARRIER_WALL_GAP,
+  TERRAIN_BASE_Y,
   TrackPath,
   lateralClearance,
   normalBarrierOffset,
@@ -39,7 +40,8 @@ import {
   sponsorTexture,
 } from '../core/textures';
 
-const GROUND_Y = -0.9;
+/** Legacy flat scenery level; new terrain-aware code uses path.terrainY(). */
+const GROUND_Y = TERRAIN_BASE_Y;
 
 type Offset = number | ((i: number) => number);
 
@@ -354,7 +356,7 @@ export function buildCircuit(
 
   // ---- ground / terrain -------------------------------------------------
   const groundTex = track(grassTexture(theme.ground === 'sand'));
-  groundTex.repeat.set(180, 180);
+  groundTex.repeat.set(90, 90);
   const groundMat = track(
     new THREE.MeshPhongMaterial({
       map: groundTex,
@@ -368,8 +370,52 @@ export function buildCircuit(
     groundMat,
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = GROUND_Y - 0.03;
+  ground.position.y = TERRAIN_BASE_Y - 0.06;
   group.add(ground);
+
+  // Continuous heightfield following the non-bridge centreline. It supports
+  // road embankments/hillsides instead of leaving elevated roads floating
+  // over a flat plane, while staying below the bridge decks themselves.
+  const terrainMargin = path.terrainRadius + 24;
+  const tMinX = bounds.minX - terrainMargin;
+  const tMaxX = bounds.maxX + terrainMargin;
+  const tMinZ = bounds.minZ - terrainMargin;
+  const tMaxZ = bounds.maxZ + terrainMargin;
+  const tSpanX = Math.max(1, tMaxX - tMinX);
+  const tSpanZ = Math.max(1, tMaxZ - tMinZ);
+  const tCell = Math.max(7, Math.min(16, Math.max(tSpanX, tSpanZ) / 150));
+  const tNx = Math.max(2, Math.ceil(tSpanX / tCell));
+  const tNz = Math.max(2, Math.ceil(tSpanZ / tCell));
+  const terrainVerts: number[] = [];
+  const terrainUvs: number[] = [];
+  const terrainIdx: number[] = [];
+  for (let iz = 0; iz <= tNz; iz++) {
+    const z = tMinZ + (iz / tNz) * tSpanZ;
+    for (let ix = 0; ix <= tNx; ix++) {
+      const x = tMinX + (ix / tNx) * tSpanX;
+      terrainVerts.push(x, path.terrainY(x, z), z);
+      terrainUvs.push((x - tMinX) / tSpanX, (z - tMinZ) / tSpanZ);
+    }
+  }
+  for (let iz = 0; iz < tNz; iz++) {
+    for (let ix = 0; ix < tNx; ix++) {
+      const a = iz * (tNx + 1) + ix;
+      const b = a + 1;
+      const c = a + (tNx + 1);
+      const d = c + 1;
+      terrainIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const terrainGeo = track(new THREE.BufferGeometry());
+  terrainGeo.setAttribute('position', new THREE.Float32BufferAttribute(terrainVerts, 3));
+  terrainGeo.setAttribute('uv', new THREE.Float32BufferAttribute(terrainUvs, 2));
+  terrainGeo.setIndex(terrainIdx);
+  terrainGeo.computeVertexNormals();
+  const terrain = new THREE.Mesh(terrainGeo, groundMat);
+  terrain.name = 'terrain';
+  terrain.receiveShadow = false;
+  group.add(terrain);
+  const groundYAt = (x: number, z: number): number => path.terrainY(x, z);
 
   // ---- asphalt ----------------------------------------------------------
   const asphaltTex = track(asphaltTexture(theme.wet));
@@ -431,16 +477,24 @@ export function buildCircuit(
     }),
   );
   for (const sign of [-1, 1]) {
+    const outerOff = (i: number) =>
+      sign * safeLateralOffset(
+        clearance[i], hw, hw + 13, 0.25,
+        sideClearanceLimit(path, clearance[i], i, sign, 0.25),
+      );
     const geo = buildStrip(path.samples, {
       aOff: sign * hw,
       // Keep the grass apron on its own side of the gap between nearby roads.
-      bOff: (i: number) =>
-        sign * safeLateralOffset(
-          clearance[i], hw, hw + 13, 0.25,
-          sideClearanceLimit(path, clearance[i], i, sign, 0.25),
-        ),
+      bOff: outerOff,
       aY: (c) => c.y - 0.02,
-      bY: (c) => (c.y > GROUND_Y + 1.2 ? c.y - 0.45 : GROUND_Y),
+      // The outer edge meets the terrain mesh (or the raised bridge deck edge)
+      // instead of dropping to a fixed flat plane.
+      bY: (c, i) => {
+        const sample = path.sample(i);
+        const off = outerOff(i);
+        if (path.isBridgeRaised(i)) return c.y - 0.45;
+        return groundYAt(c.x + sample.right.x * off, c.z + sample.right.z * off) - 0.03 - lift(i, off);
+      },
       along: 'v',
       alongScale: 1 / 8,
       acrossMin: 0,
@@ -687,7 +741,9 @@ export function buildCircuit(
   const s0 = path.sample(0);
   const startGroup = new THREE.Group();
   startGroup.position.set(s0.pos.x, s0.pos.y + 0.035, s0.pos.z);
-  startGroup.rotation.y = Math.atan2(s0.tangent.x, s0.tangent.z);
+  const startYaw = Math.atan2(s0.tangent.x, s0.tangent.z);
+  startGroup.rotation.order = 'YXZ';
+  startGroup.rotation.set(-path.roadPitch(0, startYaw), startYaw, 0);
   const checkerTex = track(checkerTexture());
   checkerTex.repeat.set(settings.width / 4, 1);
   const startLine = new THREE.Mesh(
@@ -705,7 +761,8 @@ export function buildCircuit(
   for (const slot of gridSlots(path, 10)) {
     const holder = new THREE.Group();
     holder.position.set(slot.pos.x, slot.pos.y + 0.04, slot.pos.z);
-    holder.rotation.y = slot.yaw;
+    holder.rotation.order = 'YXZ';
+    holder.rotation.set(-path.roadPitch(slot.index, slot.yaw), slot.yaw, 0);
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6), slotMat);
     plane.rotation.x = -Math.PI / 2;
     holder.add(plane);
@@ -899,7 +956,7 @@ export function buildCircuit(
       )
     ) continue;
     const garage = buildGarage(11.5, 8);
-    garage.position.set(gx, GROUND_Y, gz);
+    garage.position.set(gx, groundYAt(gx, gz), gz);
     garage.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     group.add(garage);
   }
@@ -1028,7 +1085,7 @@ export function buildCircuit(
       }
       if (!frontageClear || !spotClear(path, px, pz, 21, idx, 30)) continue;
       const stand = buildGrandstand(length, tiers, standMats);
-      stand.position.set(px, GROUND_Y, pz);
+      stand.position.set(px, groundYAt(px, pz), pz);
       stand.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
       group.add(stand);
       break;
@@ -1046,8 +1103,6 @@ export function buildCircuit(
       const idx = path.wrap(bridge.index + k);
       const s = path.sample(idx);
       const deck = s.pos;
-      const h = deck.y - GROUND_Y;
-      if (h < 2.6) continue;
       // supports must not stand on the road passing underneath the deck
       if (clearance[idx] - hw < 5) continue;
       for (const sign of [-1, 1]) {
@@ -1055,13 +1110,14 @@ export function buildCircuit(
           clearance[idx], hw, hw + 9.5, 1.4,
           sideClearanceLimit(path, clearance[idx], idx, sign, 1.4),
         );
+        const px = deck.x + s.right.x * sign * pillarOff;
+        const pz = deck.z + s.right.z * sign * pillarOff;
+        const baseY = groundYAt(px, pz);
+        const h = deck.y - baseY;
+        if (h < 2.6) continue;
         const col = new THREE.Mesh(unitBox, pillarMat);
         col.scale.set(1.6, h, 1.6);
-        col.position.set(
-          deck.x + s.right.x * sign * pillarOff,
-          GROUND_Y + h / 2,
-          deck.z + s.right.z * sign * pillarOff,
-        );
+        col.position.set(px, baseY + h / 2, pz);
         col.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
         group.add(col);
       }
@@ -1089,7 +1145,7 @@ export function buildCircuit(
         )
       ) continue;
       const post = buildMarshalPost(flagColours[k % flagColours.length]);
-      post.position.set(px, GROUND_Y, pz);
+      post.position.set(px, groundYAt(px, pz), pz);
       post.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
       group.add(post);
       break;
@@ -1128,13 +1184,15 @@ export function buildCircuit(
       const bz = b.pos.z + b.right.z * offB;
       const run = Math.hypot(bx - ax, bz - az);
       if (run < 2) continue;
-      fenceDummy.position.set(ax, GROUND_Y + 0.55, az);
+      const ay = groundYAt(ax, az);
+      const by = groundYAt(bx, bz);
+      fenceDummy.position.set(ax, ay + 0.55, az);
       fenceDummy.rotation.set(0, Math.atan2(a.tangent.x, a.tangent.z), 0);
       fenceDummy.scale.setScalar(1);
       fenceDummy.updateMatrix();
       fencePosts.push(fenceDummy.matrix.clone());
       for (const hy of [0.42, 0.84]) {
-        fenceDummy.position.set((ax + bx) / 2, GROUND_Y + hy, (az + bz) / 2);
+        fenceDummy.position.set((ax + bx) / 2, (ay + by) / 2 + hy, (az + bz) / 2);
         fenceDummy.rotation.set(0, Math.atan2(bx - ax, bz - az), 0);
         fenceDummy.scale.set(1, 1, run + 0.12);
         fenceDummy.updateMatrix();
@@ -1173,11 +1231,9 @@ export function buildCircuit(
       );
       if (tyreOff < wantTyre - 0.01) continue;
       for (let h = 0; h < 3; h++) {
-        tyreDummy.position.set(
-          s.pos.x + s.right.x * outside * tyreOff,
-          GROUND_Y + 0.21 + h * 0.42,
-          s.pos.z + s.right.z * outside * tyreOff,
-        );
+        const tx = s.pos.x + s.right.x * outside * tyreOff;
+        const tz = s.pos.z + s.right.z * outside * tyreOff;
+        tyreDummy.position.set(tx, groundYAt(tx, tz) + 0.21 + h * 0.42, tz);
         tyreDummy.rotation.set(0, 0, 0);
         tyreDummy.scale.setScalar(1);
         tyreDummy.updateMatrix();
@@ -1290,7 +1346,7 @@ export function buildCircuit(
     lens.scale.set(0.8, 0.8, 0.8);
     lens.position.set(0, 10, 2.05);
     tower.add(lens);
-    tower.position.set(px, GROUND_Y, pz);
+    tower.position.set(px, groundYAt(px, pz), pz);
     tower.rotation.y = Math.atan2(-s.right.x * sign, -s.right.z * sign);
     group.add(tower);
   }
@@ -1359,7 +1415,7 @@ export function buildCircuit(
     rail.scale.set(17, 0.35, 0.3);
     rail.position.set(0, 5.6, 4);
     unit.add(body, band, roof, rail);
-    unit.position.set(px, GROUND_Y, pz);
+    unit.position.set(px, groundYAt(px, pz), pz);
     unit.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     group.add(unit);
   }
@@ -1384,7 +1440,7 @@ export function buildCircuit(
     cab.scale.set(2.2, 2.1, 2.5);
     cab.position.set(4.4, 1.3, 0);
     truck.add(trailer, cab);
-    truck.position.set(px, GROUND_Y, pz);
+    truck.position.set(px, groundYAt(px, pz), pz);
     truck.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     group.add(truck);
   }
@@ -1430,7 +1486,7 @@ export function buildCircuit(
     table.scale.set(3.4, 0.9, 1.6);
     table.position.set(0, 0.45, 0);
     tent.add(table);
-    tent.position.set(px, GROUND_Y, pz);
+    tent.position.set(px, groundYAt(px, pz), pz);
     tent.rotation.y = Math.random() * Math.PI;
     group.add(tent);
     tents++;
@@ -1460,12 +1516,13 @@ export function buildCircuit(
     const z = (Math.random() - 0.5) * scatter;
     if (minDistanceToTrack(path, x, z) < 26 || inPitLaneKeepout(x, z, 8)) continue;
     const scale = 0.7 + Math.random() * 1.3;
-    dummy.position.set(x, GROUND_Y + 1.5 * scale, z);
+    const gy = groundYAt(x, z);
+    dummy.position.set(x, gy + 1.5 * scale, z);
     dummy.scale.setScalar(scale);
     dummy.rotation.y = Math.random() * Math.PI;
     dummy.updateMatrix();
     trunks.setMatrixAt(placed, dummy.matrix);
-    dummy.position.y = GROUND_Y + 5.2 * scale;
+    dummy.position.y = gy + 5.2 * scale;
     dummy.updateMatrix();
     canopies.setMatrixAt(placed, dummy.matrix);
     placed++;
@@ -1492,7 +1549,7 @@ export function buildCircuit(
     const z = (Math.random() - 0.5) * scatter;
     if (minDistanceToTrack(path, x, z) < 22 || inPitLaneKeepout(x, z, 8)) continue;
     const scale = 0.7 + Math.random() * 1.2;
-    dummy.position.set(x, GROUND_Y + 3.1 * scale, z);
+    dummy.position.set(x, groundYAt(x, z) + 3.1 * scale, z);
     dummy.scale.set(scale * 1.12, scale * 0.92, scale * 1.12);
     dummy.rotation.y = Math.random() * Math.PI;
     dummy.updateMatrix();
@@ -1530,7 +1587,7 @@ export function buildCircuit(
     if (minDistanceToTrack(path, x, z) < 20 || inPitLaneKeepout(x, z, 6)) continue;
     const scale = 0.6 + Math.random() * 1.5;
     const isRock = rockPlaced < rockCount && Math.random() < 0.25;
-    dummy.position.set(x, GROUND_Y + (isRock ? 0.4 : 0.5) * scale, z);
+    dummy.position.set(x, groundYAt(x, z) + (isRock ? 0.4 : 0.5) * scale, z);
     dummy.scale.setScalar(isRock ? scale * 1.5 : scale);
     dummy.rotation.set(0, Math.random() * Math.PI, 0);
     dummy.updateMatrix();
@@ -1594,11 +1651,12 @@ export function buildCircuit(
       if (off < hw + 11.5 - 0.01) continue;
       const px = s.pos.x + s.right.x * sign * off;
       const pz = s.pos.z + s.right.z * sign * off;
+      const lampY = groundYAt(px, pz);
       const pole = new THREE.Mesh(poleGeo, poleMat);
-      pole.position.set(px, GROUND_Y + 4.25, pz);
+      pole.position.set(px, lampY + 4.25, pz);
       group.add(pole);
       const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-      bulb.position.set(px, GROUND_Y + 8.5, pz);
+      bulb.position.set(px, lampY + 8.5, pz);
       group.add(bulb);
     }
     for (let k = 0; k < 5; k++) {

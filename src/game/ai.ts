@@ -160,6 +160,8 @@ export class AIDriver {
   readonly traits: DriverTraits;
   /** tyre wear multiplier from this driver's style */
   readonly tyreWearFactor: number;
+  /** latest target speed chosen by the planner, for diagnostics/tests */
+  lastTargetSpeed = 0;
   /** accumulates hazard exposure until the driver actually makes a mistake */
   private mistakeRisk = 0;
   private mistake: { kind: 'wide' | 'lift' | 'spin'; timer: number } | null = null;
@@ -405,32 +407,45 @@ export class AIDriver {
     }
 
     // ---- speed planning from the precomputed circuit profile -------------
-    const profileSpeed = plan.speed[idx];
-    let targetSpeed = profileSpeed * cornerScale;
-    // narrow street circuits leave almost no room for line error
-    targetSpeed *= Math.min(1, 0.86 + hw * 0.0225);
+    // The profile is built from the actual racing-line curvature and includes
+    // the braking envelope. It is the hard corner/grip budget for this driver.
+    const narrowFactor = Math.min(1, 0.86 + hw * 0.0225);
+    const gripEnvelope = plan.speed[idx] * cornerScale * narrowFactor;
 
-    // the straight-line limit comes from the car, not the corner budget
+    // Straight-line pace modifiers (skill/machinery/form, field compression,
+    // rubber-banding and slipstream) only raise the straight-line ceiling.
+    // The final target is capped by gripEnvelope and by the local grip limit,
+    // so none of these boosts can push a corner past achievable grip.
     const topCap = phys.topSpeed * (0.965 + 0.03 * this.skill);
-    targetSpeed = Math.min(targetSpeed, topCap);
-
-    // each driver carries a small pace offset and slowly drifting form
     const formAmplitude = 0.006 + (1 - this.skill) * 0.008;
     const form = 1 + formAmplitude * Math.sin(this.formPhase + this.clock * this.formRate);
-    targetSpeed *= this.pace * form;
-
-    // gentle field compression: cars that have dropped back get a small lift,
-    // leaders do not get an artificial boost. Never more than ~2%.
+    let straightBoost = this.pace * form;
     if (w.leaderProgress !== undefined) {
       const deficit = w.leaderProgress - w.progress;
       if (deficit > 0.02) {
-        targetSpeed *= 1 + Math.min(0.018, (deficit - 0.02) * 0.22);
+        straightBoost *= 1 + Math.min(0.018, (deficit - 0.02) * 0.22);
       }
     }
     // light rubber banding against the player, much softer than before
     const gapToPlayer = w.playerProgress - w.progress;
-    targetSpeed *= 1 + THREE.MathUtils.clamp(gapToPlayer * 0.45, -0.012, 0.012);
-    targetSpeed *= 1 + 0.038 * phys.draft;
+    straightBoost *= 1 + THREE.MathUtils.clamp(gapToPlayer * 0.45, -0.012, 0.012);
+    straightBoost *= 1 + 0.038 * phys.draft;
+    let targetSpeed = Math.min(topCap * straightBoost, gripEnvelope);
+
+    // Explicit physical cornering clamp using actual racing-line curvature,
+    // current tyre grip, damage and the driver's skill margin.
+    const lineCurv = Math.abs(plan.lineCurvature[idx] ?? plan.curvature[idx]);
+    if (lineCurv > 1e-5) {
+      const margin = Math.max(
+        0.52,
+        Math.min(1, 0.66 + 0.18 * THREE.MathUtils.clamp(this.skill, 0, 1) + traits.braking),
+      );
+      const physical =
+        Math.sqrt((maxLateralAcceleration(grip, phys.damage) * margin) / lineCurv) * narrowFactor;
+      targetSpeed = Math.min(targetSpeed, physical);
+    }
+
+    // Mistakes and running wide only reduce the target, never increase it.
     if (this.mistake) targetSpeed *= 0.92;
     if (roughOff) {
       const overflow = Math.max(0, absLateral - (hw - 0.25));
@@ -470,6 +485,8 @@ export class AIDriver {
         targetSpeed = Math.min(targetSpeed, Math.max(0, lead.speed - 1));
       }
     }
+
+    this.lastTargetSpeed = targetSpeed;
 
     // Shorter steering lookahead on tighter sections improves turn-in without
     // making the car chase every small sample in a straight.

@@ -1,5 +1,8 @@
 import type { Pt } from '../types';
 
+/** Vertical rise of an automatic flyover deck, in metres. Shared with TrackPath. */
+export const BRIDGE_HEIGHT = 6.4;
+
 export interface SegmentHit {
   /** segment start indices on the first and second branch */
   i: number;
@@ -27,6 +30,15 @@ export interface TrackGeometryOptions {
   minEdgeGap?: number;
   /** Minimum corner radius that still fits the road width. */
   minCornerRadius?: number;
+  /** Actual centreline heights, when available, for true bridge clearance. */
+  elevations?: ReadonlyArray<number>;
+  /** Vertical separation (m) at which the upper/lower bridge pair is ignored. */
+  minBridgeClearance?: number;
+}
+
+export interface SeparationOptions {
+  elevations?: ReadonlyArray<number>;
+  minBridgeClearance?: number;
 }
 
 export interface SectionSeparation {
@@ -154,9 +166,47 @@ export function detectCrossings(
   return groups.map((g) => ({ index: g.j, lower: g.i, x: g.x, z: g.z }));
 }
 
+/** Closest distance between two 2D line segments. */
+export function segmentSegmentDistance(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+): number {
+  const hit = segmentIntersection(ax, az, bx, bz, cx, cz, dx, dz);
+  if (hit) return 0;
+  const pointSegSq = (px: number, pz: number, sx: number, sz: number, ex: number, ez: number) => {
+    const vx = ex - sx;
+    const vz = ez - sz;
+    const len2 = vx * vx + vz * vz;
+    const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((px - sx) * vx + (pz - sz) * vz) / len2)) : 0;
+    const qx = sx + vx * t - px;
+    const qz = sz + vz * t - pz;
+    return qx * qx + qz * qz;
+  };
+  const d2 = Math.min(
+    pointSegSq(ax, az, cx, cz, dx, dz),
+    pointSegSq(bx, bz, cx, cz, dx, dz),
+    pointSegSq(cx, cz, ax, az, bx, bz),
+    pointSegSq(dx, dz, ax, az, bx, bz),
+  );
+  return Math.sqrt(d2);
+}
+
 /**
- * Closest approach between two non-adjacent stretches of the lap, ignoring
- * the ramps around real bridge crossings where the road is raised.
+ * Closest approach between two non-adjacent stretches of the lap.
+ *
+ * Only the actual upper deck around `crossing.index` is raised by TrackPath;
+ * the lower road stays at its base elevation. A pair is ignored as the known
+ * bridge interaction only when one sample is on the upper ramp and the other
+ * is on the matching lower road AND the actual vertical separation clears the
+ * required bridge height. The lower road remains part of every other check,
+ * so a third road near the lower deck or a ramp conflict is still caught.
+ * Distances are measured between sampled segments, not only sample points.
  */
 export function minSectionSeparation(
   points: ReadonlyArray<Pt>,
@@ -164,32 +214,76 @@ export function minSectionSeparation(
   crossings: ReadonlyArray<Crossing> = [],
   minGapMetres = 26,
   rampMetres = 80,
+  options: SeparationOptions = {},
 ): SectionSeparation | null {
   const n = points.length;
   if (n < 8) return null;
   const skip = Math.max(10, Math.ceil(minGapMetres / Math.max(0.1, spacing)));
   const ramp = Math.max(10, Math.min(70, Math.round(rampMetres / Math.max(0.1, spacing))));
-  const raised = new Uint8Array(n);
-  for (const crossing of crossings) {
-    for (const base of [crossing.index, crossing.lower]) {
-      for (let k = -ramp; k <= ramp; k++) {
-        raised[((base + k) % n + n) % n] = 1;
+  const clearance = options.minBridgeClearance ?? 4.2;
+  const elevations = options.elevations;
+  const wrapDelta = (a: number, b: number): number => {
+    const d = Math.abs(a - b) % n;
+    return Math.min(d, n - d);
+  };
+  const bridgePair = (a: number, b: number): boolean => {
+    if (!crossings.length) return false;
+    const ia = ((a % n) + n) % n;
+    const ib = ((b % n) + n) % n;
+    for (const crossing of crossings) {
+      const upperA = wrapDelta(ia, crossing.index) <= ramp;
+      const lowerA = wrapDelta(ia, crossing.lower) <= ramp;
+      const upperB = wrapDelta(ib, crossing.index) <= ramp;
+      const lowerB = wrapDelta(ib, crossing.lower) <= ramp;
+      const matches = (upperA && lowerB) || (upperB && lowerA);
+      if (!matches) continue;
+      // Actual vertical separation: use measured elevations if supplied,
+      // otherwise the deck bump TrackPath applies around crossing.index.
+      let separation: number;
+      if (elevations && elevations.length === n) {
+        separation = Math.abs(elevations[ia] - elevations[ib]);
+      } else {
+        const upperIdx = upperA && lowerB ? ia : ib;
+        const k = wrapDelta(upperIdx, crossing.index);
+        const t = Math.min(1, k / Math.max(1, ramp));
+        separation = BRIDGE_HEIGHT * (0.5 + 0.5 * Math.cos(Math.PI * t));
       }
+      if (separation >= clearance) return true;
     }
-  }
+    return false;
+  };
+
   let best = Infinity;
   let bestA = -1;
   let bestB = -1;
   for (let i = 0; i < n; i++) {
-    if (raised[i]) continue;
     const a = points[i];
+    const a2 = points[(i + 1) % n];
+    const aMinX = Math.min(a.x, a2.x);
+    const aMaxX = Math.max(a.x, a2.x);
+    const aMinZ = Math.min(a.z, a2.z);
+    const aMaxZ = Math.max(a.z, a2.z);
     for (let j = i + skip; j < n; j++) {
       if (n - (j - i) < skip) continue;
-      if (raised[j]) continue;
+      // Both endpoints of the segment pair must be the known bridge pair to
+      // exclude it; otherwise a nearby third road or ramp edge is checked.
+      if (
+        bridgePair(i, j) &&
+        bridgePair((i + 1) % n, j) &&
+        bridgePair(i, (j + 1) % n) &&
+        bridgePair((i + 1) % n, (j + 1) % n)
+      ) continue;
       const b = points[j];
-      const dx = a.x - b.x;
-      const dz = a.z - b.z;
-      const d2 = dx * dx + dz * dz;
+      const b2 = points[(j + 1) % n];
+      const bMinX = Math.min(b.x, b2.x);
+      const bMaxX = Math.max(b.x, b2.x);
+      const bMinZ = Math.min(b.z, b2.z);
+      const bMaxZ = Math.max(b.z, b2.z);
+      const dx = Math.max(0, Math.max(aMinX - bMaxX, bMinX - aMaxX));
+      const dz = Math.max(0, Math.max(aMinZ - bMaxZ, bMinZ - aMaxZ));
+      if (dx * dx + dz * dz >= best) continue;
+      const d = segmentSegmentDistance(a.x, a.z, a2.x, a2.z, b.x, b.z, b2.x, b2.z);
+      const d2 = d * d;
       if (d2 < best) {
         best = d2;
         bestA = i;
@@ -267,7 +361,10 @@ export function validateTrackGeometry(
       };
     }
     const gap = options.minEdgeGap ?? 2;
-    const separation = minSectionSeparation(points, spacing, crossings);
+    const separation = minSectionSeparation(points, spacing, crossings, 26, 80, {
+      elevations: options.elevations,
+      minBridgeClearance: options.minBridgeClearance,
+    });
     if (separation && separation.distance < options.halfWidth * 2 + gap) {
       return {
         ok: false,

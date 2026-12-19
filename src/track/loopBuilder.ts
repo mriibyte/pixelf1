@@ -1,5 +1,5 @@
 import type { Pt, TrackDef } from '../types';
-import { validateTrackGeometry } from './intersections';
+import { segmentIntersection, validateTrackGeometry } from './intersections';
 
 export interface DrawBuildOptions {
   /** 0 keeps the sketch as-drawn; 1 applies the strongest cleanup. */
@@ -240,19 +240,134 @@ export function validateDrawnOverlapCount(overlapCount: number): LoopValidation 
   return { ok: true };
 }
 
+/**
+ * Total usable area of a closed loop, splitting the polyline at every
+ * self-intersection and summing the bounded faces. A figure-eight's lobes
+ * have opposite winding, so the naive shoelace formula cancels them out;
+ * this returns the real enclosed area instead.
+ */
+export function loopArea(points: ReadonlyArray<Pt>): number {
+  const n = points.length;
+  if (n < 3) return 0;
+  const splits: Array<Array<{ t: number; x: number; z: number }>> = [];
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    splits.push([
+      { t: 0, x: a.x, z: a.z },
+      { t: 1, x: b.x, z: b.z },
+    ]);
+  }
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const c = points[j];
+      const d = points[(j + 1) % n];
+      const hit = segmentIntersection(a.x, a.z, b.x, b.z, c.x, c.z, d.x, d.z);
+      if (!hit) continue;
+      const interior = (v: number) => v > 1e-6 && v < 1 - 1e-6;
+      if (interior(hit.t)) splits[i].push({ t: hit.t, x: hit.x, z: hit.z });
+      if (interior(hit.u)) splits[j].push({ t: hit.u, x: hit.x, z: hit.z });
+    }
+  }
+
+  const keyOf = (x: number, z: number): string =>
+    `${Math.round(x * 100) / 100}:${Math.round(z * 100) / 100}`;
+  const nodeIds = new Map<string, number>();
+  const nodes: Pt[] = [];
+  const nodeFor = (x: number, z: number): number => {
+    const key = keyOf(x, z);
+    let id = nodeIds.get(key);
+    if (id === undefined) {
+      id = nodes.length;
+      nodeIds.set(key, id);
+      nodes.push({ x, z });
+    }
+    return id;
+  };
+  const edgeSet = new Set<string>();
+  const addEdge = (a: number, b: number): void => {
+    if (a === b) return;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    edgeSet.add(`${lo}:${hi}`);
+  };
+  for (let i = 0; i < n; i++) {
+    const list = splits[i].sort((a, b) => a.t - b.t);
+    let prev = -1;
+    for (const p of list) {
+      const id = nodeFor(p.x, p.z);
+      if (prev >= 0) addEdge(prev, id);
+      prev = id;
+    }
+  }
+
+  const adjacency: number[][] = nodes.map(() => []);
+  for (const edge of edgeSet) {
+    const [a, b] = edge.split(':').map(Number);
+    adjacency[a].push(b);
+    adjacency[b].push(a);
+  }
+  const angles: number[][] = nodes.map((p, id) =>
+    adjacency[id]
+      .slice()
+      .sort(
+        (a, b) =>
+          Math.atan2(nodes[a].z - p.z, nodes[a].x - p.x) -
+          Math.atan2(nodes[b].z - p.z, nodes[b].x - p.x),
+      ),
+  );
+
+  // Walk every directed half-edge keeping its left face on the inside.
+  // Bounded faces are counter-clockwise (positive area); the outer face is
+  // negative and is ignored automatically.
+  const visited = new Set<string>();
+  let total = 0;
+  for (let u = 0; u < nodes.length; u++) {
+    for (const v of adjacency[u]) {
+      if (visited.has(`${u}:${v}`)) continue;
+      const cycle: number[] = [];
+      let cu = u;
+      let cv = v;
+      let guard = 0;
+      while (guard++ < edgeSet.size * 2 + 4) {
+        const dirKey = `${cu}:${cv}`;
+        if (visited.has(dirKey)) break;
+        visited.add(dirKey);
+        cycle.push(cu);
+        const around = angles[cv];
+        const back = around.indexOf(cu);
+        if (back < 0) break;
+        const next = around[(back - 1 + around.length) % around.length];
+        cu = cv;
+        cv = next;
+        if (cu === u && cv === v) break;
+      }
+      if (cycle.length < 3) continue;
+      let twice = 0;
+      for (let k = 0; k < cycle.length; k++) {
+        const a = nodes[cycle[k]];
+        const b = nodes[cycle[(k + 1) % cycle.length]];
+        twice += a.x * b.z - b.x * a.z;
+      }
+      const area = twice * 0.5;
+      if (area > 1e-6) total += area;
+    }
+  }
+  return total;
+}
+
 /** Self-crossings remain valid: TrackPath raises crossing sections into flyovers. */
 export function validateLoop(points: Pt[]): LoopValidation {
   if (points.length < 12) return { ok: false, reason: 'Draw a longer loop before building.' };
-  let twiceArea = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    if (!Number.isFinite(a.x) || !Number.isFinite(a.z)) {
+  for (const p of points) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
       return { ok: false, reason: 'The sketch contains an invalid point. Draw it again.' };
     }
-    twiceArea += a.x * b.z - b.x * a.z;
   }
-  if (Math.abs(twiceArea * 0.5) < 2500) {
+  if (loopArea(points) < 2500) {
     return { ok: false, reason: 'The loop is too thin. Draw a wider circuit.' };
   }
   const length = polylineLength(points, true);

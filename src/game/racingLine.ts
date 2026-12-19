@@ -49,10 +49,13 @@ export interface TrackPlan {
   offset: Float32Array;
   /** signed smoothed curvature per sample */
   curvature: Float32Array;
+  /** signed smoothed curvature of the offset racing line itself */
+  lineCurvature: Float32Array;
   /**
-   * Reference speed profile per sample in metres per second. Computed with
-   * full grip, a cornering margin of REF_MARGIN and the physics braking and
-   * acceleration limits. Drivers scale it for grip, skill and personality.
+   * Reference speed profile per sample in metres per second. Computed from
+   * the actual planned racing-line curvature with full grip, a cornering
+   * margin of REF_MARGIN and the physics braking and acceleration limits.
+   * Drivers scale it for grip, skill and personality.
    */
   speed: Float32Array;
 }
@@ -110,12 +113,59 @@ export function prepareTrackPlan(path: TrackPath): TrackPlan {
     offset[i] = Math.max(-limit, Math.min(limit, offset[i]));
   }
 
-  // Speed profile. Start from the lateral grip budget in each corner, then
-  // run backward braking and forward acceleration passes around the loop.
+  // Curvature of the actual offset racing line, not the centreline. The
+  // inside line can be tighter or much straighter than the centreline, and
+  // using centreline curvature gave corner speeds for a line the car does
+  // not drive. Compute heading change between chords of the offset polyline.
+  const lineX = new Float32Array(n);
+  const lineZ = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = path.samples[i];
+    const off = offset[i];
+    lineX[i] = s.pos.x + s.right.x * off;
+    lineZ[i] = s.pos.z + s.right.z * off;
+  }
+  const rawLineCurv = new Float32Array(n);
+  const span = Math.max(1, Math.round(8 / Math.max(0.5, spacing)));
+  for (let i = 0; i < n; i++) {
+    const ia = (i - span + n) % n;
+    const ib = i;
+    const ic = (i + span) % n;
+    const ax = lineX[ia];
+    const az = lineZ[ia];
+    const bx = lineX[ib];
+    const bz = lineZ[ib];
+    const cx = lineX[ic];
+    const cz = lineZ[ic];
+    const h1 = Math.atan2(bx - ax, bz - az);
+    const h2 = Math.atan2(cx - bx, cz - bz);
+    let angle = h2 - h1;
+    while (angle > Math.PI) angle -= Math.PI * 2;
+    while (angle < -Math.PI) angle += Math.PI * 2;
+    const d1 = Math.hypot(bx - ax, bz - az);
+    const d2 = Math.hypot(cx - bx, cz - bz);
+    const ds = Math.max(0.1, (d1 + d2) * 0.5);
+    rawLineCurv[i] = angle / ds;
+  }
+  const lineCurvature = new Float32Array(n);
+  const krLine = Math.max(1, Math.min(9, Math.round(8 / spacing)));
+  let lineWeight = 0;
+  for (let d = -krLine; d <= krLine; d++) lineWeight += krLine + 1 - Math.abs(d);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (let d = -krLine; d <= krLine; d++) {
+      sum += rawLineCurv[((i + d) % n + n) % n] * (krLine + 1 - Math.abs(d));
+    }
+    lineCurvature[i] = sum / lineWeight;
+  }
+
+  // Speed profile. Start from the lateral grip budget in each corner of the
+  // actual racing line, then run backward braking and forward acceleration
+  // passes around the loop.
   const speed = new Float32Array(n);
   const lateralBudget = maxLateralAcceleration(1, 0) * REF_MARGIN;
   for (let i = 0; i < n; i++) {
-    const absCurv = Math.abs(curvature[i]);
+    const absCurv = Math.abs(lineCurvature[i]);
     speed[i] = absCurv > 1e-5 ? Math.sqrt(lateralBudget / absCurv) : REF_TOP;
     speed[i] = Math.min(speed[i], REF_TOP);
   }
@@ -133,7 +183,7 @@ export function prepareTrackPlan(path: TrackPath): TrackPlan {
     }
   }
 
-  const plan: TrackPlan = { offset, curvature, speed };
+  const plan: TrackPlan = { offset, curvature, lineCurvature, speed };
   planCache.set(path, plan);
   return plan;
 }

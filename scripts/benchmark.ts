@@ -27,9 +27,13 @@ function print(result: BenchmarkResult): void {
   const retirement = result.drivers.filter((d) => d.retired).length;
 
   console.log(`\n=== ${result.trackName} (${(result.trackLength / 1000).toFixed(2)} km, ${result.laps} laps, ${result.difficulty}) ===`);
+  const gapLabel =
+    result.p1ToP10Gap !== null
+      ? `P1-P10=${fmt(result.p1ToP10Gap, 1)}s`
+      : `P1-Last=${fmt(result.p1ToLastFinisherGap, 1)}s`;
   console.log(
     `avgLap=${fmt(avg(avgLap))}s avgSpeed=${fmt(result.averageSpeedKmh, 1)}km/h ` +
-    `P1-P10=${fmt(result.p1ToP10Gap, 1)}s overtakes=${result.overtakes} collisions=${result.collisions} ` +
+    `${gapLabel} overtakes=${result.overtakes} collisions=${result.collisions} ` +
     `offTrack=${result.offTrackIncidents} DNF=${result.dnfCount} avgFollow=${fmt(result.averageFollowingSeconds, 1)}s ` +
     `lapStdDev=${fmt(avg(consistency))}s`,
   );
