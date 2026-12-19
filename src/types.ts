@@ -1,12 +1,177 @@
-²×hº×.¶Ø^•«-ãM4¡şxë†òµëXÚÑYˆÂˆYˆİš[™ÎÂˆ˜[YNˆİš[™ÎÂˆÚ[Îˆ×NÂˆ[]˜][Ûˆ[X™\ÂˆÊŠˆÜ[Û˜[\[]˜][Ûˆ›Ùš[H[ˆY]™\ËØ[\Y]™[›H\›İ[™H\ˆ
-‹Âˆ[]˜][Û”›Ùš[OÎˆ[X™\–×NÂˆZ[[Îˆ›ÛÛX[ÂˆÊŠˆ˜[šÚ[™È[ˆYÜ™Y\È\ˆ]]ËY]XİYÛÜ›™\‹[ˆÛÜ›™\ˆÜ™\ˆ
-‹Âˆ˜[šÚ[™ÏÎˆ[X™\–×NÂˆÊŠˆ\‹]˜XÚÈÚYİ™\œšYH
-Y]™\ÊNÈ˜[È˜XÚÈÈÛØ˜[Ù][™ÜÈ
-‹ÂˆÚYÎˆ[X™\ÂˆÊŠˆ\‹]˜XÚÈÙ\˜ˆİ™\œšYNÈ˜[È˜XÚÈÈÛØ˜[Ù][™ÜÈ
-‹ÂˆÙ\˜ÎˆÙ\˜”İ[NÂŸB‚™^Ü[\™˜XÙH˜XÚÔÙ][™ÜÈÂˆÚYˆ[X™\ÂˆÙ\˜ˆÙ\˜”İ[NÂˆ\Îˆ[X™\Âˆ[YNˆ[YRYÂˆ\™Nˆ\™PÛÛ\İ[™ÂˆÊŠˆ^Y\ˆİ\[™ÈÜšYÛİH
-ÛJHÈL
-\İ
-NÈYÛ›Ü™Y[ˆ[YHšX[
-‹ÂˆÜšYÎˆ[X™\ÂŸB‚™^Ü[\™˜XÙH]™\PÛÛ™šYÈÂˆX[S˜[YNˆİš[™ÎÂˆš]™\“˜[YNˆİš[™ÎÂˆ[X™\ˆİš[™ÎÂˆš[X\Nˆİš[™ÎÂˆÙXÛÛ™\Nˆİš[™ÎÂˆXØÙ[ˆİš[™ÎÂˆ]\›ˆ]\›’YÂŸB‚™^Ü[\™˜XÙHØ]™Y˜XÚÈÂˆYˆİš[™ÎÂˆ˜[YNˆİš[™ÎÂˆÚ[Îˆ×NÂˆÚYˆ[X™\ÂˆÙ\˜ˆÙ\˜”İ[NÂˆ\]Yˆ[X™\Âˆ˜[šÚ[™ÏÎˆ[X™\–×NÂˆ[]˜][ÛÎˆ[X™\Âˆ[]˜][Û”›Ùš[OÎˆ[X™\–×NÂˆ[YOÎˆ[YRYÂŸB‚™^Ü[\™˜XÙH]Y[ÔÙ][™ÜÈÂˆX\İ\ˆ[X™\Âˆ[™Ú[™Nˆ[X™\Âˆ[š\›Û›Y[ˆ[X™\ÂˆY™™XİÎˆ[X™\Âˆ]]Yˆ›ÛÛX[ÂŸB‚™^ÜÛÛœİQUSĞUQSÎˆ]Y[ÔÙ][™ÜÈHÂˆX\İ\ˆˆ[™Ú[™Nˆˆ[š\›Û›Y[ˆËˆY™™XİÎˆˆ]]Yˆ˜[ÙKŸNÂ‚™^Ü[\™˜XÙHÛÛ›Û\”Ù][™ÜÈÂˆ[˜X›Yˆ›ÛÛX[ÂˆÊŠˆ[˜[ÙÈİXÚÈXY›Û™K‹ŒH
-‹ÂˆXY›Û™Nˆ[X™\ÂˆÊŠˆ[˜[ÙÈİY\š[™ÈÙ[œÚ]]š]KŒË‹Œˆ
-‹ÂˆÙ[œÚ]]š]Nˆ[X™\ÂŸB‚™^ÜÛÛœİQUSĞÓÓ•“ÓTˆÛÛ›Û\”Ù][™ÜÈHÂˆ[˜X›YˆYKˆXY›Û™NˆŒMˆÙ[œÚ]]š]NˆKŸNÂ‚™^Ü\HØ[YS[ÙHH	Ü]ZXÚÉÈ	İ[YIÈ	ØÚ[\[ÛœÚ\	È	Ü˜XİXÙIÈ	Ü]X[YZ[™ÉÎÂ‚™^Ü[\™˜XÙHÙ^Xš[™ÈÂˆ›İNˆİš[™ÎÂˆœ˜ZÙNˆİš[™ÎÂˆYˆİš[™ÎÂˆšYÚˆİš[™ÎÂˆ[™œ˜ZÙNˆİš[™ÎÂˆ\œÎˆİš[™ÎÂŸB‚™^ÜÛÛœİQUSÒÑVP’S‘ÎˆÙ^Xš[™ÈHÂˆ›İNˆ	ÒÙ^UÉËˆœ˜ZÙNˆ	ÒÙ^TÉËˆYˆ	ÒÙ^PIËˆšYÚˆ	ÒÙ^Q	Ëˆ[™œ˜ZÙNˆ	ÔÚYY	Ëˆ\œÎˆ	ÔÜXÙIËŸNÂ‚™^ÜÛÛœİQUSÓU‘T–Nˆ]™\PÛÛ™šYÈHÂˆX[S˜[YNˆ	Ô^[˜XÚ[™ÉËˆš]™\“˜[YNˆ	ÖSÕIËˆ[X™\ˆ	ÌÉËˆš[X\Nˆ	ÈÙMŒØŒ™IËˆÙXÛÛ™\Nˆ	ÈÌLLN	ËˆXØÙ[ˆ	ÈÙ™™ÉËˆ]\›ˆ	Üİš\\ÉËŸNÂ‚™^ÜÛÛœİQUSÔÑUS‘ÔÎˆ˜XÚÔÙ][™ÜÈHÂˆÚYˆNˆÙ\˜ˆ	Ü™YÚ]IËˆ\ÎˆËˆ[YNˆ	Ù^[YÚ	Ëˆ\™Nˆ	ÛYY][IËˆÜšYˆLŸNÂ‚™^ÜÛÛœİQ‘’PÕSWÓP‘Sˆ™XÛÜ™Y™šXİ[Kİš[™ÏˆHÂˆ›ÛÚÚYNˆ	Ô“ÓÒÒQIËˆ›Îˆ	Ô“ÉËˆXÙNˆ	ĞPÑIËŸNÂ‚™^ÜÛÛœİSQWÓP‘Sˆ™XÛÜ™[YRYİš[™ÏˆHÂˆ^[YÚˆ	ÑVSQÒÔ	Ëˆİ[œÙ]ˆ	ÔÕS”ÑUTÑT•	ËˆšYÚˆ	Ó’QÒÕ‘QU	ËˆÙ]ˆ	ÕÑURS‰ËŸNÂ‚™^ÜÛÛœİÑT—ÓP‘Sˆ™XÛÜ™Ù\˜”İ[Kİš[™ÏˆHÂˆ™YÚ]Nˆ	Ô‘QÈÒUIËˆ›Y]Ú]Nˆ	Ğ“QHÈÒUIËˆY[İØ›XÚÎˆ	ÖQSÕÈÈ“PÒÉËŸNÂ‚™^ÜÛÛœİUT“—ÓP‘Sˆ™XÛÜ™]\›’Yİš[™ÏˆHÂˆİš\\Îˆ	ĞÓTÔÒPÈÕ’TTÉËˆİÛÛÜˆ	ÔÒQTÑÕÓÓÔ	ËˆÛİÛ™Nˆ	ÕÓËUÓ‘HÔU	Ëˆ›ØÚÎˆ	Ô‘U“È“ĞÒÉËŸNÂ
+export interface Pt {
+  x: number;
+  z: number;
+}
+
+import type { TyreCompound } from './car/tyres';
+
+export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
+export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
+export type Difficulty = 'rookie' | 'pro' | 'ace';
+export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';
+
+export interface GraphicsSettings {
+  res: ResId;
+  crt: boolean;
+  /** steering response multiplier, 0.4 = soft / 1.6 = sharp */
+  steer: number;
+  /** optional path-following steering correction; never applies automatic braking */
+  steerAssist: 'off' | 'light' | 'high';
+}
+
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1, steerAssist: 'light' };
+
+
+export interface RaceRules {
+  /** award time penalties for running wide / cutting the circuit */
+  penalties: boolean;
+  /** car-to-car collision response */
+  collisions: boolean;
+}
+
+export const DEFAULT_RACE_RULES: RaceRules = { penalties: true, collisions: true };
+export type PatternId = 'stripes' | 'swoop' | 'twotone' | 'block';
+
+export interface TrackDef {
+  id: string;
+  name: string;
+  points: Pt[];
+  elevation: number;
+  /** Optional lap elevation profile in metres, sampled evenly around the lap. */
+  elevationProfile?: number[];
+  builtin?: boolean;
+  /** banking in degrees per auto-detected corner, in corner order */
+  banking?: number[];
+  /** per-track width override (metres); falls back to global settings */
+  width?: number;
+  /** per-track kerb override; falls back to global settings */
+  kerb?: KerbStyle;
+}
+
+export interface TrackSettings {
+  width: number;
+  kerb: KerbStyle;
+  laps: number;
+  theme: ThemeId;
+  tyre: TyreCompound;
+  /** player starting grid slot, 1 (pole) to 10 (last); ignored in time trial */
+  grid?: number;
+}
+
+export interface LiveryConfig {
+  teamName: string;
+  driverName: string;
+  number: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  pattern: PatternId;
+}
+
+export interface SavedTrack {
+  id: string;
+  name: string;
+  points: Pt[];
+  width: number;
+  kerb: KerbStyle;
+  updated: number;
+  banking?: number[];
+  elevation?: number;
+  elevationProfile?: number[];
+  theme?: ThemeId;
+}
+
+export interface AudioSettings {
+  master: number;
+  engine: number;
+  environment: number;
+  effects: number;
+  muted: boolean;
+}
+
+export const DEFAULT_AUDIO: AudioSettings = {
+  master: 0.8,
+  engine: 0.8,
+  environment: 0.7,
+  effects: 0.8,
+  muted: false,
+};
+
+export interface ControllerSettings {
+  enabled: boolean;
+  /** analog stick deadzone, 0..0.5 */
+  deadzone: number;
+  /** analog steering sensitivity, 0.3..2 */
+  sensitivity: number;
+}
+
+export const DEFAULT_CONTROLLER: ControllerSettings = {
+  enabled: true,
+  deadzone: 0.14,
+  sensitivity: 1,
+};
+
+export type GameMode = 'quick' | 'time' | 'championship' | 'practice' | 'qualifying';
+
+export interface Keybinds {
+  throttle: string;
+  brake: string;
+  left: string;
+  right: string;
+  handbrake: string;
+  ers: string;
+}
+
+export const DEFAULT_KEYBINDS: Keybinds = {
+  throttle: 'KeyW',
+  brake: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  handbrake: 'ShiftLeft',
+  ers: 'Space',
+};
+
+export const DEFAULT_LIVERY: LiveryConfig = {
+  teamName: 'Pixel Racing',
+  driverName: 'YOU',
+  number: '07',
+  primary: '#e63b2e',
+  secondary: '#101018',
+  accent: '#ffd447',
+  pattern: 'stripes',
+};
+
+export const DEFAULT_SETTINGS: TrackSettings = {
+  width: 18,
+  kerb: 'redwhite',
+  laps: 3,
+  theme: 'daylight',
+  tyre: 'medium',
+  grid: 10,
+};
+
+export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  rookie: 'ROOKIE',
+  pro: 'PRO',
+  ace: 'ACE',
+};
+
+export const THEME_LABEL: Record<ThemeId, string> = {
+  daylight: 'DAYLIGHT GP',
+  sunset: 'SUNSET DESERT',
+  night: 'NIGHT STREET',
+  wet: 'WET RAIN',
+};
+
+export const KERB_LABEL: Record<KerbStyle, string> = {
+  redwhite: 'RED / WHITE',
+  bluewhite: 'BLUE / WHITE',
+  yellowblack: 'YELLOW / BLACK',
+};
+
+export const PATTERN_LABEL: Record<PatternId, string> = {
+  stripes: 'CLASSIC STRIPES',
+  swoop: 'SIDEPOD SWOOP',
+  twotone: 'TWO-TONE SPLIT',
+  block: 'RETRO BLOCK',
+};

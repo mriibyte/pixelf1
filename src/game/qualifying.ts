@@ -1,67 +1,102 @@
-²×hº×.¶Ø^•«-ãM4¡ş6ó†òµëÙ^Nˆİš[™ÎÂˆ˜[YNˆİš[™ÎÂˆX[Nˆİš[™ÎÂˆ[X™\ˆİš[™ÎÂˆ\Ô^Y\ˆ›ÛÛX[ÂˆÊŠˆ™\İ\[ˆÙXÛÛ™ÎÈ[Ú[ˆHš]™\ˆÙ]›È[YH
-‹Âˆ™\İ\ˆ[X™\ˆ[ÂŸB‚‹ÊŠ‚ˆ
-ˆ]\›Z[š\İXÈÛ™K[\[YH›Üˆ[ˆRHš]™\‹ˆ]›ÛİÜÈHØ[YHÚÚ[[™ˆ
-ˆÜ\ÜYYÜ™XYH˜XÙHÜšY\Ù\ËÛÈ]X[YZ[™ÈÜ™\ˆX]Ú\È™X[XÙK‚ˆ
-‹Â™^Ü[˜İ[ÛˆÚ[][]Y]X[U[YJˆ˜XÚÓ[™İˆ[X™\‹ˆY™šXİ[NˆY™šXİ[Kˆ[™^ˆ[X™\‹ŠNˆ[X™\ˆÂˆÛÛœİÚÚ[HX]›Z[ŠKŒKZTÚÚ[
-Y™šXİ[JH
-ˆ
-LÈ
-È
+import type { Difficulty } from '../types';
+import { aiRaceMaxSpeed, aiSkill } from './ai';
+import { driverKey, PLAYER_KEY } from './championship';
+import { ROSTER } from './roster';
 
-[™^
-ˆLÊH	HJH
-ˆŒN
-JNÂˆÛÛœİÜÜYYHZT˜XÙSX^ÜYY
-Y™šXİ[JH
-ˆ
-NM
-È
+export interface QualiRow {
+  key: string;
+  name: string;
+  team: string;
+  number: string;
+  isPlayer: boolean;
+  /** best lap in seconds; null when the driver set no time */
+  bestLap: number | null;
+}
 
-[™^
-ˆÊH	HL
-H
-ˆŒJNÂˆÛÛœİ]™ÔÜYYHÜÜYY
-ˆ
-Ì
-ÈŒˆ
-ˆÚÚ[
-NÂˆÛÛœİ˜\ÙHHX]›X^
-K˜XÚÓ[™İÈX]›X^
-MK]™ÔÜYY
-JNÂˆ™]\›ˆ˜\ÙH
-ˆ
-NH
-È
+/**
+ * Deterministic one-lap time for an AI driver. It follows the same skill and
+ * top-speed spread the race grid uses, so qualifying order matches real pace.
+ */
+export function simulatedQualiTime(
+  trackLength: number,
+  difficulty: Difficulty,
+  index: number,
+): number {
+  const skill = Math.min(1.05, aiSkill(difficulty) * (0.93 + ((index * 13) % 9) * 0.018));
+  const topSpeed = aiRaceMaxSpeed(difficulty) * (0.994 + ((index * 7) % 10) * 0.0009);
+  const avgSpeed = topSpeed * (0.70 + 0.06 * skill);
+  const base = Math.max(5, trackLength / Math.max(15, avgSpeed));
+  return base * (0.985 + ((index * 17) % 11) * 0.003);
+}
 
-[™^
-ˆMÊH	HLJH
-ˆŒÊNÂŸB‚‹ÊŠˆÚ[][]Y™\İ\È›ÜˆHš[™HRHš]™\œÈÛˆHÜšYˆ
-‹Â™^Ü[˜İ[ÛˆZT]X[T›İÜÊ˜XÚÓ[™İˆ[X™\‹Y™šXİ[NˆY™šXİ[JNˆ]X[T›İÖ×HÂˆ™]\›ˆ“ÔÕT‹›X\
+/** Simulated best laps for the nine AI drivers on the grid. */
+export function aiQualiRows(trackLength: number, difficulty: Difficulty): QualiRow[] {
+  return ROSTER.map((entry, i) => ({
+    key: driverKey(entry.name, entry.team),
+    name: entry.name,
+    team: entry.team,
+    number: entry.number,
+    isPlayer: false,
+    bestLap: simulatedQualiTime(trackLength, difficulty, i),
+  }));
+}
 
-[KJHOˆ
-ÂˆÙ^Nˆš]™\’Ù^J[K›˜[YK[KX[JKˆ˜[YNˆ[K›˜[YKˆX[Nˆ[KX[Kˆ[X™\ˆ[K›[X™\‹ˆ\Ô^Y\ˆ˜[ÙKˆ™\İ\ˆÚ[][]Y]X[U[YJ˜XÚÓ[™İY™šXİ[KJKˆJJNÂŸB‚™^Ü[\™˜XÙH^Y\”]X[R[™›ÈÂˆ˜[YNˆİš[™ÎÂˆX[Nˆİš[™ÎÂˆ[X™\ˆİš[™ÎÂˆ™\İ\ˆ[X™\ˆ[ÂŸB‚‹ÊŠˆ]X[YZ[™ÈÛ\ÜÚYšXØ][Ûˆ]ZXÚÙ\İ\š\œİš]™\œÈÚ]›È[YH\İˆ
-‹Â™^Ü[˜İ[Ûˆ]X[YZ[™ĞÛ\ÜÚYšXØ][ÛŠˆ^Y\ˆ^Y\”]X[R[™›Ëˆ˜XÚÓ[™İˆ[X™\‹ˆY™šXİ[NˆY™šXİ[KŠNˆ]X[T›İÖ×HÂˆÛÛœİ›İÜÎˆ]X[T›İÖ×HHÂˆÂˆÙ^NˆVQT—ÒÑVKˆ˜[YNˆ^Y\‹›˜[YKˆX[Nˆ^Y\‹X[Kˆ[X™\ˆ^Y\‹›[X™\‹ˆ\Ô^Y\ˆYKˆ™\İ\ˆ^Y\‹˜™\İ\ˆKˆ‹‹˜ZT]X[T›İÜÊ˜XÚÓ[™İY™šXİ[JKˆNÂˆ™]\›ˆ›İÜËœÛÜ
+export interface PlayerQualiInfo {
+  name: string;
+  team: string;
+  number: string;
+  bestLap: number | null;
+}
 
-KŠHOˆÂˆYˆ
-K˜™\İ\OH[	‰ˆ‹˜™\İ\OH[
-HÂˆYˆ
-Kš\Ô^Y\ˆOOH‹š\Ô^Y\ŠH™]\›ˆKš\Ô^Y\ˆÈLHˆNÂˆ™]\›ˆK›˜[YK›ØØ[PÛÛ\\™J‹›˜[YJNÂˆBˆYˆ
-K˜™\İ\OH[
-H™]\›ˆNÂˆYˆ
-‹˜™\İ\OH[
-H™]\›ˆLNÂˆ™]\›ˆK˜™\İ\H‹˜™\İ\K›˜[YK›ØØ[PÛÛ\\™J‹›˜[YJNÂˆJNÂŸB‚‹ÊŠˆKX˜\ÙYÜšYÜÚ][ÛˆH^Y\ˆX\›œÈÚ]\È]X[YZ[™È™\İ\ˆ
-‹Â™^Ü[˜İ[Ûˆ]X[YZ[™ÑÜšYÜÚ][ÛŠˆ^Y\™\İ\ˆ[X™\ˆ[ˆ˜XÚÓ[™İˆ[X™\‹ˆY™šXİ[NˆY™šXİ[KŠNˆ[X™\ˆÂˆÛÛœİ›İÜÈH]X[YZ[™ĞÛ\ÜÚYšXØ][ÛŠˆÈ˜[YNˆ	ÖSÕIËX[Nˆ	ÉË[X™\ˆ	ÉË™\İ\ˆ^Y\™\İ\Kˆ˜XÚÓ[™İˆY™šXİ[Kˆ
-NÂˆ™]\›ˆ›İÜË™š[™[™^
+/** Qualifying classification: quickest lap first, drivers with no time last. */
+export function qualifyingClassification(
+  player: PlayerQualiInfo,
+  trackLength: number,
+  difficulty: Difficulty,
+): QualiRow[] {
+  const rows: QualiRow[] = [
+    {
+      key: PLAYER_KEY,
+      name: player.name,
+      team: player.team,
+      number: player.number,
+      isPlayer: true,
+      bestLap: player.bestLap,
+    },
+    ...aiQualiRows(trackLength, difficulty),
+  ];
+  return rows.sort((a, b) => {
+    if (a.bestLap == null && b.bestLap == null) {
+      if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    }
+    if (a.bestLap == null) return 1;
+    if (b.bestLap == null) return -1;
+    return a.bestLap - b.bestLap || a.name.localeCompare(b.name);
+  });
+}
 
-ŠHOˆ‹š\Ô^Y\ŠH
-ÈNÂŸB‚‹ÊŠˆİX›HÜ™\ˆ›ÜˆH]™K[YKX˜\ÙY]X[YZ[™ÈÛ\ÜÚYšXØ][Û‹ˆ
-‹Â™^Ü[˜İ[ÛˆÛÜ]X[YZ[™Ñ[šY\Ï^[™ÈÈ˜[YNˆİš[™ÎÈ™\İ\ˆ[X™\ˆ[OŠ[šY\Îˆ™XYÛ›H×JNˆ×HÂˆ™]\›ˆ[šY\ËœÛXÙJ
-KœÛÜ
+/** 1-based grid position the player earns with this qualifying best lap. */
+export function qualifyingGridPosition(
+  playerBestLap: number | null,
+  trackLength: number,
+  difficulty: Difficulty,
+): number {
+  const rows = qualifyingClassification(
+    { name: 'YOU', team: '', number: '', bestLap: playerBestLap },
+    trackLength,
+    difficulty,
+  );
+  return rows.findIndex((r) => r.isPlayer) + 1;
+}
 
-KŠHOˆÂˆYˆ
-K˜™\İ\OH[	‰ˆ‹˜™\İ\OH[
-H™]\›ˆK›˜[YK›ØØ[PÛÛ\\™J‹›˜[YJNÂˆYˆ
-K˜™\İ\OH[
-H™]\›ˆNÂˆYˆ
-‹˜™\İ\OH[
-H™]\›ˆLNÂˆ™]\›ˆK˜™\İ\H‹˜™\İ\K›˜[YK›ØØ[PÛÛ\\™J‹›˜[YJNÂˆJNÂŸB
+
+/** Stable order for a live, time-based qualifying classification. */
+export function sortQualifyingEntries<T extends { name: string; bestLap: number | null }>(entries: readonly T[]): T[] {
+  return entries.slice().sort((a, b) => {
+    if (a.bestLap == null && b.bestLap == null) return a.name.localeCompare(b.name);
+    if (a.bestLap == null) return 1;
+    if (b.bestLap == null) return -1;
+    return a.bestLap - b.bestLap || a.name.localeCompare(b.name);
+  });
+}
