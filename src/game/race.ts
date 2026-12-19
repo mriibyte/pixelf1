@@ -1004,11 +1004,16 @@ export class Race {
             handbrake: input.handbrake,
           };
           if (this.steerAssist !== 'off') {
-            const lookAhead = Math.round(Math.max(5, car.phys.speed * 0.18) / this.path.spacing);
-            const target = this.path.sample(surface.index + lookAhead);
-            const targetYaw = Math.atan2(target.tangent.x, target.tangent.z);
-            const headingError = wrapAngle(targetYaw - car.phys.yaw);
-            drive.steer = applySteerAssist(drive.steer, surface.lateral, headingError, this.steerAssist);
+            // Aim at the same prepared, offset racing line used by the AI.
+            // A tangent-only correction can reverse sign around tight corners;
+            // a forward target point gives the assist an unambiguous bearing.
+            const lookAhead = Math.round(Math.max(7, car.phys.speed * 0.2) / this.path.spacing);
+            const targetIndex = this.path.wrap(surface.index + lookAhead);
+            const line = prepareTrackPlan(this.path);
+            const target = this.path.offsetPoint(targetIndex, line.offset[targetIndex]);
+            const desiredYaw = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+            const headingError = wrapAngle(desiredYaw - car.phys.yaw);
+            drive.steer = applySteerAssist(drive.steer, headingError, car.phys.yawRate, this.steerAssist);
           }
           if (this.difficulty === 'rookie' && car.offTrack) drive.throttle = Math.min(drive.throttle, 0.75);
           if (pit.offset !== null) this.pitSteerAssist(car, surface, pit.offset, drive);
