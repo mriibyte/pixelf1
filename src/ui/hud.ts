@@ -396,6 +396,7 @@ export class Hud {
               return (
                 `<div class="tower-row${r.isPlayer ? ' me' : ''}${s.mode === 'qualifying' ? ' quali' : ''}">` +
                 `<span class="tower-pos">P${r.position}</span>` +
+                `<span class="tower-num">#${escapeHtml(r.number)}</span>` +
                 `<span class="tower-name">${escapeHtml(r.name)}${pen}</span>` +
                 `${s.mode === 'qualifying' ? `<span class="tower-best">${best}</span>` : ''}` +
                 `<span class="tower-gap">${gap}</span>` +

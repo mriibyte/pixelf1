@@ -157,3 +157,9 @@
 #ui .draw-panel{grid-template-rows:auto minmax(0,1fr) auto auto}
 #ui .draw-panel>.screen-head{grid-column:1/-1}
 #ui .draw-wrap{height:100%}
+
+/* Broadcast timing rows keep car numbers visible alongside position/name. */
+#hud .tower{width:min(310px,36vw)}
+#hud .tower-row:not(.quali){grid-template-columns:22px 24px minmax(0,1fr) 38px 11px}
+#hud .tower-row.quali{grid-template-columns:30px 24px minmax(64px,1fr) 78px 58px}
+#hud .tower-num{color:var(--apex-lime,#c8f36a);font:800 8px ui-monospace,monospace;text-align:center;opacity:.88}
