@@ -5,6 +5,7 @@ import './apex-theme-3.css';
 import './apex-theme-4.css';
 import './apex-theme-5.css';
 import './apex-labels.css';
+import './apex-ui-polish.css';
 
 const baseUpdate = CameraRig.prototype.update;
 CameraRig.prototype.update = function (dt, pos, yaw, speed, shake, events) {

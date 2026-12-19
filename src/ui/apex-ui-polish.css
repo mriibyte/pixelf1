@@ -1,0 +1,34 @@
+²×hº×.¶Ø^•«-ãM4¡ý»ßÊ×¬
+#ui .draw-canvas { border:1px solid rgba(220,234,221,.2); border-radius:6px; background:#0a1110; }
+#ui .draw-metric,#ui .draw-control { min-width:0; border:1px solid var(--apex-line); border-radius:7px; background:linear-gradient(145deg,#19231f,#101715); padding:11px; }
+#ui .draw-metric b,#ui .draw-control .field-label b { color:var(--apex-lime); }
+#ui .settings-panel { width:min(960px,calc(100vw - 40px)); max-height:calc(100dvh - 36px); overflow:auto; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#ui .settings-panel > .screen-head,#ui .settings-panel > .screen-actions { grid-column:1/-1; }
+#ui .settings-panel .set-section { min-width:0; padding:14px; border:1px solid var(--apex-line); border-radius:7px; background:rgba(255,255,255,.018); }
+#ui .settings-panel .set-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+#ui .settings-panel .set-kicker { color:var(--apex-lime); font:850 9px ui-monospace,monospace; letter-spacing:.16em; }
+#ui .settings-panel .field { display:grid; gap:7px; margin:9px 0; }
+#ui .settings-panel .optbtn { width:100%; margin-top:9px; }
+#ui .textin,#ui input[type=text],#ui input[type=number],#ui select,#ui textarea { min-width:0; min-height:38px; padding:9px 11px; border:1px solid var(--apex-line); border-radius:5px; background:#0a1110; color:var(--apex-ink); }
+#ui input[type=color] { border:1px solid var(--apex-line); border-radius:5px; background:#0a1110; }
+#ui input[type=range] { accent-color:var(--apex-lime); }
+#ui .briefing-panel { border-radius:10px; border-top:2px solid rgba(200,243,106,.55); }
+#ui .briefing-head h2 { color:var(--apex-ink); letter-spacing:-.045em; }
+#ui .briefing-facts .fact { border:1px solid var(--apex-soft); border-radius:6px; background:rgba(255,255,255,.02); padding:9px 10px; }
+#ui .briefing-facts .fact b { color:var(--apex-lime); }
+#ui .brief-tyre { border:1px solid var(--apex-line); border-radius:6px; background:linear-gradient(145deg,#1b2521,#101715); }
+#ui .brief-tyre.active { border-color:var(--apex-lime); background:rgba(200,243,106,.08); }
+#ui .result-hero { border-color:rgba(200,243,106,.22); }
+#ui .standings tr.me { box-shadow:inset 3px 0 var(--apex-lime); }
+#ui .table-wrap { background:rgba(4,9,8,.35); }
+#ui .pause-panel { border-top:2px solid var(--apex-coral); }
+#ui .spectate-bar { color:var(--apex-ink); }
+#ui .del { border:1px solid rgba(242,103,69,.4); color:#f28a6d; background:rgba(242,103,69,.08); }
+@media (max-width:800px) {
+  #ui .settings-panel { grid-template-columns:1fr; }
+  #ui .settings-panel > .screen-head,#ui .settings-panel > .screen-actions { grid-column:1; }
+  #ui .panel-wide { width:calc(100vw - 24px); max-height:calc(100dvh - 24px); }
+}
+#ui .qualifying-session-length { border:1px solid var(--apex-line); border-radius:7px; background:rgba(200,243,106,.05); padding:12px; }
+#ui .qualifying-session-length b { color:var(--apex-lime); }
+#hud .tower-sector-row .fastest { color:#d69cff; font-weight:950; }
