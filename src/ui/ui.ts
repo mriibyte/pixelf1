@@ -1264,7 +1264,7 @@ export class UI {
         <div class="panel-wide results-panel">
           <div class="screen-head">
             <h2>${qual ? 'QUALIFYING RESULT' : r.mode === 'practice' ? 'PRACTICE RESULT' : 'RACE RESULT'}</h2>
-            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${r.laps} LAPS</span>
+            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${qual ? "5 MINUTES" : `${r.laps} LAPS`}</span>
           </div>
           <div class="result-hero">
             <div class="hero-pos">P${player?.position ?? 1}</div>

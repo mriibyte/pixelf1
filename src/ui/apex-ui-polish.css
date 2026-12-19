@@ -147,3 +147,13 @@
 #ui .season-builder .cal-pick{grid-template-columns:44px minmax(0,1fr) 50px 30px 30px}
 #ui .result-hero,#ui .champ-next{align-items:flex-start}
 }
+
+/* Final layout constraints for the 3D garage and two-column studio. */
+#ui .garage-screen .garage-panel{display:block;width:min(560px,calc(100vw - 48px));max-width:560px;max-height:calc(100dvh - 48px);margin-right:clamp(6px,4vw,60px);padding:clamp(16px,2vw,24px);overflow:auto}
+#ui .garage-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#ui .garage-fields .field:first-child,#ui .garage-fields .field:nth-child(4),#ui .garage-fields .field:nth-child(5){grid-column:1/-1}
+#ui .garage-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:14px}
+#ui .settings-panel{max-width:880px}
+#ui .draw-panel{grid-template-rows:auto minmax(0,1fr) auto auto}
+#ui .draw-panel>.screen-head{grid-column:1/-1}
+#ui .draw-wrap{height:100%}
