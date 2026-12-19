@@ -75,3 +75,10 @@
 .toast {border-radius:6px;border:1px solid rgba(200,243,106,.35);background:rgba(9,14,12,.94);color:var(--ink);backdrop-filter:blur(8px)}
 .ersbar > span.active {background:var(--cyan);box-shadow:0 0 8px rgba(72,229,245,.5)}
 .ersbar > span.low {background:#e4a34f}
+
+
+/* Fill is painted on the meter itself so layout/display rules cannot collapse it. */
+#hud .ersbar > span,
+#hud .tyrebar > span { display:none !important; }
+#hud .ersbar,
+#hud .tyrebar { padding:0; border:0; min-width:72px; }
