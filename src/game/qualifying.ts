@@ -44,4 +44,59 @@ export function aiQualiRows(trackLength: number, difficulty: Difficulty): QualiR
 export interface PlayerQualiInfo {
   name: string;
   team: string;
-  number: strin¶»§q«^
+  number: string;
+  bestLap: number | null;
+}
+
+/** Qualifying classification: quickest lap first, drivers with no time last. */
+export function qualifyingClassification(
+  player: PlayerQualiInfo,
+  trackLength: number,
+  difficulty: Difficulty,
+): QualiRow[] {
+  const rows: QualiRow[] = [
+    {
+      key: PLAYER_KEY,
+      name: player.name,
+      team: player.team,
+      number: player.number,
+      isPlayer: true,
+      bestLap: player.bestLap,
+    },
+    ...aiQualiRows(trackLength, difficulty),
+  ];
+  return rows.sort((a, b) => {
+    if (a.bestLap == null && b.bestLap == null) {
+      if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    }
+    if (a.bestLap == null) return 1;
+    if (b.bestLap == null) return -1;
+    return a.bestLap - b.bestLap || a.name.localeCompare(b.name);
+  });
+}
+
+/** 1-based grid position the player earns with this qualifying best lap. */
+export function qualifyingGridPosition(
+  playerBestLap: number | null,
+  trackLength: number,
+  difficulty: Difficulty,
+): number {
+  const rows = qualifyingClassification(
+    { name: 'YOU', team: '', number: '', bestLap: playerBestLap },
+    trackLength,
+    difficulty,
+  );
+  return rows.findIndex((r) => r.isPlayer) + 1;
+}
+
+
+/** Stable order for a live, time-based qualifying classification. */
+export function sortQualifyingEntries<T extends { name: string; bestLap: number | null }>(entries: readonly T[]): T[] {
+  return entries.slice().sort((a, b) => {
+    if (a.bestLap == null && b.bestLap == null) return a.name.localeCompare(b.name);
+    if (a.bestLap == null) return 1;
+    if (b.bestLap == null) return -1;
+    return a.bestLap - b.bestLap || a.name.localeCompare(b.name);
+  });
+}

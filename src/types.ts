@@ -44,4 +44,134 @@ export interface TrackDef {
   banking?: number[];
   /** per-track width override (metres); falls back to global settings */
   width?: number;
-  /** pe¶»§q«^
+  /** per-track kerb override; falls back to global settings */
+  kerb?: KerbStyle;
+}
+
+export interface TrackSettings {
+  width: number;
+  kerb: KerbStyle;
+  laps: number;
+  theme: ThemeId;
+  tyre: TyreCompound;
+  /** player starting grid slot, 1 (pole) to 10 (last); ignored in time trial */
+  grid?: number;
+}
+
+export interface LiveryConfig {
+  teamName: string;
+  driverName: string;
+  number: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  pattern: PatternId;
+}
+
+export interface SavedTrack {
+  id: string;
+  name: string;
+  points: Pt[];
+  width: number;
+  kerb: KerbStyle;
+  updated: number;
+  banking?: number[];
+  elevation?: number;
+  elevationProfile?: number[];
+  theme?: ThemeId;
+}
+
+export interface AudioSettings {
+  master: number;
+  engine: number;
+  environment: number;
+  effects: number;
+  muted: boolean;
+}
+
+export const DEFAULT_AUDIO: AudioSettings = {
+  master: 0.8,
+  engine: 0.8,
+  environment: 0.7,
+  effects: 0.8,
+  muted: false,
+};
+
+export interface ControllerSettings {
+  enabled: boolean;
+  /** analog stick deadzone, 0..0.5 */
+  deadzone: number;
+  /** analog steering sensitivity, 0.3..2 */
+  sensitivity: number;
+}
+
+export const DEFAULT_CONTROLLER: ControllerSettings = {
+  enabled: true,
+  deadzone: 0.14,
+  sensitivity: 1,
+};
+
+export type GameMode = 'quick' | 'time' | 'championship' | 'practice' | 'qualifying';
+
+export interface Keybinds {
+  throttle: string;
+  brake: string;
+  left: string;
+  right: string;
+  handbrake: string;
+  ers: string;
+}
+
+export const DEFAULT_KEYBINDS: Keybinds = {
+  throttle: 'KeyW',
+  brake: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  handbrake: 'ShiftLeft',
+  ers: 'Space',
+};
+
+export const DEFAULT_LIVERY: LiveryConfig = {
+  teamName: 'Pixel Racing',
+  driverName: 'YOU',
+  number: '07',
+  primary: '#e63b2e',
+  secondary: '#101018',
+  accent: '#ffd447',
+  pattern: 'stripes',
+};
+
+export const DEFAULT_SETTINGS: TrackSettings = {
+  width: 18,
+  kerb: 'redwhite',
+  laps: 3,
+  theme: 'daylight',
+  tyre: 'medium',
+  grid: 10,
+};
+
+export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  rookie: 'ROOKIE',
+  pro: 'PRO',
+  ace: 'ACE',
+};
+
+export const THEME_LABEL: Record<ThemeId, string> = {
+  daylight: 'DAYLIGHT GP',
+  sunset: 'SUNSET DESERT',
+  night: 'NIGHT STREET',
+  wet: 'WET RAIN',
+};
+
+export const KERB_LABEL: Record<KerbStyle, string> = {
+  redwhite: 'RED / WHITE',
+  bluewhite: 'BLUE / WHITE',
+  yellowblack: 'YELLOW / BLACK',
+};
+
+export const PATTERN_LABEL: Record<PatternId, string> = {
+  stripes: 'CLASSIC STRIPES',
+  swoop: 'SIDEPOD SWOOP',
+  twotone: 'TWO-TONE SPLIT',
+  block: 'RETRO BLOCK',
+};

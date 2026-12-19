@@ -9,7 +9,7 @@ describe('ERS energy timing', () => {
     for (let i = 0; i < 420; i++) charge = advanceERS(charge, { deploy: true, throttle: 1, brake: 0, speed: 50 }, 1 / 60);
     expect(charge).toBeLessThan(0.03);
   });
-  it('recharges about one second faster under braking and lift-off', () => {
+  it('recharges faster under braking and lift-off', () => {
     expect(1 / ERS_BRAKE_HARVEST_RATE).toBeCloseTo(6.67, 1);
     expect(1 / ERS_LIFT_HARVEST_RATE).toBeCloseTo(15.625, 2);
   });

@@ -52,4 +52,428 @@ const TYRE_IDS: TyreCompound[] = ['soft', 'medium', 'hard', 'inter', 'wet'];
 let storageErrorHandler: ((message: string) => void) | null = null;
 let lastErrorAt = 0;
 
-/** Let the app tell the player when a save fail¶»§q«^
+/** Let the app tell the player when a save fails. */
+export function setStorageErrorHandler(fn: ((message: string) => void) | null): void {
+  storageErrorHandler = fn;
+}
+
+function notifyWriteFailure(): void {
+  const now = Date.now();
+  if (now - lastErrorAt < 1500) return;
+  lastErrorAt = now;
+  storageErrorHandler?.('SAVE FAILED Â· STORAGE UNAVAILABLE OR FULL');
+}
+
+function readRaw<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function write(key: string, value: unknown): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    notifyWriteFailure();
+    return false;
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function num(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function oneOf<T extends string>(v: unknown, list: readonly T[], fallback: T): T {
+  return typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : fallback;
+}
+
+function color(v: unknown, fallback: string): string {
+  return typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : fallback;
+}
+
+function clampText(v: unknown, fallback: string, max: number): string {
+  if (typeof v !== 'string') return fallback;
+  const t = v.trim().slice(0, max);
+  return t || fallback;
+}
+
+function validPoints(raw: unknown, min = 3): Array<{ x: number; z: number }> | null {
+  if (!Array.isArray(raw)) return null;
+  const pts: Array<{ x: number; z: number }> = [];
+  for (const p of raw) {
+    if (!isRecord(p)) continue;
+    const x = p.x;
+    const z = p.z;
+    if (
+      typeof x !== 'number' ||
+      typeof z !== 'number' ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(z)
+    ) {
+      continue;
+    }
+    pts.push({ x, z });
+  }
+  return pts.length >= min ? pts : null;
+}
+
+// --------------------------------------------------------------- saved tracks
+export function validateSavedTrack(raw: unknown): SavedTrack | null {
+  if (!isRecord(raw)) return null;
+  const points = validPoints(raw.points, 3);
+  if (!points) return null;
+  const id =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 80)
+      : `custom-${Date.now().toString(36)}`;
+  const out: SavedTrack = {
+    id,
+    name: clampText(raw.name, 'Custom Circuit', 28),
+    points,
+    width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
+    kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
+    updated: num(raw.updated, Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  };
+  if (Array.isArray(raw.banking)) {
+    const banking = raw.banking
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .slice(0, 64)
+      .map((v) => Math.min(12, Math.max(0, v)));
+    if (banking.length) out.banking = banking;
+  }
+  if (typeof raw.elevation === 'number' && Number.isFinite(raw.elevation)) {
+    out.elevation = Math.min(4, Math.max(0, raw.elevation));
+  }
+  if (THEMES.includes(raw.theme as ThemeId)) out.theme = raw.theme as ThemeId;
+  return out;
+}
+
+export function loadSavedTracks(): SavedTrack[] {
+  const raw = readRaw<unknown>(KEYS.tracks, []);
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SavedTrack[] = [];
+  for (const item of raw) {
+    const t = validateSavedTrack(item);
+    if (!t || seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push(t);
+  }
+  return out;
+}
+
+export function saveSavedTracks(tracks: SavedTrack[]): boolean {
+  return write(KEYS.tracks, tracks);
+}
+
+// --------------------------------------------------------------------- livery
+export function loadLivery(): LiveryConfig {
+  const raw = readRaw<unknown>(KEYS.livery, {});
+  if (!isRecord(raw)) return { ...DEFAULT_LIVERY };
+  const numberSource = typeof raw.number === 'string' ? raw.number : String(raw.number ?? '');
+  const digits = numberSource.replace(/[^0-9]/g, '').slice(0, 2);
+  return {
+    teamName: clampText(raw.teamName, DEFAULT_LIVERY.teamName, 22),
+    driverName: clampText(raw.driverName, DEFAULT_LIVERY.driverName, 16).toUpperCase(),
+    number: digits || DEFAULT_LIVERY.number,
+    primary: color(raw.primary, DEFAULT_LIVERY.primary),
+    secondary: color(raw.secondary, DEFAULT_LIVERY.secondary),
+    accent: color(raw.accent, DEFAULT_LIVERY.accent),
+    pattern: oneOf(raw.pattern, PATTERNS, DEFAULT_LIVERY.pattern),
+  };
+}
+
+export function saveLivery(l: LiveryConfig): boolean {
+  return write(KEYS.livery, l);
+}
+
+// ------------------------------------------------------------------- settings
+export function loadSettings(): TrackSettings {
+  const raw = readRaw<unknown>(KEYS.settings, {});
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
+  return {
+    width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
+    kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
+    laps: Math.round(num(raw.laps, DEFAULT_SETTINGS.laps, 1, 10)),
+    theme: oneOf(raw.theme, THEMES, DEFAULT_SETTINGS.theme),
+    tyre: oneOf(raw.tyre, TYRE_IDS, DEFAULT_SETTINGS.tyre),
+    grid: Math.round(num(raw.grid, DEFAULT_SETTINGS.grid ?? 10, 1, 10)),
+  };
+}
+
+export function saveSettings(s: TrackSettings): boolean {
+  return write(KEYS.settings, s);
+}
+
+export function loadDifficulty(): Difficulty {
+  return oneOf(readRaw<unknown>(KEYS.difficulty, 'pro'), DIFFICULTIES, 'pro');
+}
+
+export function saveDifficulty(d: Difficulty): boolean {
+  return write(KEYS.difficulty, d);
+}
+
+export function loadKeybinds(): Keybinds {
+  return sanitizeKeybinds(readRaw<Partial<Keybinds> | null>(KEYS.keys, null));
+}
+
+export function saveKeybinds(k: Keybinds): boolean {
+  return write(KEYS.keys, sanitizeKeybinds(k));
+}
+
+export function loadGraphics(): GraphicsSettings {
+  const raw = readRaw<unknown>(KEYS.graphics, {});
+  if (!isRecord(raw)) return { ...DEFAULT_GRAPHICS };
+  return {
+    res: oneOf(raw.res, RESOLUTIONS, DEFAULT_GRAPHICS.res),
+    crt: typeof raw.crt === 'boolean' ? raw.crt : DEFAULT_GRAPHICS.crt,
+    steer: num(raw.steer, DEFAULT_GRAPHICS.steer, 0.3, 2),
+    steerAssist: oneOf(raw.steerAssist, ['off', 'light', 'high'] as const, DEFAULT_GRAPHICS.steerAssist),
+  };
+}
+
+export function saveGraphics(g: GraphicsSettings): boolean {
+  return write(KEYS.graphics, g);
+}
+
+export function loadRaceRules(): RaceRules {
+  const raw = readRaw<unknown>(KEYS.rules, {});
+  if (!isRecord(raw)) return { ...DEFAULT_RACE_RULES };
+  return {
+    penalties: typeof raw.penalties === 'boolean' ? raw.penalties : DEFAULT_RACE_RULES.penalties,
+    collisions: typeof raw.collisions === 'boolean' ? raw.collisions : DEFAULT_RACE_RULES.collisions,
+  };
+}
+
+export function saveRaceRules(r: RaceRules): boolean {
+  return write(KEYS.rules, r);
+}
+
+// ---------------------------------------------------------------------- audio
+export function loadAudioSettings(): AudioSettings {
+  const raw = readRaw<unknown>(KEYS.audio, null);
+  if (isRecord(raw)) {
+    return {
+      master: num(raw.master, DEFAULT_AUDIO.master, 0, 1),
+      engine: num(raw.engine, DEFAULT_AUDIO.engine, 0, 1),
+      environment: num(raw.environment, DEFAULT_AUDIO.environment, 0, 1),
+      effects: num(raw.effects, DEFAULT_AUDIO.effects, 0, 1),
+      muted: typeof raw.muted === 'boolean' ? raw.muted : DEFAULT_AUDIO.muted,
+    };
+  }
+  // migrate the older single mute flag
+  let muted = DEFAULT_AUDIO.muted;
+  try {
+    muted = localStorage.getItem('apexf1.sound') === 'off';
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULT_AUDIO, muted };
+}
+
+export function saveAudioSettings(a: AudioSettings): boolean {
+  return write(KEYS.audio, a);
+}
+
+export function loadControllerSettings(): ControllerSettings {
+  const raw = readRaw<unknown>(KEYS.controller, {});
+  if (!isRecord(raw)) return { ...DEFAULT_CONTROLLER };
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONTROLLER.enabled,
+    deadzone: num(raw.deadzone, DEFAULT_CONTROLLER.deadzone, 0, 0.5),
+    sensitivity: num(raw.sensitivity, DEFAULT_CONTROLLER.sensitivity, 0.3, 2),
+  };
+}
+
+export function saveControllerSettings(c: ControllerSettings): boolean {
+  return write(KEYS.controller, c);
+}
+
+// -------------------------------------------------------------------- records
+export type BestMap = Record<string, number>;
+
+function validLapMs(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0.5 && v < 3600 * 1000;
+}
+
+export function loadBests(): BestMap {
+  const raw = readRaw<unknown>(KEYS.bests, {});
+  if (!isRecord(raw)) return {};
+  const out: BestMap = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (validLapMs(v)) out[k] = v;
+  }
+  return out;
+}
+
+export function saveBests(bests: BestMap): boolean {
+  return write(KEYS.bests, bests);
+}
+
+export function loadBest(trackId: string): number | null {
+  const bests = loadBests();
+  const v = bests[trackId];
+  return validLapMs(v) ? v : null;
+}
+
+export function saveBest(trackId: string, ms: number): boolean {
+  if (!trackId || !validLapMs(ms)) return false;
+  const bests = loadBests();
+  const prev = bests[trackId];
+  if (prev && prev <= ms) return false;
+  bests[trackId] = ms;
+  return saveBests(bests);
+}
+
+export interface GhostFrame {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export type GhostMap = Record<string, GhostFrame[]>;
+
+function validGhostFrames(raw: unknown): GhostFrame[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: GhostFrame[] = [];
+  for (const f of raw) {
+    if (!isRecord(f)) continue;
+    const { t, x, y, z, yaw } = f;
+    if (
+      typeof t !== 'number' ||
+      typeof x !== 'number' ||
+      typeof y !== 'number' ||
+      typeof z !== 'number' ||
+      typeof yaw !== 'number' ||
+      !Number.isFinite(t) ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z) ||
+      !Number.isFinite(yaw)
+    ) {
+      continue;
+    }
+    out.push({ t, x, y, z, yaw });
+    if (out.length >= 10000) break;
+  }
+  return out.length ? out : null;
+}
+
+export function loadGhosts(): GhostMap {
+  const raw = readRaw<unknown>(KEYS.ghosts, {});
+  if (!isRecord(raw)) return {};
+  const out: GhostMap = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const frames = validGhostFrames(v);
+    if (frames) out[k] = frames;
+  }
+  return out;
+}
+
+export function saveGhosts(ghosts: GhostMap): boolean {
+  return write(KEYS.ghosts, ghosts);
+}
+
+export function saveGhost(trackId: string, frames: GhostFrame[]): boolean {
+  if (!trackId) return false;
+  const ghosts = loadGhosts();
+  ghosts[trackId] = frames;
+  return saveGhosts(ghosts);
+}
+
+export function loadGhost(trackId: string): GhostFrame[] | null {
+  const ghosts = loadGhosts();
+  const g = ghosts[trackId];
+  return Array.isArray(g) && g.length ? g : null;
+}
+
+/**
+ * Old builds stored best laps and ghosts under the circuit display name (and
+ * sometimes its slug). Move those entries onto the stable circuit id when
+ * that id is unambiguous. Records under an id are left alone.
+ */
+export function migrateLegacyRecords(tracks: SavedTrack[]): {
+  bestsMigrated: number;
+  ghostsMigrated: number;
+} {
+  // Built-in names and slugs always win. A custom track can never replace a
+  // built-in alias, even when it uses the same display name.
+  const builtinAliases = new Map<string, string>();
+  for (const p of PRESETS) {
+    builtinAliases.set(p.name.toLowerCase(), p.id);
+    builtinAliases.set(slug(p.name), p.id);
+  }
+  // Collect every alias each custom track claims (name and slug). An alias
+  // claimed by more than one custom track is ambiguous and is not migrated.
+  const customAliases = new Map<string, Set<string>>();
+  for (const t of tracks) {
+    for (const key of new Set([t.name.toLowerCase(), slug(t.name)])) {
+      if (builtinAliases.has(key)) continue;
+      const owners = customAliases.get(key) ?? new Set<string>();
+      owners.add(t.id);
+      customAliases.set(key, owners);
+    }
+  }
+  const byAlias = new Map<string, string>(builtinAliases);
+  for (const [key, owners] of customAliases) {
+    if (owners.size === 1) byAlias.set(key, owners.values().next().value as string);
+  }
+  const resolve = (key: string): string | null => {
+    if (PRESETS.some((p) => p.id === key) || tracks.some((t) => t.id === key)) return null;
+    return byAlias.get(key.toLowerCase()) ?? byAlias.get(slug(key)) ?? null;
+  };
+
+  let bestsMigrated = 0;
+  const bests = loadBests();
+  let bestsChanged = false;
+  for (const [key, value] of Object.entries(bests)) {
+    const target = resolve(key);
+    if (!target) continue;
+    if (!(target in bests) || value < bests[target]) bests[target] = value;
+    delete bests[key];
+    bestsChanged = true;
+    bestsMigrated++;
+  }
+  if (bestsChanged) saveBests(bests);
+
+  let ghostsMigrated = 0;
+  const ghosts = loadGhosts();
+  let ghostsChanged = false;
+  for (const [key, frames] of Object.entries(ghosts)) {
+    const target = resolve(key);
+    if (!target) continue;
+    if (!(target in ghosts)) ghosts[target] = frames;
+    delete ghosts[key];
+    ghostsChanged = true;
+    ghostsMigrated++;
+  }
+  if (ghostsChanged) saveGhosts(ghosts);
+  return { bestsMigrated, ghostsMigrated };
+}
+
+function slug(s: string): string {
+  return s.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+export const STORAGE_KEYS = KEYS;
+
+/** Central validated write used by other persisted systems (e.g. championship). */
+export function writeRaw(key: string, value: unknown): boolean {
+  return write(key, value);
+}
+
+export function readRawJson<T>(key: string, fallback: T): T {
+  return readRaw(key, fallback);
+}
