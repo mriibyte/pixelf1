@@ -376,6 +376,8 @@ export class Hud {
     const tower = this.els['h-tower'];
     if (tower) {
       tower.classList.toggle('hidden', !s.showTiming);
+      const live = tower.querySelector<HTMLElement>('.tower-live');
+      if (live) live.textContent = s.mode === 'qualifying' ? 'LIVE · 0.5 S' : 'LIVE · 2 S';
       if (s.timing !== this.lastTiming) {
         this.lastTiming = s.timing;
         const rows = this.els['h-tower-rows'];
