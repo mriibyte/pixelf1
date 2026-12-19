@@ -299,10 +299,13 @@ export class Hud {
 
     const ers = this.els['h-ers'];
     if (ers) {
-      const charge = Math.max(0, Math.min(1, s.ers));
-      ers.style.width = `${Math.round(charge * 100)}%`;
-      ers.parentElement?.setAttribute('aria-valuenow', String(Math.round(charge * 100)));
-      ers.style.display = 'block';
+      const charge = Number.isFinite(s.ers) ? Math.max(0, Math.min(1, s.ers)) : 0;
+      const percent = Math.round(charge * 100);
+      const bar = ers.parentElement;
+      bar?.setAttribute('aria-valuenow', String(percent));
+      if (bar) bar.style.background = `linear-gradient(90deg, var(--lime) 0%, var(--lime) ${percent}%, #28332d ${percent}%, #28332d 100%)`;
+      ers.style.width = '0%';
+      set('h-boost', `${s.boostActive ? 'DEPLOY' : 'CHARGE'} · ${percent}%`);
       ers.classList.toggle('active', s.boostActive);
       ers.classList.toggle('low', s.ers < 0.2);
     }
@@ -313,11 +316,12 @@ export class Hud {
     }
     const wearEl = this.els['h-tyrewear'];
     if (wearEl) {
-      const tyreLife = Math.max(0, Math.min(1, 1 - s.tyreWear));
-      wearEl.style.width = `${Math.round(tyreLife * 100)}%`;
-      wearEl.parentElement?.setAttribute('aria-valuenow', String(Math.round(tyreLife * 100)));
-      wearEl.style.display = 'block';
-      wearEl.style.background = s.tyre.color;
+      const tyreLife = Number.isFinite(s.tyreWear) ? Math.max(0, Math.min(1, 1 - s.tyreWear)) : 1;
+      const percent = Math.round(tyreLife * 100);
+      const bar = wearEl.parentElement;
+      bar?.setAttribute('aria-valuenow', String(percent));
+      if (bar) bar.style.background = `linear-gradient(90deg, ${s.tyre.color} 0%, ${s.tyre.color} ${percent}%, #28332d ${percent}%, #28332d 100%)`;
+      wearEl.style.width = '0%';
       wearEl.classList.toggle('worn', s.tyreWear > 0.72);
     }
     set(
