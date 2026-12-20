@@ -27,7 +27,9 @@ export function createStarterShape(
       x = c * r;
       z = s * r;
     } else if (kind === 'technical') {
-      const r = 1 + 0.085 * Math.cos(4 * t + 0.3) + 0.04 * Math.sin(7 * t);
+      // A tighter rhythm than the flowing layout, but deliberately leave a
+      // broad-radius section for the pit/main straight.
+      const r = 1 + 0.042 * Math.cos(4 * t + 0.3) + 0.014 * Math.sin(7 * t);
       x = c * r;
       z = s * r;
     } else if (kind === 'street') {
