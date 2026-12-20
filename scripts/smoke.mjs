@@ -337,9 +337,38 @@ async function main() {
   await exists('#draw-smooth');
   await exists('#draw-width');
   await exists('#draw-length');
+  for (const selector of [
+    '[data-draw-mode="freehand"]', '[data-draw-mode="points"]',
+    '[data-draw-edit="undo"]', '[data-draw-edit="redo"]', '[data-draw-edit="reverse"]',
+    '[data-draw-zoom="in"]', '[data-draw-zoom="out"]', '[data-draw-zoom="reset"]',
+    '[data-draw-template="grand-prix"]', '[data-draw-template="flowing"]',
+    '[data-draw-template="technical"]', '[data-draw-template="street"]',
+    '[data-draw-template="oval"]', '[data-draw-template="kart"]',
+  ]) await exists(selector);
+  await click('[data-draw-template="flowing"]');
+  assert(await js(`return document.querySelector('#draw-canvas').dataset.loopClosed === 'true'`), 'Flowing starter generates a closed circuit preview');
+  await click('[data-draw-zoom="in"]');
+  assert((await text('#draw-zoom-value')) === '120%', 'canvas zooms in');
+  await click('[data-draw-zoom="out"]');
+  assert((await text('#draw-zoom-value')) === '100%', 'canvas zooms out to 100%');
+  await click('[data-draw-zoom="in"]');
+  await click('[data-draw-zoom="reset"]');
+  assert((await text('#draw-zoom-value')) === '100%', 'fit resets canvas zoom');
+  await click('[data-draw-edit="undo"]');
+  assert(await js(`return document.querySelector('#draw-canvas').dataset.loopClosed === 'false'`), 'undo restores the empty pre-preset sketch');
+  await click('[data-draw-edit="redo"]');
+  assert(await js(`return document.querySelector('#draw-canvas').dataset.loopClosed === 'true'`), 'redo restores the starter circuit');
+  await click('[data-draw-edit="reverse"]');
+  assert(await js(`return document.querySelector('#draw-canvas').dataset.loopClosed === 'true'`), 'reverse keeps a valid closed circuit');
+  await click('[data-draw-zoom="reset"]');
   assert((await driver.findElements(By.css('#draw-len'))).length === 0, 'old fixed length control is removed');
   await setRange('#draw-smooth', 72);
   await setRange('#draw-width', 18);
+  await setRange('#env-start-offset', 8);
+  await setRange('#env-pit-entry', 85);
+  await setRange('#env-elevation', 125);
+  await setRange('#env-runoff', 10);
+  await js(`const barrier = document.querySelector('#env-barrier'); barrier.value = 'concrete'; barrier.dispatchEvent(new Event('input', { bubbles: true })); barrier.dispatchEvent(new Event('change', { bubbles: true }));`);
   await js(`
     const c = document.querySelector('#draw-canvas');
     const r = c.getBoundingClientRect();
@@ -372,6 +401,13 @@ async function main() {
     async () => (await driver.findElements(By.css('[data-act="save"]'))).length && await js(`return !document.querySelector('[data-act="save"]').classList.contains('hidden')`),
     'save circuit button',
   );
+  await click('#env-place-object');
+  await js(`
+    const c = document.querySelector('#draw-canvas');
+    const r = c.getBoundingClientRect();
+    c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + r.width * 0.78, clientY: r.top + r.height * 0.5, pointerId: 7, isPrimary: true, button: 0 }));
+  `);
+  await click('#env-place-object');
   await js(
     `const n = document.querySelector('#draw-name'); n.value = 'SMOKE CIRCUIT'; n.dispatchEvent(new Event('input', { bubbles: true }));`,
   );
@@ -383,6 +419,12 @@ async function main() {
   const smokeTrack = savedTracks.find((track) => track.name === 'SMOKE CIRCUIT');
   assert(!!smokeTrack, 'custom track is written to localStorage');
   assert(smokeTrack.width === 18, `chosen track width is stored (got ${smokeTrack.width})`);
+  assert(smokeTrack.environment?.startOffset === 0.08, `start line offset is stored (got ${smokeTrack.environment?.startOffset})`);
+  assert(smokeTrack.environment?.pitEntryPosition === 0.85, `pit entry setting is stored (got ${smokeTrack.environment?.pitEntryPosition})`);
+  assert(smokeTrack.environment?.elevationScale === 1.25, `elevation scale is stored (got ${smokeTrack.environment?.elevationScale})`);
+  assert(smokeTrack.environment?.runoffWidth === 10, `runoff width is stored (got ${smokeTrack.environment?.runoffWidth})`);
+  assert(smokeTrack.environment?.barrierStyle === 'concrete', `barrier style is stored (got ${smokeTrack.environment?.barrierStyle})`);
+  assert((smokeTrack.environment?.objects?.length ?? 0) === 1, 'hand-placed scenery is saved with the circuit');
   const savedLength = smokeTrack.points.reduce((total, point, index, points) => {
     const next = points[(index + 1) % points.length];
     return total + Math.hypot(next.x - point.x, next.z - point.z);
