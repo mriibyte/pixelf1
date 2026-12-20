@@ -82,3 +82,8 @@
 #hud .tyrebar > span { display:none !important; }
 #hud .ersbar,
 #hud .tyrebar { padding:0; border:0; min-width:72px; }
+
+
+.hud-weather { min-width:176px; border-top:2px solid var(--cyan)!important; display:grid; gap:3px; }
+.hud-weather .weather-state { font-weight:950; font-size:15px; letter-spacing:.035em; color:var(--cyan); }
+.hud-weather .sub { max-width:230px; font-size:7px; color:#aebcaf; line-height:1.35; }
