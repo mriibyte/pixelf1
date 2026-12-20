@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TrackDef, TrackSettings } from '../types';
+import type { TrackDef, TrackSettings, SceneryKind } from '../types';
 import {
   BARRIER_WALL_GAP,
   TERRAIN_BASE_Y,
@@ -26,6 +26,7 @@ import {
 } from './pit';
 import type { ThemeConfig } from '../core/environment';
 import { isWithinPitLaneExclusionZone, type PointXZ } from './scenery';
+import { sceneryProfileFor } from './environmentProfiles';
 import {
   asphaltTexture,
   barrierTexture,
@@ -318,13 +319,28 @@ export function buildCircuit(
   theme: ThemeConfig,
 ): BuiltCircuit {
   const group = new THREE.Group();
+  const env = def.environment ?? {};
+  const urban = def.id === 'builtin-singapore' || def.id === 'builtin-monaco';
+  const startOffset = Math.max(0, Math.min(0.98, env.startOffset ?? 0));
+  const rotate = <T>(values: T[], amount: number): T[] => {
+    if (!values.length || amount <= 0) return values.slice();
+    const n = amount % values.length;
+    return values.slice(n).concat(values.slice(0, n));
+  };
+  const pointShift = Math.floor(startOffset * def.points.length);
+  const elevationScale = Math.max(0.35, Math.min(2.5, env.elevationScale ?? 1));
+  const points = rotate(def.points, pointShift);
+  const elevationProfile = def.elevationProfile
+    ? rotate(def.elevationProfile, pointShift).map((v) => v * elevationScale)
+    : undefined;
+  const banking = def.banking ? rotate(def.banking, pointShift) : undefined;
   const path = new TrackPath(
-    def.points,
+    points,
     settings.width / 2,
-    def.elevation,
+    def.elevation * elevationScale,
     2,
-    def.banking,
-    def.elevationProfile,
+    banking,
+    elevationProfile,
   );
   const hw = path.halfWidth;
   const N = path.count;
@@ -352,6 +368,86 @@ export function buildCircuit(
   const track = <T extends { dispose(): void }>(x: T): T => {
     disposables.push(x);
     return x;
+  };
+
+  const sceneryMats = {
+    concrete: track(new THREE.MeshPhongMaterial({ color: 0x89929b, flatShading: true })),
+    building: track(new THREE.MeshPhongMaterial({ color: 0x8999a8, flatShading: true })),
+    hotel: track(new THREE.MeshPhongMaterial({ color: 0xd2c6b0, flatShading: true })),
+    window: track(new THREE.MeshPhongMaterial({ color: 0x244058, emissive: theme.id === 'night' ? 0x182b42 : 0x07101a, flatShading: true })),
+    steel: track(new THREE.MeshPhongMaterial({ color: 0x535d69, flatShading: true })),
+    foliage: track(new THREE.MeshPhongMaterial({ color: theme.ground === 'sand' ? 0x9c8153 : 0x416b4d, flatShading: true })),
+    trunk: track(new THREE.MeshPhongMaterial({ color: 0x604632, flatShading: true })),
+    board: track(new THREE.MeshPhongMaterial({ color: 0xcbd0d8, flatShading: true })),
+    water: track(new THREE.MeshPhongMaterial({ color: 0x1d627e, emissive: 0x0a2938, shininess: 90, specular: 0x9fc4e8, side: THREE.DoubleSide })),
+    roof: track(new THREE.MeshPhongMaterial({ color: 0x333c4a, flatShading: true })),
+  };
+  const addBox = (parent: THREE.Group, w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number): void => {
+    const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), material);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  };
+  const buildEnvironmentProp = (kind: SceneryKind, scale: number, tunnelWidth: number): THREE.Group => {
+    const prop = new THREE.Group();
+    const q = Math.max(0.45, Math.min(4.5, scale));
+    if (kind === 'grandstand') {
+      const mats: StandMats = { step: sceneryMats.concrete, roof: sceneryMats.roof, crowd: sceneryMats.board };
+      prop.add(buildGrandstand(35 * q, 4, mats));
+    } else if (kind === 'building' || kind === 'hotel') {
+      const width = (kind === 'hotel' ? 18 : 15) * q;
+      const height = (kind === 'hotel' ? 17 : 24) * q;
+      const depth = (kind === 'hotel' ? 15 : 12) * q;
+      addBox(prop, width, height, depth, kind === 'hotel' ? sceneryMats.hotel : sceneryMats.building, 0, height / 2, 0);
+      const floors = Math.max(3, Math.floor(height / (2.8 * q)));
+      const cols = Math.max(3, Math.floor(width / (2.4 * q)));
+      for (let floor = 0; floor < floors; floor++) {
+        for (let col = 0; col < cols; col++) {
+          const wx = -width / 2 + (col + 0.5) * width / cols;
+          const wy = 1.3 * q + floor * (height - 2.6 * q) / Math.max(1, floors - 1);
+          addBox(prop, width / cols * 0.58, 0.75 * q, 0.12 * q, sceneryMats.window, wx, wy, depth / 2 + 0.07 * q);
+        }
+      }
+      if (kind === 'hotel') {
+        addBox(prop, width * 0.4, 0.55 * q, depth * 0.65, sceneryMats.water, 0, height + 0.28 * q, 0);
+        addBox(prop, width + 0.6 * q, 0.35 * q, depth + 0.6 * q, sceneryMats.roof, 0, height + 0.08 * q, 0);
+      }
+    } else if (kind === 'tree') {
+      const h = 7.2 * q;
+      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32 * q, 0.48 * q, h * 0.46, 6)), sceneryMats.trunk);
+      trunk.position.y = h * 0.23;
+      prop.add(trunk);
+      const crown1 = new THREE.Mesh(track(new THREE.ConeGeometry(2.5 * q, h * 0.58, 7)), sceneryMats.foliage);
+      crown1.position.y = h * 0.62;
+      prop.add(crown1);
+      const crown2 = new THREE.Mesh(track(new THREE.ConeGeometry(1.8 * q, h * 0.46, 7)), sceneryMats.foliage);
+      crown2.position.y = h * 0.87;
+      prop.add(crown2);
+    } else if (kind === 'billboard') {
+      addBox(prop, 0.45 * q, 4.8 * q, 0.45 * q, sceneryMats.steel, -4.6 * q, 2.4 * q, 0);
+      addBox(prop, 0.45 * q, 4.8 * q, 0.45 * q, sceneryMats.steel, 4.6 * q, 2.4 * q, 0);
+      addBox(prop, 10 * q, 3.1 * q, 0.38 * q, sceneryMats.board, 0, 5.4 * q, 0);
+      addBox(prop, 10 * q, 0.24 * q, 0.42 * q, sceneryMats.roof, 0, 7.05 * q, 0);
+    } else if (kind === 'tunnel') {
+      const width = tunnelWidth + 7 * q;
+      const height = 8.8 * q;
+      const depth = 34 * q;
+      addBox(prop, width, 1.7 * q, depth, sceneryMats.concrete, 0, height, 0);
+      addBox(prop, 2.2 * q, height, depth, sceneryMats.concrete, -width / 2 + 1.1 * q, height / 2, 0);
+      addBox(prop, 2.2 * q, height, depth, sceneryMats.concrete, width / 2 - 1.1 * q, height / 2, 0);
+      addBox(prop, width - 2.2 * q, 0.35 * q, 1.4 * q, sceneryMats.roof, 0, height - 0.95 * q, depth / 2);
+    } else if (kind === 'water') {
+      const water = new THREE.Mesh(track(new THREE.PlaneGeometry(130 * q, 185 * q)), sceneryMats.water);
+      water.rotation.x = -Math.PI / 2;
+      water.position.y = 0.18;
+      prop.add(water);
+    }
+    return prop;
+  };
+  const addScenery = (kind: SceneryKind, x: number, z: number, y: number, scale: number, rotation: number, tunnelWidth = hw * 2): void => {
+    const prop = buildEnvironmentProp(kind, scale, tunnelWidth);
+    prop.position.set(x, y, z);
+    prop.rotation.y = rotation;
+    group.add(prop);
   };
 
   // ---- ground / terrain -------------------------------------------------
@@ -428,6 +524,7 @@ export function buildCircuit(
       specular: theme.wet ? 0x9fc4e8 : 0x2a2a30,
     }),
   );
+  asphaltMat.name = 'road-asphalt';
   const asphalt = new THREE.Mesh(
     buildStrip(path.samples, {
       aOff: -hw,
@@ -517,6 +614,7 @@ export function buildCircuit(
       shininess: theme.wet ? 90 : 30,
     }),
   );
+  kerbMat.name = 'road-kerb';
   const gravelTex = track(concreteTexture());
   const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xc8b795, flatShading: true, side: THREE.DoubleSide }));
 
@@ -586,7 +684,7 @@ export function buildCircuit(
   // rejoins just after the start/finish line.
   // A full-length pit lane: a genuine service road alongside the circuit,
   // wide enough to drive through and long enough for ten spaced boxes.
-  const pitFrom = N - 78;
+  const pitFrom = env.pitEntryPosition == null ? N - 78 : path.wrap(Math.round(Math.max(0.72, Math.min(0.96, env.pitEntryPosition)) * N));
   const pitTo = 24;
   const pitSpan = N - pitFrom + pitTo;
   let pitClear = Infinity;
@@ -630,7 +728,19 @@ export function buildCircuit(
       margin,
     );
   const barrierTex = track(barrierTexture());
-  const barrierMat = track(new THREE.MeshPhongMaterial({ map: barrierTex, flatShading: true, side: THREE.DoubleSide }));
+  const barrierStyle = env.barrierStyle ?? settings.barrierStyle ?? 'armco';
+  const barrierTint = barrierStyle === 'concrete' ? 0xa4a7a9
+    : barrierStyle === 'tecpro' ? 0xe5a24d
+    : barrierStyle === 'street' ? 0x555d64
+    : 0x8fa4aa;
+  const barrierMat = track(new THREE.MeshPhongMaterial({
+    map: barrierStyle === 'concrete' ? undefined : barrierTex,
+    color: barrierTint,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    shininess: barrierStyle === 'tecpro' ? 28 : 12,
+  }));
+  const runoffWidth = Math.max(2, Math.min(22, env.runoffWidth ?? settings.runoffWidth ?? 6));
   // along the pit lane the right barrier is pushed out to make room for it
   const outerBarrier = (sign: 1 | -1, i: number): number => {
     const idx = path.wrap(i);
@@ -643,7 +753,7 @@ export function buildCircuit(
     const sideLimit = sideClearanceLimit(
       path, clearance[idx], idx, sign, BARRIER_WALL_GAP,
     );
-    return normalBarrierOffset(clearance[idx], hw, hw + 9.2, sideLimit);
+    return normalBarrierOffset(clearance[idx], hw, hw + runoffWidth, sideLimit);
   };
   const barrierPlan = (
     sign: 1 | -1,
@@ -651,10 +761,20 @@ export function buildCircuit(
   ): StripPlan => ({
     aOff: (i: number) => sign * outerBarrier(sign, i),
     bOff: (i: number) => sign * outerBarrier(sign, i),
-    // on a flyover the barrier is a guardrail along the deck, not a wall
-    // running all the way down to the ground
-    aY: (c) => Math.max(GROUND_Y + 0.05, c.y - 1.45),
-    bY: (c) => c.y + 1.15,
+    // Barrier families have distinct profiles as well as materials.
+    aY: (c) => barrierStyle === 'street'
+      ? Math.max(GROUND_Y + 0.05, c.y - 1.25)
+      : barrierStyle === 'concrete'
+        ? Math.max(GROUND_Y + 0.05, c.y - 1.05)
+        : barrierStyle === 'tecpro'
+          ? Math.max(GROUND_Y + 0.05, c.y - 0.35)
+          : c.y + 0.08,
+    bY: (c) => c.y + (
+      barrierStyle === 'street' ? 3.15
+        : barrierStyle === 'concrete' ? 1.35
+          : barrierStyle === 'tecpro' ? 0.95
+            : 0.9
+    ),
     along: 'u',
     alongScale: 1 / 9,
     acrossMin: 0,
@@ -1047,7 +1167,7 @@ export function buildCircuit(
       new THREE.MeshPhongMaterial({ map: track(crowdTexture()), flatShading: true, side: THREE.DoubleSide }),
     ),
   };
-  const standSpots = [
+  const standSpots = urban ? [0.04, 0.28, 0.67, 0.91] : [
     0.02, 0.07, 0.12, 0.17, 0.225, 0.28, 0.335, 0.39, 0.445, 0.5, 0.555,
     0.61, 0.665, 0.72, 0.775, 0.83, 0.885, 0.94, 0.975,
   ];
@@ -1638,7 +1758,7 @@ export function buildCircuit(
     const bulbMat = track(new THREE.MeshBasicMaterial({ color: 0xffe6a8 }));
     const poleGeo = track(new THREE.CylinderGeometry(0.16, 0.22, 8.5, 5));
     const bulbGeo = track(new THREE.SphereGeometry(0.42, 6, 4));
-    for (let k = 0; k < 32; k++) {
+    for (let k = 0; k < (urban ? 6 : 32); k++) {
       const idx = Math.floor((k / 32) * N);
       if (inPitWindow(pitLane, idx, N)) continue;
       if (clearance[path.wrap(idx)] - hw < 12.5) continue;
@@ -1665,6 +1785,33 @@ export function buildCircuit(
       pl.position.set(s.pos.x, s.pos.y + 7, s.pos.z);
       group.add(pl);
     }
+  }
+
+  // Circuit-specific landmarks and any hand-placed Track Studio objects.
+  for (const anchor of sceneryProfileFor(def.id)) {
+    const idx = path.wrap(Math.round(anchor.at * N));
+    const sample = path.sample(idx);
+    const yaw = Math.atan2(sample.tangent.x, sample.tangent.z) + (anchor.rotation ?? 0);
+    const offset = anchor.kind === 'tunnel' ? 0
+      : anchor.kind === 'water' ? hw + 105 * anchor.scale
+      : (urban ? hw + 27 : hw + 42) * anchor.scale;
+    const x = sample.pos.x + sample.right.x * anchor.side * offset;
+    const z = sample.pos.z + sample.right.z * anchor.side * offset;
+    const y = anchor.kind === 'water' ? GROUND_Y + 0.22 : path.terrainY(x, z);
+    addScenery(anchor.kind, x, z, y, anchor.scale, yaw, hw * 2);
+  }
+  for (const placement of env.objects ?? []) {
+    if (!Number.isFinite(placement.x) || !Number.isFinite(placement.z)) continue;
+    const y = placement.kind === 'water' ? GROUND_Y + 0.22 : path.terrainY(placement.x, placement.z);
+    addScenery(
+      placement.kind,
+      placement.x,
+      placement.z,
+      y,
+      Math.max(0.4, Math.min(5, placement.scale || 1)),
+      placement.rotation || 0,
+      hw * 2,
+    );
   }
 
   return {
