@@ -603,7 +603,8 @@ async function main() {
     await exists('.track-grid');
     await click('[data-pick]');
     await exists('.setup-panel');
-    await setRange('[data-range="laps"]', 1);
+    await exists('.qualifying-session-length');
+    await textIncludes('.qualifying-session-length', '5 MINUTES');
     await click('[data-act="start"]');
     await exists('.briefing-panel');
     await click('[data-act="go"]');
