@@ -1307,19 +1307,6 @@ export class UI {
         event.preventDefault();
         return;
       }
-      if (drawMode === 'points') {
-        const point = readCanvasPoint(event);
-        const last = pts[pts.length - 1];
-        if (last && Math.hypot(last.x - point.x, last.z - point.z) < 14) {
-          hint.textContent = 'POINT TOO CLOSE TO THE LAST ONE · SPACE THE CORNERS OUT';
-          return;
-        }
-        pushHistory();
-        pts.push(point);
-        refreshFromPoints('POINT ADDED · KEEP PLACING CORNERS, THEN BUILD THE CIRCUIT');
-        event.preventDefault();
-        return;
-      }
       if (!drawing && activePath && cornerMarkerPoints.length) {
         const rect = canvas.getBoundingClientRect();
         const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
@@ -1342,6 +1329,19 @@ export class UI {
           event.preventDefault();
           return;
         }
+      }
+      if (drawMode === 'points') {
+        const point = readCanvasPoint(event);
+        const last = pts[pts.length - 1];
+        if (last && Math.hypot(last.x - point.x, last.z - point.z) < 14) {
+          hint.textContent = 'POINT TOO CLOSE TO THE LAST ONE · SPACE THE CORNERS OUT';
+          return;
+        }
+        pushHistory();
+        pts.push(point);
+        refreshFromPoints('POINT ADDED · KEEP PLACING CORNERS, THEN BUILD THE CIRCUIT');
+        event.preventDefault();
+        return;
       }
       pushHistory();
       drawing = true;
