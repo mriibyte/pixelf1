@@ -166,10 +166,12 @@ class App {
         telemetry: () => ReturnType<Race['getAutopilotTelemetry']> | null;
         guidance: typeof autopilotGuidance;
         setControls: (controls: { steer: number; throttle: number; brake: number } | null) => void;
+        setQualifyingDuration: (seconds: number) => void;
       } }).__apexTest = {
         telemetry: () => this.race?.getAutopilotTelemetry() ?? null,
         guidance: autopilotGuidance,
         setControls: (controls) => this.race?.setAutopilotControls(controls),
+        setQualifyingDuration: (seconds) => this.race?.setTestQualifyingDuration(seconds),
       };
     }
     this.showHome();
