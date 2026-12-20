@@ -2,6 +2,7 @@ import type { TrackPath } from '../track/path';
 import { formatTime } from '../core/format';
 import { keyLabel } from '../core/keybinds';
 import type { GameMode, Keybinds } from '../types';
+import type { WeatherSnapshot } from '../game/weather';
 import { Minimap, type MiniCar } from './minimap';
 import { COMPOUND_ORDER, TYRES, type TyreCompound, type TyreSpec } from '../car/tyres';
 
@@ -32,6 +33,7 @@ function escapeHtml(s: string): string {
 
 export interface HudState {
   mode: GameMode;
+  weather: WeatherSnapshot;
   sessionTimeRemaining: number;
   position: number;
   total: number;
@@ -141,6 +143,11 @@ export class Hud {
           <span class="trackname" id="h-track">CIRCUIT</span>
           <span class="sub" id="h-extra"></span>
         </div>
+        <div class="panel hud-weather">
+          <span class="lbl">WEATHER RADAR</span>
+          <span class="weather-state" id="h-weather-state">DRY</span>
+          <span class="sub" id="h-weather-forecast">NO RAIN FORECAST</span>
+        </div>
       </div>
       <div class="hud-mid">
         <div class="warning hidden" id="h-warning">WRONG WAY</div>
@@ -202,7 +209,7 @@ export class Hud {
 
     const ids = [
       'h-pos', 'h-total', 'h-lap', 'h-time', 'h-best', 'h-sectors', 'h-mode', 'h-track',
-      'h-extra', 'h-warning', 'h-limits', 'h-flag', 'h-race-msg', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
+      'h-extra', 'h-weather-state', 'h-weather-forecast', 'h-warning', 'h-limits', 'h-flag', 'h-race-msg', 'h-countdown', 'h-gear', 'h-speed', 'h-ers', 'h-boost',
       'h-tyre', 'h-tyrewear', 'h-tyrenext', 'h-pit', 'h-toast', 'h-help',
       'h-pitbox', 'h-pit-box', 'h-pit-dist', 'h-pit-tyres', 'h-pit-hint',
       'h-tower', 'h-tower-rows',
@@ -293,6 +300,20 @@ export class Hud {
     set('h-time', s.mode === 'qualifying' ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : formatTime(s.lapTime));
     set('h-mode', s.mode === 'qualifying' ? 'QUALIFYING · 5 MIN' : s.mode.toUpperCase());
     if (s.mode === 'qualifying') set('h-extra', s.lap === 0 ? 'OUT LAP · LINE STARTS FLYING LAP' : 'TIMED SESSION · BEST LAP SETS THE GRID');
+    const weather = s.weather;
+    const weatherState = weather.condition === 'rain' ? 'RAINING'
+      : weather.condition === 'drizzle' ? 'DRIZZLE'
+      : weather.condition === 'clearing' ? 'TRACK DRYING'
+      : 'DRY';
+    set('h-weather-state', weatherState);
+    const weatherForecast = weather.rainIntensity > 0.02
+      ? 'INTENSITY ' + Math.round(weather.rainIntensity * 100) + '% · TRACK ' + Math.round(weather.wetness * 100) + '% WET'
+      : weather.etaSeconds != null
+        ? 'RAIN ' + weather.rainChance + '% · ETA ' + Math.floor(weather.etaSeconds / 60) + ':' + String(weather.etaSeconds % 60).padStart(2, '0')
+        : weather.rainChance > 0
+          ? 'NO RAIN IMMINENT · ' + weather.rainChance + '% CHANCE'
+          : 'NO RAIN FORECAST';
+    set('h-weather-forecast', weatherForecast);
     set('h-best', formatTime(s.bestLap));
     set('h-speed', String(Math.round(s.speed)));
     set('h-gear', s.speed < 1 ? 'N' : String(s.gear));
