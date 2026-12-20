@@ -159,7 +159,22 @@ async function shot(name) {
 }
 
 async function press(key) {
-  await driver.actions().sendKeys(key).perform();
+  const value = String(key);
+  const special = value === Key.ESCAPE ? { key: 'Escape', code: 'Escape' } : null;
+  const character = value.length === 1 ? value : '';
+  const mapped = special ?? (/^[0-9]$/.test(character)
+    ? { key: character, code: 'Digit' + character }
+    : /^[a-z]$/i.test(character)
+      ? { key: character.toLowerCase(), code: 'Key' + character.toUpperCase() }
+      : null);
+  if (!mapped) {
+    await driver.actions().sendKeys(key).perform();
+  } else {
+    await driver.executeScript((keyName, codeName) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+    }, mapped.key, mapped.code);
+  }
   await sleep(250);
 }
 
