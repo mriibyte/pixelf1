@@ -656,7 +656,8 @@ async function main() {
     await textIncludes('#h-mode', 'QUICK RACE');
     const racePos = await text('#h-pos');
     assert(racePos === `P${qPos}`, `race grid follows qualifying (quali P${qPos}, race ${racePos})`);
-    await textIncludes('#h-lap', '/1');
+    const raceLapLabel = await text('#h-lap');
+    assert(/^1\/\d+$/.test(raceLapLabel), `race HUD starts at lap 1 with a valid total (${raceLapLabel})`);
     await shot('17-grid-race');
     ok(`START RACE uses the qualifying grid (player starts ${racePos})`);
     await press(Key.ESCAPE);
