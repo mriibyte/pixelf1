@@ -1205,6 +1205,70 @@ export class UI {
       previewLength();
     };
 
+    const readCanvasPoint = (event: PointerEvent): { x: number; z: number } => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(12, Math.min(canvas.width - 12, ((event.clientX - rect.left) / rect.width) * canvas.width)),
+        z: Math.max(12, Math.min(canvas.height - 12, ((event.clientY - rect.top) / rect.height) * canvas.height)),
+      };
+    };
+
+    const refreshFromPoints = (message: string): void => {
+      drawing = false;
+      selectingCorner = false;
+      invalidate();
+      errEl.classList.add('hidden');
+      if (pts.length >= 8) {
+        previewLength(true);
+        layoutEl.classList.remove('hidden');
+      } else {
+        previewPts = [];
+        autoLengthM = 0;
+        lenVal.textContent = '— KM';
+        lenNote.textContent = 'ADD A FEW MORE POINTS TO PREVIEW THE LAP';
+        paint();
+      }
+      hint.textContent = message;
+      updateHistoryButtons();
+    };
+
+    const generateStarterShape = (kind: string): Array<{ x: number; z: number }> => {
+      const count = 220;
+      const cx = canvas.width * 0.5;
+      const cz = canvas.height * 0.5;
+      const rx = kind === 'kart' ? 220 : kind === 'oval' ? 300 : 278;
+      const rz = kind === 'kart' ? 142 : kind === 'oval' ? 142 : 176;
+      return Array.from({ length: count }, (_, index) => {
+        const t = (index / count) * Math.PI * 2;
+        const c = Math.cos(t);
+        const sn = Math.sin(t);
+        let x = c;
+        let z = sn;
+        if (kind === 'grand-prix') {
+          x = c + 0.13 * Math.cos(2 * t) - 0.045 * Math.sin(5 * t);
+          z = sn + 0.12 * Math.sin(2 * t + 0.3) + 0.045 * Math.cos(4 * t);
+        } else if (kind === 'flowing') {
+          const r = 1 + 0.105 * Math.sin(2 * t + 0.4) + 0.045 * Math.cos(5 * t - 0.2);
+          x = c * r; z = sn * r;
+        } else if (kind === 'technical') {
+          const r = 1 + 0.085 * Math.cos(4 * t + 0.3) + 0.04 * Math.sin(7 * t);
+          x = c * r; z = sn * r;
+        } else if (kind === 'street') {
+          x = c + 0.13 * Math.cos(2 * t) + 0.035 * Math.sin(5 * t);
+          z = 0.92 * sn + 0.09 * Math.sin(3 * t);
+        } else if (kind === 'oval') {
+          x = c; z = sn;
+        } else if (kind === 'kart') {
+          const r = 1 + 0.065 * Math.sin(4 * t + 0.4);
+          x = c * r; z = sn * r;
+        }
+        return {
+          x: Math.max(34, Math.min(canvas.width - 34, cx + x * rx)),
+          z: Math.max(34, Math.min(canvas.height - 34, cz + z * rz)),
+        };
+      });
+    };
+
     canvas.addEventListener('pointerdown', (event) => {
       if (placingObject && built) {
         const rect = canvas.getBoundingClientRect();
@@ -1239,10 +1303,20 @@ export class UI {
         });
         applyEnvironmentSettings(built);
         updateEnvironmentLabels();
-        g.fillStyle = '#c8f36a';
-        g.beginPath();
-        g.arc(canvasX, canvasZ, 6, 0, Math.PI * 2);
-        g.fill();
+        paint();
+        event.preventDefault();
+        return;
+      }
+      if (drawMode === 'points') {
+        const point = readCanvasPoint(event);
+        const last = pts[pts.length - 1];
+        if (last && Math.hypot(last.x - point.x, last.z - point.z) < 14) {
+          hint.textContent = 'POINT TOO CLOSE TO THE LAST ONE · SPACE THE CORNERS OUT';
+          return;
+        }
+        pushHistory();
+        pts.push(point);
+        refreshFromPoints('POINT ADDED · KEEP PLACING CORNERS, THEN BUILD THE CIRCUIT');
         event.preventDefault();
         return;
       }
@@ -1269,6 +1343,7 @@ export class UI {
           return;
         }
       }
+      pushHistory();
       drawing = true;
       canvas.dataset.loopClosed = 'false';
       pts = [];
@@ -1326,7 +1401,47 @@ export class UI {
       refreshGeometry(true);
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-draw-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        drawMode = button.dataset.drawMode === 'points' ? 'points' : 'freehand';
+        this.root.querySelectorAll('[data-draw-mode]').forEach((item) => item.classList.toggle('active', item === button));
+        hint.textContent = drawMode === 'points'
+          ? 'PLACE POINTS MODE · CLICK EACH CORNER IN ORDER. THE LOOP CLOSES WHEN YOU BUILD.'
+          : 'FREEHAND MODE · DRAW ONE CONTINUOUS CLOSED LOOP.';
+      });
+    });
+
+    undoButton.addEventListener('click', () => {
+      if (!undoStack.length) return;
+      redoStack.push(copyPoints(pts));
+      pts = undoStack.pop()!;
+      refreshFromPoints('UNDO · YOUR PREVIOUS TRACK SHAPE HAS BEEN RESTORED.');
+    });
+    redoButton.addEventListener('click', () => {
+      if (!redoStack.length) return;
+      undoStack.push(copyPoints(pts));
+      pts = redoStack.pop()!;
+      refreshFromPoints('REDO · YOUR TRACK SHAPE HAS BEEN RESTORED.');
+    });
+    reverseButton.addEventListener('click', () => {
+      if (pts.length < 3) return;
+      pushHistory();
+      pts.reverse();
+      refreshFromPoints('DIRECTION REVERSED · THE START / FINISH AND LAP DIRECTION HAVE CHANGED.');
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-draw-template]').forEach((button) => {
+      button.addEventListener('click', () => {
+        pushHistory();
+        const kind = button.dataset.drawTemplate ?? 'flowing';
+        pts = generateStarterShape(kind);
+        drawMode = 'freehand';
+        this.root.querySelectorAll('[data-draw-mode]').forEach((item) => item.classList.toggle('active', item.getAttribute('data-draw-mode') === drawMode));
+        refreshFromPoints(kind.toUpperCase().replace('-', ' ') + ' STARTER LOADED · EDIT THE SHAPE OR BUILD IT.');
+      });
+    });
+
     this.root.querySelector<HTMLElement>('[data-act="clear"]')?.addEventListener('click', () => {
+      pushHistory();
       pts = [];
       previewPts = [];
       banking = [];
@@ -1340,7 +1455,10 @@ export class UI {
       lenNote.textContent = 'ESTIMATED FROM THE DRAWN LINE';
       updateTargetDisplay();
       canvas.dataset.loopClosed = 'false';
-      hint.textContent = 'DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER';
+      hint.textContent = drawMode === 'points'
+        ? 'PLACE POINTS MODE · CLICK EACH CORNER IN ORDER. THE LOOP CLOSES WHEN YOU BUILD.'
+        : 'DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER';
+      updateHistoryButtons();
       paint();
     });
 
@@ -1359,6 +1477,8 @@ export class UI {
       }
       errEl.classList.add('hidden');
       const def = result.def;
+      // Keep settings selected before BUILD; controls are live after the first build.
+      applyEnvironmentSettings(def);
       const path = new TrackPath(def.points, widthM / 2, def.elevation, 2, [], def.elevationProfile);
       const pitValidation = validatePitLaneGeometry(path);
       if (!pitValidation.ok) {
@@ -1414,6 +1534,7 @@ export class UI {
       if (!built?.environment?.objects?.length) return;
       built.environment.objects.pop();
       updateEnvironmentLabels();
+      paint();
     });
 
     saveBtn.addEventListener('click', () => {
@@ -1434,6 +1555,7 @@ export class UI {
       if (built) built.banking = banking.slice();
     });
 
+    updateHistoryButtons();
     paint();
   }
 
