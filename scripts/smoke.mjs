@@ -19,7 +19,7 @@ import { autopilot } from './autopilot.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SMOKE_PORT || 4174);
-const BASE = `http://127.0.0.1:${PORT}/?test=1`;
+const BASE = `http://127.0.0.1:${PORT}/`;
 const SHOTS = process.env.SMOKE_SHOTS || '/tmp/apex-smoke';
 const HEADLESS = process.env.SMOKE_HEADLESS !== '0';
 /** --lap adds two full autopilot laps: qualifying and a championship race. */

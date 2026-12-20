@@ -20,7 +20,6 @@ import { UI } from './ui/ui';
 import { Hud } from './ui/hud';
 import { GarageScene } from './game/garage';
 import { Race, type RaceResult } from './game/race';
-import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
 import {
   effectiveSettings,
@@ -159,17 +158,6 @@ class App {
       this.updateAspect();
     });
 
-    if (new URLSearchParams(window.location.search).get('test') === '1') {
-      (window as Window & { __apexTest?: {
-        telemetry: () => ReturnType<Race['getAutopilotTelemetry']> | null;
-        guidance: typeof autopilotGuidance;
-        setControls: (controls: { steer: number; throttle: number; brake: number } | null) => void;
-      } }).__apexTest = {
-        telemetry: () => this.race?.getAutopilotTelemetry() ?? null,
-        guidance: autopilotGuidance,
-        setControls: (controls) => this.race?.setAutopilotControls(controls),
-      };
-    }
     this.showHome();
     requestAnimationFrame(this.tick);
   }
