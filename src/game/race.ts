@@ -2081,6 +2081,13 @@ export class Race {
   }
 
   /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
+  /** Test-only session clock override; the browser harness is exposed only with ?test=1. */
+  setTestQualifyingDuration(seconds: number): void {
+    if (this.mode !== 'qualifying' || this.phase !== 'racing') return;
+    this.qualifyingTimeLeft = Math.max(1, Math.min(60, seconds));
+    this.qualifyingExpired = false;
+  }
+
   getAutopilotTelemetry(): {
     headingError: number; yawRate: number; speedKmh: number;
     targetSpeedKmh: number; lap: number; offTrack: boolean; racing: boolean;
