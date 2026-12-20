@@ -48,9 +48,9 @@
 
 .ersbar,.tyrebar {height:7px;border-radius:99px;background:#28332d;overflow:hidden}
 
-.ersbar i {background:var(--lime);border-radius:99px}
+.ersbar > span {display:block;height:100%;min-width:2px;max-width:100%;background:var(--lime);border-radius:99px;flex:none}
 
-.tyrebar i {background:var(--pink);border-radius:99px}
+.tyrebar > span {display:block;height:100%;min-width:2px;max-width:100%;background:var(--pink);border-radius:99px;flex:none}
 
 .tyrebig {font-weight:950;font-size:23px;letter-spacing:-.04em}
 
@@ -73,3 +73,12 @@
 .hud-help {bottom:7px;color:rgba(224,234,220,.53);font:650 8px ui-monospace,monospace;letter-spacing:.08em;text-shadow:0 1px 4px #000}
 
 .toast {border-radius:6px;border:1px solid rgba(200,243,106,.35);background:rgba(9,14,12,.94);color:var(--ink);backdrop-filter:blur(8px)}
+.ersbar > span.active {background:var(--cyan);box-shadow:0 0 8px rgba(72,229,245,.5)}
+.ersbar > span.low {background:#e4a34f}
+
+
+/* Fill is painted on the meter itself so layout/display rules cannot collapse it. */
+#hud .ersbar > span,
+#hud .tyrebar > span { display:none !important; }
+#hud .ersbar,
+#hud .tyrebar { padding:0; border:0; min-width:72px; }

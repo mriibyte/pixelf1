@@ -5,6 +5,7 @@ import './apex-theme-3.css';
 import './apex-theme-4.css';
 import './apex-theme-5.css';
 import './apex-labels.css';
+import './apex-ui-polish.css';
 
 const baseUpdate = CameraRig.prototype.update;
 CameraRig.prototype.update = function (dt, pos, yaw, speed, shake, events) {
@@ -67,3 +68,36 @@ for (const property of ['strokeStyle','fillStyle'] as const) {
     },
   });
 }
+// Track Studio canvas: preserve a 16:10 work area and render the path as a
+// layered circuit ribbon instead of the old single neon stroke.
+const nativeCanvasStroke = CanvasRenderingContext2D.prototype.stroke as (this: CanvasRenderingContext2D, path?: Path2D) => void;
+CanvasRenderingContext2D.prototype.stroke = function (path?: Path2D): void {
+  const draw = () => path ? nativeCanvasStroke.call(this, path) : nativeCanvasStroke.call(this);
+  const style = this.strokeStyle;
+  const width = this.lineWidth;
+  const isRoad = style === '#d9dfd1' && width >= 6;
+  if (!isRoad) return draw();
+
+  const dash = this.getLineDash();
+  const dashOffset = this.lineDashOffset;
+  const stroke = (color: string, lineWidth: number, lineDash: number[] = [], offset = 0) => {
+    this.strokeStyle = color;
+    this.lineWidth = lineWidth;
+    this.setLineDash(lineDash);
+    this.lineDashOffset = offset;
+    draw();
+  };
+  stroke('rgba(0,0,0,.72)', width + 30);
+  stroke('#a9b2a7', width + 22);
+  stroke('#c94b43', width + 16, [18, 18]);
+  stroke('#e5e6d9', width + 16, [18, 18], 18);
+  stroke('#353c3a', width + 10);
+  stroke('#59625c', width + 4);
+  stroke('#353c3a', width);
+  stroke('rgba(236,239,226,.92)', 2.2);
+  stroke('rgba(236,239,226,.38)', 1.2, [5, 13]);
+  this.strokeStyle = style;
+  this.lineWidth = width;
+  this.setLineDash(dash);
+  this.lineDashOffset = dashOffset;
+};

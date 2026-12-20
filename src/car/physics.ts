@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { advanceERS } from './ers';
 import type { SurfaceInfo } from './surface';
 
 export interface DriveInput {
@@ -148,17 +149,11 @@ export class CarPhysics {
     const speed = this.speed;
     const offTrack = !surface.onTrack;
 
-    // energy recovery
+    // Energy recovery now matches a 6–8 second deployment window.
     const boosting = input.ers && this.boost > 0.02 && input.throttle > 0.1;
     events.boostActive = boosting;
     this.boostActive = boosting;
-    if (boosting) {
-      this.boost = Math.max(0, this.boost - 0.34 * dt);
-    } else {
-      const harvest =
-        input.brake > 0 && speed > 6 ? 0.13 : input.throttle < 0.2 ? 0.06 : 0.012;
-      this.boost = Math.min(1, this.boost + harvest * dt);
-    }
+    this.boost = advanceERS(this.boost, { deploy: input.ers, throttle: input.throttle, brake: input.brake, speed }, dt);
 
     const grip = Math.max(0.3, surface.grip * (1 - 0.16 * this.damage) * (offTrack ? 0.85 : 1));
 

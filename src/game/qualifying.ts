@@ -89,3 +89,14 @@ export function qualifyingGridPosition(
   );
   return rows.findIndex((r) => r.isPlayer) + 1;
 }
+
+
+/** Stable order for a live, time-based qualifying classification. */
+export function sortQualifyingEntries<T extends { name: string; bestLap: number | null }>(entries: readonly T[]): T[] {
+  return entries.slice().sort((a, b) => {
+    if (a.bestLap == null && b.bestLap == null) return a.name.localeCompare(b.name);
+    if (a.bestLap == null) return 1;
+    if (b.bestLap == null) return -1;
+    return a.bestLap - b.bestLap || a.name.localeCompare(b.name);
+  });
+}

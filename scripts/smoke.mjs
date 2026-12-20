@@ -159,7 +159,22 @@ async function shot(name) {
 }
 
 async function press(key) {
-  await driver.actions().sendKeys(key).perform();
+  const value = String(key);
+  const special = value === Key.ESCAPE ? { key: 'Escape', code: 'Escape' } : null;
+  const character = value.length === 1 ? value : '';
+  const mapped = special ?? (/^[0-9]$/.test(character)
+    ? { key: character, code: 'Digit' + character }
+    : /^[a-z]$/i.test(character)
+      ? { key: character.toLowerCase(), code: 'Key' + character.toUpperCase() }
+      : null);
+  if (!mapped) {
+    await driver.actions().sendKeys(key).perform();
+  } else {
+    await driver.executeScript((keyName, codeName) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+    }, mapped.key, mapped.code);
+  }
   await sleep(250);
 }
 
@@ -458,8 +473,9 @@ async function main() {
   await exists('.setup-panel');
   await textIncludes('.setup-panel .mode-tag', 'QUALIFYING');
   assert((await driver.findElements(By.css('[data-range="grid"]'))).length === 0, 'qualifying setup hides grid slider');
-  await setRange('[data-range="laps"]', 1);
-  assert((await text('#val-laps')).includes('1'), 'qualifying laps slider works');
+  await exists('.qualifying-session-length');
+  await textIncludes('.qualifying-session-length', '5 MINUTES');
+  assert((await driver.findElements(By.css('[data-range="laps"]'))).length === 0, 'qualifying setup uses timed session instead of lap-count slider');
   await click('[data-act="start"]');
   await exists('.briefing-panel');
   assert((await text('[data-act="go"]')).includes('QUALIFYING'), 'qualifying briefing button label');
@@ -504,7 +520,7 @@ async function main() {
   await click('[data-act="go"]');
   await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'time trial HUD');
   await textIncludes('#h-mode', 'TIME TRIAL');
-  await sleep(5200);
+  await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'time trial green flag');
   assert((await text('#h-extra')).includes('GHOST'), 'time trial always has a visible ghost target');
   // next-tyre keys update the pit compound
   await press('3');
@@ -602,11 +618,14 @@ async function main() {
     await exists('.track-grid');
     await click('[data-pick]');
     await exists('.setup-panel');
-    await setRange('[data-range="laps"]', 1);
+    await exists('.qualifying-session-length');
+    await textIncludes('.qualifying-session-length', '5 MINUTES');
     await click('[data-act="start"]');
     await exists('.briefing-panel');
     await click('[data-act="go"]');
     await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'qualifying HUD');
+    await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'qualifying green flag');
+    await js(`window.__apexTest?.setQualifyingDuration?.(10)`);
     await sleep(5400);
     await driveLap();
     await exists('.results-panel');
@@ -637,7 +656,8 @@ async function main() {
     await textIncludes('#h-mode', 'QUICK RACE');
     const racePos = await text('#h-pos');
     assert(racePos === `P${qPos}`, `race grid follows qualifying (quali P${qPos}, race ${racePos})`);
-    await textIncludes('#h-lap', '/1');
+    const raceLapLabel = await text('#h-lap');
+    assert(/^1\/\d+$/.test(raceLapLabel), `race HUD starts at lap 1 with a valid total (${raceLapLabel})`);
     await shot('17-grid-race');
     ok(`START RACE uses the qualifying grid (player starts ${racePos})`);
     await press(Key.ESCAPE);

@@ -157,25 +157,20 @@ describe('race modes and grid placement', () => {
     }
   });
 
-  it('runs qualifying solo and builds a ten-driver result with the player last', () => {
+  it('runs qualifying with a live ten-car field and only classifies completed real laps', () => {
     const race = makeRace('qualifying');
     try {
-      expect(race.cars).toHaveLength(1);
+      expect(race.cars).toHaveLength(10);
+      expect(race.cars.filter((car) => car.isPlayer)).toHaveLength(1);
       const result = race.takeResult(false);
       expect(result.mode).toBe('qualifying');
       expect(result.provisional).toBe(false);
       expect(result.standings).toHaveLength(10);
       expect(result.standings.filter((s) => s.isPlayer)).toHaveLength(1);
-      const player = result.standings.find((s) => s.isPlayer)!;
-      expect(player.position).toBe(10);
-      expect(player.bestLap).toBeNull();
-      // every AI has a timed lap and they are sorted quickest first
-      const ai = result.standings.filter((s) => !s.isPlayer);
-      expect(ai.every((s) => typeof s.bestLap === 'number' && s.bestLap > 0)).toBe(true);
-      for (let i = 1; i < ai.length; i++) {
-        expect(ai[i - 1].bestLap!).toBeLessThanOrEqual(ai[i].bestLap!);
-      }
-      expect(result.fastestLap?.time).toBe(ai[0].bestLap);
+      // Opponent times are not fabricated on entry; each is recorded when a
+      // real AI car completes its flying lap in the timed session.
+      expect(result.standings.every((row) => row.bestLap === null)).toBe(true);
+      expect(result.fastestLap).toBeNull();
     } finally {
       race.dispose();
     }

@@ -1,7 +1,7 @@
 import type { TrackPath } from '../track/path';
 import { formatTime } from '../core/format';
 import { keyLabel } from '../core/keybinds';
-import type { Keybinds } from '../types';
+import type { GameMode, Keybinds } from '../types';
 import { Minimap, type MiniCar } from './minimap';
 import { COMPOUND_ORDER, TYRES, type TyreCompound, type TyreSpec } from '../car/tyres';
 
@@ -15,6 +15,7 @@ export interface TimingRow {
   lapped: number;
   lastLap: number | null;
   bestLap: number | null;
+  sectorBest?: Array<number | null>;
   tyre: TyreCompound;
   stops: number;
   /** track-limit time penalty, in seconds */
@@ -30,6 +31,8 @@ function escapeHtml(s: string): string {
 }
 
 export interface HudState {
+  mode: GameMode;
+  sessionTimeRemaining: number;
   position: number;
   total: number;
   lap: number;
@@ -168,13 +171,13 @@ export class Hud {
         </div>
         <div class="panel hud-ers">
           <span class="lbl">ERS</span>
-          <div class="ersbar"><i id="h-ers"></i></div>
+          <div class="ersbar" role="meter" aria-label="ERS charge" aria-valuemin="0" aria-valuemax="100"><span id="h-ers"></span></div>
           <span class="sub" id="h-boost">BOOST</span>
         </div>
         <div class="panel hud-tyre">
           <span class="lbl">TYRE</span>
           <span class="tyrebig" id="h-tyre">M</span>
-          <div class="tyrebar"><i id="h-tyrewear"></i></div>
+          <div class="tyrebar" role="meter" aria-label="Tyre life" aria-valuemin="0" aria-valuemax="100"><span id="h-tyrewear"></span></div>
           <span class="sub" id="h-tyrenext">NEXT M</span>
         </div>
         <div class="panel minimap-panel">
@@ -285,15 +288,29 @@ export class Hud {
     };
     set('h-pos', `P${s.position}`);
     set('h-total', `/ ${s.total}`);
-    set('h-lap', `${Math.min(s.totalLaps, Math.max(1, s.lap))}/${s.totalLaps}`);
-    set('h-time', formatTime(s.lapTime));
+    set('h-lap', s.mode === 'qualifying' ? (s.lap === 0 ? 'OUT LAP' : `LAP ${s.lap}`) : `${Math.min(s.totalLaps, Math.max(1, s.lap))}/${s.totalLaps}`);
+    const remaining = Math.max(0, Math.ceil(s.sessionTimeRemaining));
+    set('h-time', s.mode === 'qualifying' ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : formatTime(s.lapTime));
+    const modeName = s.mode === 'qualifying' ? 'QUALIFYING · 5 MIN'
+      : s.mode === 'time' ? 'TIME TRIAL'
+        : s.mode === 'championship' ? 'CHAMPIONSHIP'
+          : s.mode === 'practice' ? 'PRACTICE'
+            : 'QUICK RACE';
+    set('h-mode', modeName);
+    if (s.mode === 'qualifying') set('h-extra', s.lap === 0 ? 'OUT LAP · LINE STARTS FLYING LAP' : 'TIMED SESSION · BEST LAP SETS THE GRID');
     set('h-best', formatTime(s.bestLap));
     set('h-speed', String(Math.round(s.speed)));
     set('h-gear', s.speed < 1 ? 'N' : String(s.gear));
 
     const ers = this.els['h-ers'];
     if (ers) {
-      ers.style.width = `${Math.round(s.ers * 100)}%`;
+      const charge = Number.isFinite(s.ers) ? Math.max(0, Math.min(1, s.ers)) : 0;
+      const percent = Math.round(charge * 100);
+      const bar = ers.parentElement;
+      bar?.setAttribute('aria-valuenow', String(percent));
+      if (bar) bar.style.background = `linear-gradient(90deg, var(--lime) 0%, var(--lime) ${percent}%, #28332d ${percent}%, #28332d 100%)`;
+      ers.style.width = '0%';
+      set('h-boost', `${s.boostActive ? 'DEPLOY' : 'CHARGE'} · ${percent}%`);
       ers.classList.toggle('active', s.boostActive);
       ers.classList.toggle('low', s.ers < 0.2);
     }
@@ -304,8 +321,12 @@ export class Hud {
     }
     const wearEl = this.els['h-tyrewear'];
     if (wearEl) {
-      wearEl.style.width = `${Math.round((1 - s.tyreWear) * 100)}%`;
-      wearEl.style.background = s.tyre.color;
+      const tyreLife = Number.isFinite(s.tyreWear) ? Math.max(0, Math.min(1, 1 - s.tyreWear)) : 1;
+      const percent = Math.round(tyreLife * 100);
+      const bar = wearEl.parentElement;
+      bar?.setAttribute('aria-valuenow', String(percent));
+      if (bar) bar.style.background = `linear-gradient(90deg, ${s.tyre.color} 0%, ${s.tyre.color} ${percent}%, #28332d ${percent}%, #28332d 100%)`;
+      wearEl.style.width = '0%';
       wearEl.classList.toggle('worn', s.tyreWear > 0.72);
     }
     set(
@@ -370,6 +391,8 @@ export class Hud {
     const tower = this.els['h-tower'];
     if (tower) {
       tower.classList.toggle('hidden', !s.showTiming);
+      const live = tower.querySelector<HTMLElement>('.tower-live');
+      if (live) live.textContent = s.mode === 'qualifying' ? 'LIVE · 0.5 S' : 'LIVE · 2 S';
       if (s.timing !== this.lastTiming) {
         this.lastTiming = s.timing;
         const rows = this.els['h-tower-rows'];
@@ -377,24 +400,25 @@ export class Hud {
           rows.innerHTML = s.timing
             .map((r) => {
               const spec = TYRES[r.tyre];
-              const gap =
-                r.finishTime != null
-                  ? formatTime(r.finishTime)
-                  : r.position === 1
-                  ? 'LEADER'
-                  : r.lapped
-                    ? `+${r.lapped}L`
-                    : r.gap != null
-                      ? `+${formatGap(r.gap)}`
-                      : '—';
+              const gap = s.mode === 'qualifying'
+                ? r.bestLap == null ? 'NO TIME' : r.position === 1 ? 'POLE' : `+${(r.gap ?? 0).toFixed(3)}`
+                : r.finishTime != null ? formatTime(r.finishTime) : r.position === 1 ? 'LEADER' : r.lapped ? `+${r.lapped}L` : r.gap != null ? `+${formatGap(r.gap)}` : '—';
               const pen = r.penalty > 0 ? `<em class="tower-pen">+${r.penalty}</em>` : '';
+              const best = r.bestLap == null ? '—' : formatTime(r.bestLap);
+              const sectors = (r.sectorBest ?? [null, null, null]).map((split, i) => {
+                const sessionBest = s.sessionSectorBest?.[i] ?? null;
+                const fastest = split != null && sessionBest != null && Math.abs(split - sessionBest) < 0.0005;
+                return `<span class="tower-sector${fastest ? ' fastest' : ''}">S${i + 1} ${split == null ? '—' : split.toFixed(3)}</span>`;
+              }).join('');
               return (
-                `<div class="tower-row${r.isPlayer ? ' me' : ''}">` +
+                `<div class="tower-row${r.isPlayer ? ' me' : ''}${s.mode === 'qualifying' ? ' quali' : ''}">` +
                 `<span class="tower-pos">P${r.position}</span>` +
+                `<span class="tower-num">#${escapeHtml(r.number)}</span>` +
                 `<span class="tower-name">${escapeHtml(r.name)}${pen}</span>` +
+                `${s.mode === 'qualifying' ? `<span class="tower-best">${best}</span>` : ''}` +
                 `<span class="tower-gap">${gap}</span>` +
-                `<span class="tower-tyre" style="color:${spec.color}">${spec.short}</span>` +
-                `</div>`
+                `${s.mode === 'qualifying' ? '' : `<span class="tower-tyre" style="color:${spec.color}">${spec.short}</span>`}` +
+                `</div>${s.mode === 'qualifying' ? `<div class="tower-sector-row">${sectors}</div>` : ''}`
               );
             })
             .join('');

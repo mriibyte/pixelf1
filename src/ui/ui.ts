@@ -116,7 +116,7 @@ export class UI {
     onSettings: () => void;
   }): void {
     this.mount(`
-      <div class="ui-screen">
+      <div class="ui-screen home-screen">
         <div class="home-panel">
           <div class="brand">
             <div class="brand-kicker">3D PIXEL FORMULA ONE</div>
@@ -317,10 +317,11 @@ export class UI {
     difficulty: Difficulty;
     tyre: TyreCompound;
     onTyre: (c: TyreCompound) => void;
-    onStart: () => void;
+    onStart: (startFromPit: boolean) => void;
     onQuit: () => void;
   }): void {
     let chosen = o.tyre;
+    let startFromPit = false;
     const wet = o.weather === 'wet';
     const strategy = (c: TyreCompound): string =>
       strategyPlan(o.laps, o.trackLength, c, wet, TYRES[c].wearRate).text;
@@ -339,12 +340,20 @@ export class UI {
             <canvas class="briefing-map" width="420" height="250" id="brief-map"></canvas>
             <div class="briefing-facts">
               <div class="fact"><span>LENGTH</span><b>${(o.trackLength / 1000).toFixed(2)} KM</b></div>
-              <div class="fact"><span>LAPS</span><b>${o.laps}</b></div>
+              <div class="fact"><span>${o.mode === 'qualifying' ? 'SESSION' : 'LAPS'}</span><b>${o.mode === 'qualifying' ? '5 MIN' : o.laps}</b></div>
               <div class="fact"><span>WEATHER</span><b>${THEME_LABEL[o.weather]}</b></div>
               <div class="fact"><span>TRACK</span><b>${wet ? 'WET' : 'DRY'}</b></div>
               <div class="fact"><span>STRATEGY</span><b id="brief-strategy">${strategy(chosen)}</b></div>
             </div>
           </div>
+          ${o.mode === 'qualifying' ? `<div class="quali-start-picker">
+            <div class="field-label">QUALIFYING START</div>
+            <div class="seg">
+              <button class="segbtn active" data-quali-start="grid">GRID START</button>
+              <button class="segbtn" data-quali-start="pit">PIT LANE · OUT LAP</button>
+            </div>
+            <div class="card-sub">PIT LANE START GIVES YOU AN UNTIMED OUT LAP BEFORE YOUR FIRST FLYING LAP.</div>
+          </div>` : ''}
           <div class="field-label">AVAILABLE TYRES · PICK YOUR STARTING SET</div>
           <div class="brief-tyres">
             ${COMPOUND_ORDER.map(
@@ -353,7 +362,7 @@ export class UI {
             ).join('')}
           </div>
           <div class="briefing-foot">
-            <span class="card-sub">${o.mode === 'qualifying' ? 'ENTER TO START · YOUR BEST LAP SETS THE STARTING GRID' : 'ENTER / LIGHTS OUT TO START · 1-5 CHANGES PIT TYRES DURING THE RACE'}</span>
+            <span class="card-sub">${o.mode === 'qualifying' ? '5 MIN SESSION · BEST LAP SETS THE STARTING GRID' : 'ENTER / LIGHTS OUT TO START · 1-5 CHANGES PIT TYRES DURING THE RACE'}</span>
             <button class="btn small" data-act="quit">BACK TO MENU</button>
           </div>
         </div>
@@ -384,12 +393,20 @@ export class UI {
     const cleanup = (): void => window.removeEventListener('keydown', onKey);
     const finish = (): void => {
       cleanup();
-      o.onStart();
+      o.onStart(startFromPit);
     };
     window.addEventListener('keydown', onKey);
 
     this.root.querySelectorAll<HTMLElement>('[data-brief-tyre]').forEach((el) => {
       el.addEventListener('click', () => select(el.dataset.briefTyre as TyreCompound));
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-quali-start]').forEach((el) => {
+      el.addEventListener('click', () => {
+        startFromPit = el.dataset.qualiStart === 'pit';
+        this.root.querySelectorAll<HTMLElement>('[data-quali-start]').forEach((button) => {
+          button.classList.toggle('active', button === el);
+        });
+      });
     });
     this.root.querySelector('[data-act="go"]')?.addEventListener('click', finish);
     this.root.querySelector('[data-act="quit"]')?.addEventListener('click', () => {
@@ -459,10 +476,13 @@ export class UI {
                 <span class="field-label">TRACK WIDTH <b id="val-width">${settings.width} M</b></span>
                 <input class="range" type="range" min="14" max="24" step="1" value="${settings.width}" data-range="width" />
               </label>
-              <label class="field">
+              ${o.mode === 'qualifying' ? `<div class="field qualifying-session-length">
+                <span class="field-label">SESSION LENGTH <b>5 MINUTES</b></span>
+                <div class="card-sub">TIMED SESSION · COMPLETE YOUR CURRENT FLYING LAP AFTER THE FLAG</div>
+              </div>` : `<label class="field">
                 <span class="field-label">RACE DISTANCE <b id="val-laps">${settings.laps} LAPS</b></span>
                 <input class="range" type="range" min="1" max="10" step="1" value="${settings.laps}" data-range="laps" />
-              </label>
+              </label>`}
               ${solo ? '' : `<label class="field">
                 <span class="field-label">STARTING GRID <b id="val-grid">P${settings.grid ?? 10} OF 10</b></span>
                 <input class="range" type="range" min="1" max="10" step="1" value="${settings.grid ?? 10}" data-range="grid" />
@@ -565,9 +585,9 @@ export class UI {
   }
 
   private diffNote(d: Difficulty): string {
-    if (d === 'rookie') return 'AI eases off. Corner brake + grip assist enabled for you.';
-    if (d === 'ace') return 'Maximum AI pace, sharper braking, no assist.';
-    return 'Balanced AI pace with no driving assists.';
+    if (d === 'rookie') return 'More forgiving AI pace. Steering assist is controlled separately in Settings.';
+    if (d === 'ace') return 'Maximum AI pace. Steering assist remains your choice in Settings.';
+    return 'Balanced AI pace. Choose steering assist separately in Settings.';
   }
 
   // ---------------------------------------------------------------- garage
@@ -1247,7 +1267,7 @@ export class UI {
         <div class="panel-wide results-panel">
           <div class="screen-head">
             <h2>${qual ? 'QUALIFYING RESULT' : r.mode === 'practice' ? 'PRACTICE RESULT' : 'RACE RESULT'}</h2>
-            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${r.laps} LAPS</span>
+            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${qual ? "5 MINUTES" : `${r.laps} LAPS`}</span>
           </div>
           <div class="result-hero">
             <div class="hero-pos">P${player?.position ?? 1}</div>
@@ -1432,7 +1452,7 @@ export class UI {
       if (Number.isFinite(id)) o.onSelectDriver(id);
     });
     this.root.querySelector<HTMLElement>('[data-act="driver-prev"]')?.addEventListener('click', o.onPreviousDriver);
-    this.root.querySelector<HTMLElement>('[data-act="driver-next]')?.addEventListener('click', o.onNextDriver);
+    this.root.querySelector<HTMLElement>('[data-act="driver-next"]')?.addEventListener('click', o.onNextDriver);
     resultsBtn?.addEventListener('click', () => {
       if (this.finishRunning > 0) {
         confirmEl?.classList.remove('hidden');
@@ -1659,6 +1679,14 @@ export class UI {
           </section>
 
           <section class="set-section">
+            <div class="set-head"><span class="set-kicker">STEERING ASSIST</span></div>
+            <div class="seg steering-assist-options">
+              ${(['off', 'light', 'high'] as const).map((level) => `<button class="segbtn${g.steerAssist === level ? ' active' : ''}" data-assist="${level}">${level.toUpperCase()}</button>`).join('')}
+            </div>
+            <div class="card-sub">GENTLE HEADING / CENTRE-LINE CORRECTION · NEVER BRAKES OR CUTS THROTTLE</div>
+          </section>
+
+          <section class="set-section">
             <div class="set-head"><span class="set-kicker">AUDIO</span></div>
             <label class="field"><span class="field-label">MASTER VOLUME <b id="val-audio-master">${Math.round(a.master * 100)}%</b></span>
               <input class="range" type="range" min="0" max="100" step="1" value="${Math.round(a.master * 100)}" data-audio="master" /></label>
@@ -1717,6 +1745,15 @@ export class UI {
       if (steerValue) steerValue.textContent = `${Math.round(value * 100)}%`;
       o.onSteer(value);
       o.onChange({ ...g });
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-assist]').forEach((el) => {
+      el.addEventListener('click', () => {
+        g.steerAssist = el.dataset.assist as GraphicsSettings['steerAssist'];
+        this.root.querySelectorAll<HTMLElement>('[data-assist]').forEach((button) => {
+          button.classList.toggle('active', button === el);
+        });
+        o.onChange({ ...g });
+      });
     });
     // update the controls in place: re-mounting the whole screen just to flip
     // a highlight was pointless work on every click

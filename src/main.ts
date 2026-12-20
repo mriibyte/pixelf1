@@ -1,4 +1,6 @@
 import './style.css';
+// Load APEX visual overrides after the base stylesheet so they control the layout.
+import './ui/apex-overhaul';
 import type {
   AudioSettings,
   ControllerSettings,
@@ -164,10 +166,12 @@ class App {
         telemetry: () => ReturnType<Race['getAutopilotTelemetry']> | null;
         guidance: typeof autopilotGuidance;
         setControls: (controls: { steer: number; throttle: number; brake: number } | null) => void;
+        setQualifyingDuration: (seconds: number) => void;
       } }).__apexTest = {
         telemetry: () => this.race?.getAutopilotTelemetry() ?? null,
         guidance: autopilotGuidance,
         setControls: (controls) => this.race?.setAutopilotControls(controls),
+        setQualifyingDuration: (seconds) => this.race?.setTestQualifyingDuration(seconds),
       };
     }
     this.showHome();
@@ -236,6 +240,7 @@ class App {
         }
         this.applyCrt();
         this.race?.setSteerSensitivity(g.steer);
+        this.race?.setSteerAssist(g.steerAssist);
       },
       onSteer: (value) => {
         this.graphics = { ...this.graphics, steer: value };
@@ -461,6 +466,7 @@ class App {
     });
     this.race.setAspect(this.renderer.width / this.renderer.height);
     this.race.setSteerSensitivity(this.graphics.steer);
+    this.race.setSteerAssist(this.graphics.steerAssist);
     this.race.setPaused(false);
     this.hud.setTrack(
       this.race.path,
@@ -488,7 +494,8 @@ class App {
         saveSettings(this.settings);
         race.setStartTyre(compound);
       },
-      onStart: () => {
+      onStart: (startFromPit) => {
+        if (mode === 'qualifying') race.setQualifyingPitStart(startFromPit);
         this.briefingOpen = false;
         race.setBriefing(false);
         this.ui.clear();

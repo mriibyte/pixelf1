@@ -15,9 +15,11 @@ export interface GraphicsSettings {
   crt: boolean;
   /** steering response multiplier, 0.4 = soft / 1.6 = sharp */
   steer: number;
+  /** optional path-following steering correction; never applies automatic braking */
+  steerAssist: 'off' | 'light' | 'high';
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1 };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1, steerAssist: 'light' };
 
 
 export interface RaceRules {

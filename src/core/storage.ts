@@ -238,6 +238,7 @@ export function loadGraphics(): GraphicsSettings {
     res: oneOf(raw.res, RESOLUTIONS, DEFAULT_GRAPHICS.res),
     crt: typeof raw.crt === 'boolean' ? raw.crt : DEFAULT_GRAPHICS.crt,
     steer: num(raw.steer, DEFAULT_GRAPHICS.steer, 0.3, 2),
+    steerAssist: oneOf(raw.steerAssist, ['off', 'light', 'high'] as const, DEFAULT_GRAPHICS.steerAssist),
   };
 }
 
