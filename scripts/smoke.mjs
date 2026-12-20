@@ -624,6 +624,8 @@ async function main() {
     await exists('.briefing-panel');
     await click('[data-act="go"]');
     await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'qualifying HUD');
+    await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'qualifying green flag');
+    await js(`window.__apexTest?.setQualifyingDuration?.(10)`);
     await sleep(5400);
     await driveLap();
     await exists('.results-panel');
