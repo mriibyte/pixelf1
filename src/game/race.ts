@@ -2045,6 +2045,7 @@ export class Race {
     targetSpeedKmh: number;
     lap: number;
     offTrack: boolean;
+    racing: boolean;
   } {
     const car = this.player;
     const index = this.path.wrap(car.index);
@@ -2061,6 +2062,7 @@ export class Race {
       targetSpeedKmh: Math.max(45, Math.min(310, referenceSpeed * 3.6 * 0.84)),
       lap: car.crossings,
       offTrack: car.offTrack,
+      racing: this.phase === 'racing',
     };
   }
 
