@@ -458,8 +458,9 @@ async function main() {
   await exists('.setup-panel');
   await textIncludes('.setup-panel .mode-tag', 'QUALIFYING');
   assert((await driver.findElements(By.css('[data-range="grid"]'))).length === 0, 'qualifying setup hides grid slider');
-  await setRange('[data-range="laps"]', 1);
-  assert((await text('#val-laps')).includes('1'), 'qualifying laps slider works');
+  await exists('.qualifying-session-length');
+  await textIncludes('.qualifying-session-length', '5 MINUTES');
+  assert((await driver.findElements(By.css('[data-range="laps"]'))).length === 0, 'qualifying setup uses timed session instead of lap-count slider');
   await click('[data-act="start"]');
   await exists('.briefing-panel');
   assert((await text('[data-act="go"]')).includes('QUALIFYING'), 'qualifying briefing button label');
