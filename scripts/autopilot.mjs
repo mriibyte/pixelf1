@@ -76,6 +76,7 @@ export function autopilot() {
     stopped = true;
     if (timer) clearInterval(timer);
     timer = 0;
+    window.__apexTest?.setControls?.(null);
     releaseAll();
     state.elapsed = Math.round((Date.now() - startedAt) / 1000);
     if (error) state.error = error;
@@ -201,6 +202,34 @@ export function autopilot() {
     }
     if (document.querySelector('.finish-card, .results-panel')) {
       stop();
+      return;
+    }
+
+    // Prefer exact game telemetry when the smoke harness opts in. This reads
+    // the prepared racing line, not pixels from a low-resolution minimap, but
+    // still drives via normal key events and the real vehicle physics.
+    const telemetry = window.__apexTest?.telemetry?.();
+    if (telemetry) {
+      ready = true;
+      state.ready = true;
+      state.phase = 'driving';
+      state.lap = String(telemetry.lap);
+      state.speed = Math.round(telemetry.speedKmh);
+      state.offTrack = telemetry.offTrack;
+      state.cross = +telemetry.headingError.toFixed(3);
+      const control = window.__apexTest.guidance(
+        telemetry.headingError,
+        telemetry.yawRate,
+        telemetry.speedKmh,
+        telemetry.targetSpeedKmh,
+      );
+      window.__apexTest.setControls(control);
+      if (telemetry.speedKmh < 5 && Date.now() - lastReset > 2500) {
+        lastReset = Date.now();
+        state.reset++;
+        setKey('KeyR', true);
+        setTimeout(() => setKey('KeyR', false), 130);
+      }
       return;
     }
     // One minimap read per tick covers both the track scan and the marker.
