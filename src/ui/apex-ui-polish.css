@@ -425,3 +425,30 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* Four distinct editing groups: mode, history, viewport and shape presets. */
+.draw-toolbar {
+  grid-template-columns: auto auto auto minmax(280px, 1fr);
+}
+.draw-zoom {
+  justify-content: center;
+}
+.draw-zoom #draw-zoom-value {
+  min-width: 42px;
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+.draw-zoom .btn {
+  min-width: 30px;
+}
+.draw-canvas {
+  cursor: crosshair;
+}
+@media (max-width: 900px) {
+  .draw-toolbar {
+    grid-template-columns: 1fr;
+  }
+}
