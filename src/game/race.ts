@@ -279,6 +279,7 @@ export class Race {
   private penaltiesEnabled = true;
   private collisionsEnabled = true;
   private steerSensitivity = 1;
+  private autopilotControls: { steer: number; throttle: number; brake: number } | null = null;
   private steerAssist: SteerAssistLevel = 'light';
   private qualifyingTimeLeft = 300;
   private qualifyingExpired = false;
@@ -996,14 +997,22 @@ export class Race {
         });
         let drive: DriveInput;
         if (car.isPlayer) {
-          drive = {
-            throttle: input.throttle,
-            brake: input.brake,
-            steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
-            ers: input.ers,
-            handbrake: input.handbrake,
-          };
-          if (this.steerAssist !== 'off') {
+          drive = this.autopilotControls
+            ? {
+                throttle: this.autopilotControls.throttle,
+                brake: this.autopilotControls.brake,
+                steer: this.autopilotControls.steer,
+                ers: false,
+                handbrake: false,
+              }
+            : {
+                throttle: input.throttle,
+                brake: input.brake,
+                steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
+                ers: input.ers,
+                handbrake: input.handbrake,
+              };
+          if (!this.autopilotControls && this.steerAssist !== 'off') {
             // Aim at the same prepared, offset racing line used by the AI.
             // A tangent-only correction can reverse sign around tight corners;
             // a forward target point gives the assist an unambiguous bearing.
@@ -2013,6 +2022,46 @@ export class Race {
 
   setCollisions(on: boolean): void {
     this.collisionsEnabled = on;
+  }
+
+  /** Test-only analogue input. Main exposes this only with ?test=1. */
+  setAutopilotControls(
+    controls: { steer: number; throttle: number; brake: number } | null,
+  ): void {
+    this.autopilotControls = controls
+      ? {
+          steer: Math.max(-1, Math.min(1, controls.steer)),
+          throttle: Math.max(0, Math.min(1, controls.throttle)),
+          brake: Math.max(0, Math.min(1, controls.brake)),
+        }
+      : null;
+  }
+
+  /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
+  getAutopilotTelemetry(): {
+    headingError: number;
+    yawRate: number;
+    speedKmh: number;
+    targetSpeedKmh: number;
+    lap: number;
+    offTrack: boolean;
+  } {
+    const car = this.player;
+    const index = this.path.wrap(car.index);
+    const lookAhead = Math.max(8, Math.round((7 + car.phys.speed * 0.2) / this.path.spacing));
+    const targetIndex = this.path.wrap(index + lookAhead);
+    const plan = prepareTrackPlan(this.path);
+    const target = this.path.offsetPoint(targetIndex, plan.offset[targetIndex]);
+    const bearing = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+    const referenceSpeed = plan.speed[index] ?? 0;
+    return {
+      headingError: wrapAngle(bearing - car.phys.yaw),
+      yawRate: car.phys.yawRate,
+      speedKmh: car.phys.speed * 3.6,
+      targetSpeedKmh: Math.max(45, Math.min(310, referenceSpeed * 3.6 * 0.84)),
+      lap: car.crossings,
+      offTrack: car.offTrack,
+    };
   }
 
   setSteerSensitivity(value: number): void {
