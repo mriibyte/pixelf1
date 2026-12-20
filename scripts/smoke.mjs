@@ -520,7 +520,7 @@ async function main() {
   await click('[data-act="go"]');
   await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'time trial HUD');
   await textIncludes('#h-mode', 'TIME TRIAL');
-  await sleep(5200);
+  await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'time trial green flag');
   assert((await text('#h-extra')).includes('GHOST'), 'time trial always has a visible ghost target');
   // next-tyre keys update the pit compound
   await press('3');
