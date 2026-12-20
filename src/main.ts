@@ -158,6 +158,11 @@ class App {
       this.updateAspect();
     });
 
+    if (new URLSearchParams(window.location.search).get('test') === '1') {
+      (window as Window & { __apexTest?: { telemetry: () => ReturnType<Race['getAutopilotTelemetry']> | null } }).__apexTest = {
+        telemetry: () => this.race?.getAutopilotTelemetry() ?? null,
+      };
+    }
     this.showHome();
     requestAnimationFrame(this.tick);
   }

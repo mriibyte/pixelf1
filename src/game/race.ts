@@ -2000,6 +2000,33 @@ export class Race {
     this.collisionsEnabled = on;
   }
 
+  /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
+  getAutopilotTelemetry(): {
+    headingError: number;
+    yawRate: number;
+    speedKmh: number;
+    targetSpeedKmh: number;
+    lap: number;
+    offTrack: boolean;
+  } {
+    const car = this.player;
+    const index = this.path.wrap(car.index);
+    const lookAhead = Math.max(8, Math.round((7 + car.phys.speed * 0.2) / this.path.spacing));
+    const targetIndex = this.path.wrap(index + lookAhead);
+    const plan = prepareTrackPlan(this.path);
+    const target = this.path.offsetPoint(targetIndex, plan.offset[targetIndex]);
+    const bearing = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+    const referenceSpeed = plan.speed[index] ?? 0;
+    return {
+      headingError: wrapAngle(bearing - car.phys.yaw),
+      yawRate: car.phys.yawRate,
+      speedKmh: car.phys.speed * 3.6,
+      targetSpeedKmh: Math.max(45, Math.min(310, referenceSpeed * 3.6 * 0.84)),
+      lap: car.crossings,
+      offTrack: car.offTrack,
+    };
+  }
+
   setSteerSensitivity(value: number): void {
     this.steerSensitivity = Math.max(0.3, Math.min(2, value));
   }
