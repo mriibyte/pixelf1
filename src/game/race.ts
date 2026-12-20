@@ -713,7 +713,7 @@ export class Race {
       stints: [{ tyre: o.tyre, fromLap: 1, toLap: null }],
       penaltyLog: [],
       tyre: o.tyre,
-      nextTyre: this.theme.wet ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
+      nextTyre: this.weatherSnapshot.wetness > 0.62 ? 'wet' : this.weatherSnapshot.wetness > 0.24 ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
       pitBox: o.pitBox,
       pitSlot: o.pitSlot,
       tyreWear: 0,
@@ -1082,7 +1082,7 @@ export class Race {
               playerProgress: this.player.progress,
               // the AI plans its corner speeds on the grip it actually has:
               // rain and worn tyres both shorten the braking zone
-              grip: surface.grip * this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
+              grip: surface.grip * this.tyreGripOf(car) * (1 - this.weatherSnapshot.wetness * 0.18),
               pit: this.aiPitTarget(pit),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
