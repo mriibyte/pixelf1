@@ -291,7 +291,12 @@ export class Hud {
     set('h-lap', s.mode === 'qualifying' ? (s.lap === 0 ? 'OUT LAP' : `LAP ${s.lap}`) : `${Math.min(s.totalLaps, Math.max(1, s.lap))}/${s.totalLaps}`);
     const remaining = Math.max(0, Math.ceil(s.sessionTimeRemaining));
     set('h-time', s.mode === 'qualifying' ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : formatTime(s.lapTime));
-    set('h-mode', s.mode === 'qualifying' ? 'QUALIFYING · 5 MIN' : s.mode.toUpperCase());
+    const modeName = s.mode === 'qualifying' ? 'QUALIFYING · 5 MIN'
+      : s.mode === 'time' ? 'TIME TRIAL'
+        : s.mode === 'championship' ? 'CHAMPIONSHIP'
+          : s.mode === 'practice' ? 'PRACTICE'
+            : 'QUICK RACE';
+    set('h-mode', modeName);
     if (s.mode === 'qualifying') set('h-extra', s.lap === 0 ? 'OUT LAP · LINE STARTS FLYING LAP' : 'TIMED SESSION · BEST LAP SETS THE GRID');
     set('h-best', formatTime(s.bestLap));
     set('h-speed', String(Math.round(s.speed)));
