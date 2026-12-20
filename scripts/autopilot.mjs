@@ -76,6 +76,7 @@ export function autopilot() {
     stopped = true;
     if (timer) clearInterval(timer);
     timer = 0;
+    window.__apexTest?.setControls?.(null);
     releaseAll();
     state.elapsed = Math.round((Date.now() - startedAt) / 1000);
     if (error) state.error = error;
@@ -216,11 +217,13 @@ export function autopilot() {
       state.speed = Math.round(telemetry.speedKmh);
       state.offTrack = telemetry.offTrack;
       state.cross = +telemetry.headingError.toFixed(3);
-      const steer = Math.max(-1, Math.min(1, telemetry.headingError * 1.9 - telemetry.yawRate * 0.62));
-      setKey('ArrowRight', steer > 0.14);
-      setKey('ArrowLeft', steer < -0.14);
-      setKey('ArrowUp', telemetry.speedKmh < telemetry.targetSpeedKmh - 4);
-      setKey('ArrowDown', telemetry.speedKmh > telemetry.targetSpeedKmh + 8);
+      const control = window.__apexTest.guidance(
+        telemetry.headingError,
+        telemetry.yawRate,
+        telemetry.speedKmh,
+        telemetry.targetSpeedKmh,
+      );
+      window.__apexTest.setControls(control);
       if (telemetry.speedKmh < 5 && Date.now() - lastReset > 2500) {
         lastReset = Date.now();
         state.reset++;
