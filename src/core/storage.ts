@@ -12,6 +12,8 @@ import type {
   SavedTrack,
   ThemeId,
   TrackSettings,
+  WeatherMode,
+  BarrierStyle,
 } from '../types';
 import {
   DEFAULT_AUDIO,
@@ -43,7 +45,9 @@ const KEYS = {
 } as const;
 
 const KERBS: KerbStyle[] = ['redwhite', 'bluewhite', 'yellowblack'];
-const THEMES: ThemeId[] = ['daylight', 'sunset', 'night', 'wet'];
+const THEMES: ThemeId[] = ['daylight', 'sunset', 'night'];
+const WEATHER_MODES: WeatherMode[] = ['dry', 'dynamic', 'wet'];
+const BARRIER_STYLES: BarrierStyle[] = ['concrete', 'armco', 'tecpro', 'street'];
 const DIFFICULTIES: Difficulty[] = ['rookie', 'pro', 'ace'];
 const RESOLUTIONS: ResId[] = RES_ORDER;
 const PATTERNS: PatternId[] = ['stripes', 'swoop', 'twotone', 'block'];
@@ -205,9 +209,12 @@ export function loadSettings(): TrackSettings {
     width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
     kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
     laps: Math.round(num(raw.laps, DEFAULT_SETTINGS.laps, 1, 10)),
-    theme: oneOf(raw.theme, THEMES, DEFAULT_SETTINGS.theme),
+    theme: oneOf(raw.theme === 'wet' ? 'daylight' : raw.theme, THEMES, DEFAULT_SETTINGS.theme),
     tyre: oneOf(raw.tyre, TYRE_IDS, DEFAULT_SETTINGS.tyre),
     grid: Math.round(num(raw.grid, DEFAULT_SETTINGS.grid ?? 10, 1, 10)),
+    weatherMode: oneOf(raw.weatherMode, WEATHER_MODES, raw.theme === 'wet' ? 'wet' : DEFAULT_SETTINGS.weatherMode ?? 'dynamic'),
+    barrierStyle: oneOf(raw.barrierStyle, BARRIER_STYLES, DEFAULT_SETTINGS.barrierStyle ?? 'armco'),
+    runoffWidth: num(raw.runoffWidth, DEFAULT_SETTINGS.runoffWidth ?? 6, 2, 22),
   };
 }
 
