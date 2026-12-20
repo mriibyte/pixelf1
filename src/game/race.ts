@@ -2083,7 +2083,7 @@ export class Race {
   /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
   getAutopilotTelemetry(): {
     headingError: number; yawRate: number; speedKmh: number;
-    targetSpeedKmh: number; lap: number; offTrack: boolean;
+    targetSpeedKmh: number; lap: number; offTrack: boolean; racing: boolean;
   } {
     const car = this.player;
     const index = this.path.wrap(car.index);
