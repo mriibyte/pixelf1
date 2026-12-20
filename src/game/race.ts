@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings } from '../types';
+import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings, type WeatherMode } from '../types';
 import type { GhostFrame } from '../core/storage';
 import { saveBest, saveGhost } from '../core/storage';
 import { createReferenceGhostFrames } from './ghost';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
+import { WeatherDirector, type WeatherSnapshot } from './weather';
 import { buildCircuit, type BuiltCircuit } from '../track/geometry';
 import { gridSlots, type GridSlot } from '../track/grid';
 import {
@@ -280,6 +281,9 @@ export class Race {
   private collisionsEnabled = true;
   private steerSensitivity = 1;
   private autopilotControls: { steer: number; throttle: number; brake: number } | null = null;
+  private readonly weatherDirector: WeatherDirector;
+  private weatherSnapshot: WeatherSnapshot;
+  private lastWetnessApplied = -1;
   private steerAssist: SteerAssistLevel = 'light';
   private qualifyingTimeLeft = 300;
   private qualifyingExpired = false;
@@ -310,7 +314,12 @@ export class Race {
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
     this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
-    this.theme = THEMES[opts.settings.theme];
+    const timeTheme = opts.settings.theme === 'wet' ? 'daylight' : opts.settings.theme;
+    this.theme = { ...THEMES[timeTheme], wet: false, rain: false, grip: 1 };
+    const weatherMode: WeatherMode = opts.settings.weatherMode ?? (opts.settings.theme === 'wet' ? 'wet' : 'dynamic');
+    this.weatherDirector = new WeatherDirector(weatherMode, (Math.random() * 0xffffffff) >>> 0);
+    this.weatherSnapshot = this.weatherDirector.snapshot();
+    this.syncWeatherTheme();
     this.onPlayerFinished = opts.onPlayerFinished;
     this.penaltiesEnabled = opts.penalties ?? true;
     this.collisionsEnabled = opts.collisions ?? true;
@@ -320,8 +329,9 @@ export class Race {
     // the rain tyre even if the setup screen still holds a dry choice
     const wantsRain = this.theme.wet;
     const picked = opts.settings.tyre ?? 'medium';
-    const startTyre: TyreCompound =
-      wantsRain && picked !== 'inter' && picked !== 'wet' ? 'inter' : picked;
+    const startTyre: TyreCompound = wantsRain
+      ? this.weatherSnapshot.wetness > 0.62 ? 'wet' : 'inter'
+      : picked;
 
     const theme = this.theme;
     this.scene.background = new THREE.Color(theme.sky);
@@ -335,17 +345,15 @@ export class Race {
     sun.position.set(...theme.sunPos);
     this.scene.add(sun);
 
-    this.circuit = buildCircuit(opts.trackDef, opts.settings, theme);
+    const circuitSettings = { ...opts.settings, theme: timeTheme };
+    this.circuit = buildCircuit(opts.trackDef, circuitSettings, theme);
     this.path = this.circuit.path;
     // Pre-race planning: build the racing line and speed profile once for
     // every driver before the lights go out.
     prepareTrackPlan(this.path);
     this.scene.add(this.circuit.group);
-    this.resolver = makeSurfaceResolver(this.path, opts.settings.theme, this.circuit.pitLane);
-    if (theme.rain) {
-      this.rain = createRain();
-      this.scene.add(this.rain.object);
-    }
+    this.resolver = makeSurfaceResolver(this.path, timeTheme, this.circuit.pitLane);
+    this.syncWeatherVisuals(true);
 
     // ---- cars ----------------------------------------------------------
     const slots = gridSlots(this.path, 10);
@@ -409,7 +417,7 @@ export class Race {
             skill,
             slot: slots[aiGrid.slot],
             // the field runs the rain tyre when it is wet
-            tyre: this.theme.wet ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
+            tyre: this.weatherSnapshot.wetness > 0.62 ? 'wet' : this.weatherSnapshot.wetness > 0.24 ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
             // No fixed stop lap: the team reacts to the tyres. Soft runners
             // wear out and come in, the harder compounds stay out unless
             // their rubber goes off, which is what a stop is actually for.
@@ -705,7 +713,7 @@ export class Race {
       stints: [{ tyre: o.tyre, fromLap: 1, toLap: null }],
       penaltyLog: [],
       tyre: o.tyre,
-      nextTyre: this.theme.wet ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
+      nextTyre: this.weatherSnapshot.wetness > 0.62 ? 'wet' : this.weatherSnapshot.wetness > 0.24 ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
       pitBox: o.pitBox,
       pitSlot: o.pitSlot,
       tyreWear: 0,
@@ -731,6 +739,40 @@ export class Race {
       lastPlace: 0,
     };
     return car;
+  }
+
+  private syncWeatherTheme(): void {
+    const wetness = this.weatherSnapshot.wetness;
+    this.theme.wet = wetness > 0.32;
+    this.theme.grip = 1 - wetness * 0.22;
+    this.theme.rain = this.weatherSnapshot.rainIntensity > 0.02;
+  }
+
+  private syncWeatherVisuals(force = false): void {
+    const wetness = this.weatherSnapshot.wetness;
+    if (this.weatherSnapshot.rainIntensity > 0.02) {
+      if (!this.rain) {
+        this.rain = createRain();
+        this.scene.add(this.rain.object);
+      }
+      this.rain.setIntensity(this.weatherSnapshot.rainIntensity);
+    } else if (this.rain) {
+      this.rain.setIntensity(0);
+    }
+    if (!force && Math.abs(wetness - this.lastWetnessApplied) < 0.025) return;
+    this.lastWetnessApplied = wetness;
+    this.circuit.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material instanceof THREE.MeshPhongMaterial &&
+            (material.name === 'road-asphalt' || material.name === 'road-kerb')) {
+          material.shininess = material.name === 'road-asphalt' ? 14 + wetness * 105 : 30 + wetness * 48;
+          material.specular.setHex(wetness > 0.2 ? 0x9fc4e8 : 0x2a2a30);
+          material.needsUpdate = true;
+        }
+      }
+    });
   }
 
   private applyStartLights(): void {
@@ -842,6 +884,9 @@ export class Race {
   }
 
   private step(dt: number, input: Input): void {
+    this.weatherSnapshot = this.weatherDirector.advance(dt);
+    this.syncWeatherTheme();
+    this.syncWeatherVisuals();
     if (this.phase === 'countdown') {
       this.countdown = Math.max(0, this.countdown - dt);
       const elapsed = 4.2 - this.countdown;
@@ -1037,7 +1082,7 @@ export class Race {
               playerProgress: this.player.progress,
               // the AI plans its corner speeds on the grip it actually has:
               // rain and worn tyres both shorten the braking zone
-              grip: surface.grip * this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
+              grip: surface.grip * this.tyreGripOf(car) * (1 - this.weatherSnapshot.wetness * 0.18),
               pit: this.aiPitTarget(pit),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
@@ -1285,17 +1330,17 @@ export class Race {
    * sits inside the pit lane, so asking then would be asking after the bay.
    */
   private aiWantsPit(car: Car): boolean {
-    if (car.isPlayer || car.stops > 0) return false;
-    // the start line sits inside the pit lane, so a car on the grid or in the
-    // lane waits until it is back on the circuit before it asks
+    if (car.isPlayer || car.stops >= 2) return false;
     if (inPitWindow(this.circuit.pitLane, car.index, this.path.count)) return false;
     const lapsDone = Math.max(0, car.crossings - 1);
-    // no point taking fresh rubber for the last lap
     if (lapsDone >= this.totalLaps - 1) return false;
-    // a stop costs about twenty seconds, so it only makes sense with at least
-    // three laps left to use the fresh rubber
     const lapsLeft = this.totalLaps - lapsDone;
-    return lapsDone + 1 >= car.pitLap || (car.tyreWear > 0.82 && lapsLeft >= 3);
+    const wetness = this.weatherSnapshot.wetness;
+    const needsFullWet = wetness > 0.62 && car.tyre !== 'wet';
+    const needsInter = wetness > 0.24 && wetness <= 0.62 && car.tyre !== 'inter' && car.tyre !== 'wet';
+    const needsDry = wetness < 0.12 && (car.tyre === 'inter' || car.tyre === 'wet');
+    return needsFullWet || needsInter || needsDry ||
+      lapsDone + 1 >= car.pitLap || (car.tyreWear > 0.82 && lapsLeft >= 3);
   }
 
   /**
@@ -1405,7 +1450,9 @@ export class Race {
 
   /** Compound for the rest of the race: the less distance left, the softer. */
   private aiNextTyre(car: Car): TyreCompound {
-    if (this.theme.wet) return 'inter';
+    if (this.weatherSnapshot.wetness > 0.62) return 'wet';
+    if (this.weatherSnapshot.wetness > 0.24) return 'inter';
+    if (car.tyre === 'inter' || car.tyre === 'wet') return 'medium';
     const left = this.totalLaps - Math.max(0, car.crossings - 1);
     return left >= 4 ? 'hard' : left >= 2 ? 'medium' : 'soft';
   }
@@ -1413,7 +1460,7 @@ export class Race {
   /** Compound grip including the weather: rain rubber only works in the wet. */
   private tyreGripOf(car: Car): number {
     const spec = TYRES[car.tyre];
-    return tyreGrip(spec, car.tyreWear) * tyreWeatherGrip(spec, this.theme.wet);
+    return tyreGrip(spec, car.tyreWear) * tyreWeatherGrip(spec, this.weatherSnapshot.wetness > 0.32);
   }
 
   private handleWalls(car: Car, dt: number): void {
@@ -2024,28 +2071,19 @@ export class Race {
     this.collisionsEnabled = on;
   }
 
-  /** Test-only analogue input. Main exposes this only with ?test=1. */
-  setAutopilotControls(
-    controls: { steer: number; throttle: number; brake: number } | null,
-  ): void {
-    this.autopilotControls = controls
-      ? {
-          steer: Math.max(-1, Math.min(1, controls.steer)),
-          throttle: Math.max(0, Math.min(1, controls.throttle)),
-          brake: Math.max(0, Math.min(1, controls.brake)),
-        }
-      : null;
+  /** Test-only analogue input; main exposes it only with ?test=1. */
+  setAutopilotControls(controls: { steer: number; throttle: number; brake: number } | null): void {
+    this.autopilotControls = controls ? {
+      steer: Math.max(-1, Math.min(1, controls.steer)),
+      throttle: Math.max(0, Math.min(1, controls.throttle)),
+      brake: Math.max(0, Math.min(1, controls.brake)),
+    } : null;
   }
 
   /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
   getAutopilotTelemetry(): {
-    headingError: number;
-    yawRate: number;
-    speedKmh: number;
-    targetSpeedKmh: number;
-    lap: number;
-    offTrack: boolean;
-    racing: boolean;
+    headingError: number; yawRate: number; speedKmh: number;
+    targetSpeedKmh: number; lap: number; offTrack: boolean;
   } {
     const car = this.player;
     const index = this.path.wrap(car.index);
@@ -2380,6 +2418,7 @@ export class Race {
     const hudFlag = this.hudFlagState();
     const best = v.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
     return {
+      weather: this.weatherSnapshot,
       mode: this.mode,
       sessionTimeRemaining: this.mode === 'qualifying' ? this.qualifyingTimeLeft : 0,
       position: v.position,
