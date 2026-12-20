@@ -724,6 +724,12 @@ export class UI {
               '<button class="btn small" type="button" data-draw-edit="redo" disabled>REDO</button>' +
               '<button class="btn small" type="button" data-draw-edit="reverse" disabled>REVERSE</button>' +
             '</div>' +
+            '<div class="draw-toolset draw-zoom" aria-label="Canvas zoom">' +
+              '<button class="btn small" type="button" data-draw-zoom="out" aria-label="Zoom out">−</button>' +
+              '<span id="draw-zoom-value">100%</span>' +
+              '<button class="btn small" type="button" data-draw-zoom="in" aria-label="Zoom in">+</button>' +
+              '<button class="btn small" type="button" data-draw-zoom="reset">FIT</button>' +
+            '</div>' +
             '<div class="draw-presets"><span class="field-label">STARTER SHAPES</span>' +
               '<button class="btn small" type="button" data-draw-template="grand-prix">GRAND PRIX</button>' +
               '<button class="btn small" type="button" data-draw-template="flowing">FLOWING</button>' +
@@ -837,6 +843,8 @@ export class UI {
     let selectingCorner = false;
     let placingObject = false;
     let drawMode: 'freehand' | 'points' = 'freehand';
+    let zoom = 1;
+    let movingPoint = -1;
     const undoStack: Array<Array<{ x: number; z: number }>> = [];
     const redoStack: Array<Array<{ x: number; z: number }>> = [];
     const undoButton = this.root.querySelector<HTMLButtonElement>('[data-draw-edit="undo"]')!;
@@ -1007,6 +1015,11 @@ export class UI {
       g.setLineDash([5, 7]);
       g.strokeRect(10, 10, w - 20, h - 20);
       g.setLineDash([]);
+
+      g.save();
+      g.translate(w * 0.5, h * 0.5);
+      g.scale(zoom, zoom);
+      g.translate(-w * 0.5, -h * 0.5);
 
       const loopClosed = !drawing && pts.length >= 8 && previewPts.length > 2;
       canvas.dataset.loopClosed = String(loopClosed);
@@ -1187,31 +1200,28 @@ export class UI {
       } else {
         paint();
       }
+      g.restore();
       updateHistoryButtons();
-    };
-
-    const addPoint = (event: PointerEvent): void => {
-      const rect = canvas.getBoundingClientRect();
-      const point = {
-        x: ((event.clientX - rect.left) / rect.width) * canvas.width,
-        z: ((event.clientY - rect.top) / rect.height) * canvas.height,
-      };
-      const clamped = {
-        x: Math.max(12, Math.min(canvas.width - 12, point.x)),
-        z: Math.max(12, Math.min(canvas.height - 12, point.z)),
-      };
-      const last = pts[pts.length - 1];
-      if (last && Math.hypot(last.x - clamped.x, last.z - clamped.z) < 1.25) return;
-      pts.push(clamped);
-      previewLength();
     };
 
     const readCanvasPoint = (event: PointerEvent): { x: number; z: number } => {
       const rect = canvas.getBoundingClientRect();
+      const centerX = canvas.width * 0.5;
+      const centerZ = canvas.height * 0.5;
+      const screenX = ((event.clientX - rect.left) / rect.width) * canvas.width;
+      const screenZ = ((event.clientY - rect.top) / rect.height) * canvas.height;
       return {
-        x: Math.max(12, Math.min(canvas.width - 12, ((event.clientX - rect.left) / rect.width) * canvas.width)),
-        z: Math.max(12, Math.min(canvas.height - 12, ((event.clientY - rect.top) / rect.height) * canvas.height)),
+        x: Math.max(12, Math.min(canvas.width - 12, centerX + (screenX - centerX) / zoom)),
+        z: Math.max(12, Math.min(canvas.height - 12, centerZ + (screenZ - centerZ) / zoom)),
       };
+    };
+
+    const addPoint = (event: PointerEvent): void => {
+      const point = readCanvasPoint(event);
+      const last = pts[pts.length - 1];
+      if (last && Math.hypot(last.x - point.x, last.z - point.z) < 1.25) return;
+      pts.push(point);
+      previewLength();
     };
 
     const refreshFromPoints = (message: string): void => {
@@ -1235,9 +1245,9 @@ export class UI {
 
     canvas.addEventListener('pointerdown', (event) => {
       if (placingObject && built) {
-        const rect = canvas.getBoundingClientRect();
-        const canvasX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-        const canvasZ = ((event.clientY - rect.top) / rect.height) * canvas.height;
+        const canvasPoint = readCanvasPoint(event);
+        const canvasX = canvasPoint.x;
+        const canvasZ = canvasPoint.z;
         const source = boundsOf(pts);
         const world = boundsOf(built.points);
         const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
@@ -1272,9 +1282,9 @@ export class UI {
         return;
       }
       if (!drawing && activePath && cornerMarkerPoints.length) {
-        const rect = canvas.getBoundingClientRect();
-        const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
-        const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
+        const canvasPoint = readCanvasPoint(event);
+        const x = canvasPoint.x;
+        const y = canvasPoint.z;
         let hit = -1;
         let bestDistance = 22 * 22;
         cornerMarkerPoints.forEach((corner, index) => {
@@ -1296,6 +1306,23 @@ export class UI {
       }
       if (drawMode === 'points') {
         const point = readCanvasPoint(event);
+        let nearestIndex = -1;
+        let nearestDistance = 18 * 18;
+        pts.forEach((existing, index) => {
+          const distance = (existing.x - point.x) ** 2 + (existing.z - point.z) ** 2;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestIndex = index;
+          }
+        });
+        if (nearestIndex >= 0) {
+          pushHistory();
+          movingPoint = nearestIndex;
+          try { canvas.setPointerCapture(event.pointerId); } catch { /* test/synthetic pointer */ }
+          hint.textContent = 'MOVING CONTROL POINT · RELEASE TO UPDATE THE TRACK';
+          event.preventDefault();
+          return;
+        }
         const last = pts[pts.length - 1];
         if (last && Math.hypot(last.x - point.x, last.z - point.z) < 14) {
           hint.textContent = 'POINT TOO CLOSE TO THE LAST ONE · SPACE THE CORNERS OUT';
@@ -1303,7 +1330,7 @@ export class UI {
         }
         pushHistory();
         pts.push(point);
-        refreshFromPoints('POINT ADDED · KEEP PLACING CORNERS, THEN BUILD THE CIRCUIT');
+        refreshFromPoints('POINT ADDED · DRAG ANY DOT TO ADJUST ITS POSITION');
         event.preventDefault();
         return;
       }
@@ -1320,9 +1347,18 @@ export class UI {
 
     canvas.addEventListener('pointermove', (event) => {
       if (drawing) addPoint(event);
+      else if (movingPoint >= 0) {
+        pts[movingPoint] = readCanvasPoint(event);
+        paint();
+      }
     });
 
     const stop = (): void => {
+      if (movingPoint >= 0) {
+        movingPoint = -1;
+        refreshFromPoints('CONTROL POINT MOVED · THE TRACK PREVIEW HAS BEEN UPDATED');
+        return;
+      }
       if (selectingCorner) {
         selectingCorner = false;
         return;
@@ -1363,6 +1399,19 @@ export class UI {
       widthM = Number(widthInput.value);
       widthVal.textContent = widthM + ' M';
       refreshGeometry(true);
+    });
+
+    const zoomValue = this.root.querySelector<HTMLElement>('#draw-zoom-value')!;
+    const setZoom = (next: number): void => {
+      zoom = Math.max(0.75, Math.min(2.5, next));
+      zoomValue.textContent = Math.round(zoom * 100) + '%';
+      paint();
+    };
+    this.root.querySelectorAll<HTMLButtonElement>('[data-draw-zoom]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.drawZoom;
+        setZoom(action === 'in' ? zoom * 1.2 : action === 'out' ? zoom / 1.2 : 1);
+      });
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-draw-mode]').forEach((button) => {
