@@ -171,7 +171,12 @@ export function autopilot() {
         const r = data[i];
         const g = data[i + 1];
         const b = data[i + 2];
-        if (r > 215 && g < 120 && b > 80 && b < 185) {
+        // The APEX palette remaps the driver's pink marker (#ff3d81)
+        // to lime (#c8f36a) on the minimap. Accept both themes so the
+        // minimap-driven autopilot keeps finding the player after restyles.
+        const isPinkMarker = r > 215 && g < 120 && b > 80 && b < 185;
+        const isLimeMarker = r > 175 && g > 210 && b < 145;
+        if (isPinkMarker || isLimeMarker) {
           sx += x;
           sy += y;
           c++;
