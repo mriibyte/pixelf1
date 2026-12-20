@@ -8,7 +8,7 @@ export function createStarterShape(
   width = 900,
   height = 520,
 ): Pt[] {
-  const count = 220;
+  const count = 48;
   const cx = width * 0.5;
   const cz = height * 0.5;
   const rx = kind === 'kart' ? width * 0.245 : kind === 'oval' ? width * 0.333 : width * 0.309;
