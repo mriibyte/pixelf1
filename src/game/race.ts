@@ -276,6 +276,7 @@ export class Race {
   private penaltiesEnabled = true;
   private collisionsEnabled = true;
   private steerSensitivity = 1;
+  private autopilotControls: { steer: number; throttle: number; brake: number } | null = null;
   /** race control owns flags, the safety car decision and suspensions */
   private control = new RaceControl();
   /** physical safety-car entity, driven along the circuit */
@@ -975,14 +976,22 @@ export class Race {
         });
         let drive: DriveInput;
         if (car.isPlayer) {
-          drive = {
-            throttle: input.throttle,
-            brake: input.brake,
-            steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
-            ers: input.ers,
-            handbrake: input.handbrake,
-          };
-          if (this.difficulty === 'rookie') {
+          drive = this.autopilotControls
+            ? {
+                throttle: this.autopilotControls.throttle,
+                brake: this.autopilotControls.brake,
+                steer: this.autopilotControls.steer,
+                ers: false,
+                handbrake: false,
+              }
+            : {
+                throttle: input.throttle,
+                brake: input.brake,
+                steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
+                ers: input.ers,
+                handbrake: input.handbrake,
+              };
+          if (!this.autopilotControls && this.difficulty === 'rookie') {
             this.applyRookieAssist(car, surface.index, drive);
           }
           if (pit.offset !== null) this.pitSteerAssist(car, surface, pit.offset, drive);
@@ -1998,6 +2007,19 @@ export class Race {
 
   setCollisions(on: boolean): void {
     this.collisionsEnabled = on;
+  }
+
+  /** Test-only analogue input. Main exposes this only with ?test=1. */
+  setAutopilotControls(
+    controls: { steer: number; throttle: number; brake: number } | null,
+  ): void {
+    this.autopilotControls = controls
+      ? {
+          steer: Math.max(-1, Math.min(1, controls.steer)),
+          throttle: Math.max(0, Math.min(1, controls.throttle)),
+          brake: Math.max(0, Math.min(1, controls.brake)),
+        }
+      : null;
   }
 
   /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
