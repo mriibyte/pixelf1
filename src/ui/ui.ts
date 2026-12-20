@@ -14,6 +14,9 @@ import type {
   ThemeId,
   TrackDef,
   TrackSettings,
+  WeatherMode,
+  BarrierStyle,
+  SceneryKind,
 } from '../types';
 import { DEFAULT_KEYBINDS } from '../types';
 import {
@@ -439,7 +442,9 @@ export class UI {
         : o.mode === 'practice'
           ? 'START PRACTICE'
           : 'START RACE';
-    const themes: ThemeId[] = ['daylight', 'sunset', 'night', 'wet'];
+    const themes: ThemeId[] = ['daylight', 'sunset', 'night'];
+    const weatherModes: WeatherMode[] = ['dry', 'dynamic', 'wet'];
+    const barriers: BarrierStyle[] = ['concrete', 'armco', 'tecpro', 'street'];
     const kerbs: KerbStyle[] = ['redwhite', 'bluewhite', 'yellowblack'];
     this.mount(`
       <div class="ui-screen">
@@ -460,15 +465,28 @@ export class UI {
                 </div>
               </div>
 
-              <div class="field-label">ENVIRONMENT / WEATHER</div>
+              <div class="field-label">TIME OF DAY</div>
               <div class="theme-grid">
                 ${themes.map((t) => `<button class="theme-card theme-${t}${t === settings.theme ? ' active' : ''}" data-theme="${t}"><span>${THEME_LABEL[t]}</span></button>`).join('')}
               </div>
+              <div class="field-label">WEATHER SYSTEM</div>
+              <div class="seg weather-mode-options">
+                ${weatherModes.map((mode) => `<button class="segbtn${(settings.weatherMode ?? 'dynamic') === mode ? ' active' : ''}" data-weather="${mode}">${mode === 'dynamic' ? 'DYNAMIC FORECAST' : mode === 'dry' ? 'DRY' : 'WET START'}</button>`).join('')}
+              </div>
+              <div class="card-sub">DYNAMIC WEATHER CAN CHANGE MID-SESSION. THE FORECAST SHOWS RAIN PROBABILITY AND ETA.</div>
 
               <div class="field-label">KERB STYLE</div>
               <div class="seg">
                 ${kerbs.map((k) => `<button class="segbtn${k === settings.kerb ? ' active' : ''}" data-kerb="${k}"><i style="background:${KERB_PREVIEW[k]}"></i>${KERB_LABEL[k]}</button>`).join('')}
               </div>
+              <div class="field-label">BARRIER SYSTEM</div>
+              <div class="seg barrier-options">
+                ${barriers.map((barrier) => `<button class="segbtn${(settings.barrierStyle ?? 'armco') === barrier ? ' active' : ''}" data-barrier="${barrier}">${barrier.toUpperCase()}</button>`).join('')}
+              </div>
+              <label class="field">
+                <span class="field-label">RUNOFF BEFORE BARRIER <b id="val-runoff">${settings.runoffWidth ?? 6} M</b></span>
+                <input class="range" type="range" min="2" max="22" step="1" value="${settings.runoffWidth ?? 6}" data-runoff />
+              </label>
             </div>
 
             <div class="setup-col">
@@ -706,6 +724,26 @@ export class UI {
             '<label class="field draw-control"><span class="field-label">SMOOTHNESS <b id="draw-smooth-val">58%</b></span><input class="range" type="range" min="0" max="100" step="1" value="58" id="draw-smooth" /><small>LOW PRESERVES SHARP TURNS · HIGH CLEANS POINTER WOBBLE</small></label>' +
             '<label class="field draw-control"><span class="field-label">TRACK WIDTH <b id="draw-width-val">14 M</b></span><input class="range" type="range" min="8" max="24" step="1" value="14" id="draw-width" /><small>SET THE TARMAC WIDTH BEFORE BUILDING</small></label>' +
           '</div>' +
+          '<div class="draw-env-controls">' +
+            '<div class="field-label">CIRCUIT ENVIRONMENT BUILDER</div>' +
+            '<div class="env-placement-row">' +
+              '<select class="textin" id="env-object-kind">' +
+                '<option value="grandstand">GRANDSTAND</option><option value="billboard">TRACKSIDE BOARD</option>' +
+                '<option value="building">BUILDING</option><option value="hotel">HOTEL</option><option value="tree">TREE</option>' +
+                '<option value="tunnel">TUNNEL</option><option value="water">WATER / HARBOUR</option>' +
+              '</select>' +
+              '<button class="btn small" id="env-place-object" type="button">PLACE OBJECT ON MAP</button>' +
+              '<button class="btn small" id="env-remove-object" type="button">REMOVE LAST</button>' +
+              '<span class="card-sub" id="env-placement-note">BUILD THE TRACK, THEN PLACE OBJECTS BY CLICKING THE MAP.</span>' +
+            '</div>' +
+            '<div class="env-tuning-grid">' +
+              '<label class="field"><span class="field-label">START / FINISH POSITION <b id="env-start-value">0%</b></span><input class="range" type="range" id="env-start-offset" min="0" max="98" step="1" value="0" /></label>' +
+              '<label class="field"><span class="field-label">PIT ENTRY POSITION <b id="env-pit-value">86%</b></span><input class="range" type="range" id="env-pit-entry" min="72" max="96" step="1" value="86" /></label>' +
+              '<label class="field"><span class="field-label">ELEVATION SCALE <b id="env-elevation-value">1.0×</b></span><input class="range" type="range" id="env-elevation" min="35" max="250" step="5" value="100" /></label>' +
+              '<label class="field"><span class="field-label">RUNOFF WIDTH <b id="env-runoff-value">6 M</b></span><input class="range" type="range" id="env-runoff" min="2" max="22" step="1" value="6" /></label>' +
+              '<label class="field"><span class="field-label">BARRIER STYLE</span><select class="textin" id="env-barrier"><option value="armco">ARMCO / RAIL</option><option value="concrete">CONCRETE WALL</option><option value="tecpro">TECPRO BLOCKS</option><option value="street">STREET WALL</option></select></label>' +
+            '</div>' +
+          '</div>' +
           '<div class="draw-layout hidden" id="draw-layout">' +
             '<div class="layout-head"><span class="field-label">CORNERS & DRS · DETECTED FROM THE BUILT LINE</span><b id="layout-len">0.00 KM</b></div>' +
             '<div class="corner-bank hidden" id="corner-bank-panel">' +
@@ -748,6 +786,19 @@ export class UI {
     const lenEl = this.root.querySelector<HTMLElement>('#layout-len')!;
     const buildBtn = this.root.querySelector<HTMLElement>('[data-act="build"]')!;
     const saveBtn = this.root.querySelector<HTMLElement>('[data-act="save"]')!;
+    const envObjectKind = this.root.querySelector<HTMLSelectElement>('#env-object-kind')!;
+    const envPlaceButton = this.root.querySelector<HTMLButtonElement>('#env-place-object')!;
+    const envRemoveButton = this.root.querySelector<HTMLButtonElement>('#env-remove-object')!;
+    const envPlacementNote = this.root.querySelector<HTMLElement>('#env-placement-note')!;
+    const envStart = this.root.querySelector<HTMLInputElement>('#env-start-offset')!;
+    const envPit = this.root.querySelector<HTMLInputElement>('#env-pit-entry')!;
+    const envElevation = this.root.querySelector<HTMLInputElement>('#env-elevation')!;
+    const envRunoff = this.root.querySelector<HTMLInputElement>('#env-runoff')!;
+    const envBarrier = this.root.querySelector<HTMLSelectElement>('#env-barrier')!;
+    const envStartValue = this.root.querySelector<HTMLElement>('#env-start-value')!;
+    const envPitValue = this.root.querySelector<HTMLElement>('#env-pit-value')!;
+    const envElevationValue = this.root.querySelector<HTMLElement>('#env-elevation-value')!;
+    const envRunoffValue = this.root.querySelector<HTMLElement>('#env-runoff-value')!;
 
     let pts: Array<{ x: number; z: number }> = [];
     let previewPts: Array<{ x: number; z: number }> = [];
@@ -764,7 +815,41 @@ export class UI {
     let selectedCorner = -1;
     let activePath: TrackPath | null = null;
     let selectingCorner = false;
+    let placingObject = false;
     const sessionId = 'custom-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+
+    const applyEnvironmentSettings = (def: TrackDef): void => {
+      const old = def.environment ?? {};
+      def.environment = {
+        ...old,
+        startOffset: Number(envStart.value) / 100,
+        pitEntryPosition: Number(envPit.value) / 100,
+        elevationScale: Number(envElevation.value) / 100,
+        runoffWidth: Number(envRunoff.value),
+        barrierStyle: envBarrier.value as 'concrete' | 'armco' | 'tecpro' | 'street',
+      };
+      if (!def.environment.objects) def.environment.objects = [];
+    };
+    const updateEnvironmentLabels = (): void => {
+      envStartValue.textContent = envStart.value + '%';
+      envPitValue.textContent = envPit.value + '%';
+      envElevationValue.textContent = (Number(envElevation.value) / 100).toFixed(2) + '×';
+      envRunoffValue.textContent = envRunoff.value + ' M';
+      envPlacementNote.textContent = built
+        ? 'OBJECTS: ' + (built.environment?.objects?.length ?? 0) + ' · CLICK MAP TO PLACE THE SELECTED OBJECT.'
+        : 'BUILD THE TRACK, THEN PLACE OBJECTS BY CLICKING THE MAP.';
+    };
+    [envStart, envPit, envElevation, envRunoff, envBarrier].forEach((el) => {
+      el.addEventListener('input', () => {
+        if (built) applyEnvironmentSettings(built);
+        updateEnvironmentLabels();
+      });
+      el.addEventListener('change', () => {
+        if (built) applyEnvironmentSettings(built);
+        updateEnvironmentLabels();
+      });
+    });
+    updateEnvironmentLabels();
 
     const boundsOf = (points: Array<{ x: number; z: number }>) => {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -1051,6 +1136,46 @@ export class UI {
     };
 
     canvas.addEventListener('pointerdown', (event) => {
+      if (placingObject && built) {
+        const rect = canvas.getBoundingClientRect();
+        const canvasX = ((event.clientX - rect.left) / rect.width) * canvas.width;
+        const canvasZ = ((event.clientY - rect.top) / rect.height) * canvas.height;
+        const source = boundsOf(pts);
+        const world = boundsOf(built.points);
+        const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
+        const sourceDepth = Math.max(1e-6, source.maxZ - source.minZ);
+        const worldWidth = Math.max(1e-6, world.maxX - world.minX);
+        const worldDepth = Math.max(1e-6, world.maxZ - world.minZ);
+        const scale = Math.min(sourceWidth / worldWidth, sourceDepth / worldDepth);
+        const sourceCenterX = (source.minX + source.maxX) * 0.5;
+        const sourceCenterZ = (source.minZ + source.maxZ) * 0.5;
+        const worldCenterX = (world.minX + world.maxX) * 0.5;
+        const worldCenterZ = (world.minZ + world.maxZ) * 0.5;
+        const x = worldCenterX + (canvasX - sourceCenterX) / scale;
+        const z = worldCenterZ + (canvasZ - sourceCenterZ) / scale;
+        const kind = envObjectKind.value as SceneryKind;
+        const nearest = built.points.reduce((best, point, index) => {
+          const distance = (point.x - x) ** 2 + (point.z - z) ** 2;
+          return distance < best.distance ? { index, distance } : best;
+        }, { index: 0, distance: Infinity });
+        const next = built.points[(nearest.index + 1) % built.points.length];
+        const current = built.points[nearest.index];
+        const rotation = kind === 'tunnel' ? Math.atan2(next.x - current.x, next.z - current.z) : 0;
+        built.environment ??= {};
+        built.environment.objects ??= [];
+        built.environment.objects.push({
+          id: 'placed-' + Date.now().toString(36) + '-' + built.environment.objects.length,
+          kind, x, z, rotation, scale: 1,
+        });
+        applyEnvironmentSettings(built);
+        updateEnvironmentLabels();
+        g.fillStyle = '#c8f36a';
+        g.beginPath();
+        g.arc(canvasX, canvasZ, 6, 0, Math.PI * 2);
+        g.fill();
+        event.preventDefault();
+        return;
+      }
       if (!drawing && activePath && cornerMarkerPoints.length) {
         const rect = canvas.getBoundingClientRect();
         const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
@@ -1201,6 +1326,24 @@ export class UI {
       buildBtn.classList.add('hidden');
       saveBtn.classList.remove('hidden');
       saveBtn.textContent = 'SAVE CIRCUIT';
+    });
+
+    envPlaceButton.addEventListener('click', () => {
+      if (!built) {
+        envPlacementNote.textContent = 'BUILD THE CIRCUIT FIRST, THEN PLACE OBJECTS.';
+        return;
+      }
+      placingObject = !placingObject;
+      envPlaceButton.classList.toggle('active', placingObject);
+      envPlaceButton.textContent = placingObject ? 'CLICK MAP TO PLACE · DONE' : 'PLACE OBJECT ON MAP';
+      envPlacementNote.textContent = placingObject
+        ? 'CLICK A POSITION ON THE MAP. OBJECTS ARE SAVED WITH THE CIRCUIT.'
+        : 'OBJECT PLACEMENT PAUSED.';
+    });
+    envRemoveButton.addEventListener('click', () => {
+      if (!built?.environment?.objects?.length) return;
+      built.environment.objects.pop();
+      updateEnvironmentLabels();
     });
 
     saveBtn.addEventListener('click', () => {
