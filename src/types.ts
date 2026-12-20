@@ -7,6 +7,27 @@ import type { TyreCompound } from './car/tyres';
 
 export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
 export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
+export type WeatherMode = 'dry' | 'dynamic' | 'wet';
+export type BarrierStyle = 'concrete' | 'armco' | 'tecpro' | 'street';
+export type SceneryKind = 'grandstand' | 'billboard' | 'building' | 'hotel' | 'tree' | 'tunnel' | 'water';
+
+export interface SceneryPlacement {
+  id: string;
+  kind: SceneryKind;
+  x: number;
+  z: number;
+  rotation: number;
+  scale: number;
+}
+
+export interface TrackEnvironment {
+  objects?: SceneryPlacement[];
+  startOffset?: number;
+  pitEntryPosition?: number;
+  runoffWidth?: number;
+  barrierStyle?: BarrierStyle;
+  elevationScale?: number;
+}
 export type Difficulty = 'rookie' | 'pro' | 'ace';
 export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';
 
@@ -46,6 +67,7 @@ export interface TrackDef {
   width?: number;
   /** per-track kerb override; falls back to global settings */
   kerb?: KerbStyle;
+  environment?: TrackEnvironment;
 }
 
 export interface TrackSettings {
@@ -56,6 +78,9 @@ export interface TrackSettings {
   tyre: TyreCompound;
   /** player starting grid slot, 1 (pole) to 10 (last); ignored in time trial */
   grid?: number;
+  weatherMode?: WeatherMode;
+  barrierStyle?: BarrierStyle;
+  runoffWidth?: number;
 }
 
 export interface LiveryConfig {
@@ -79,6 +104,7 @@ export interface SavedTrack {
   elevation?: number;
   elevationProfile?: number[];
   theme?: ThemeId;
+  environment?: TrackEnvironment;
 }
 
 export interface AudioSettings {
@@ -148,6 +174,9 @@ export const DEFAULT_SETTINGS: TrackSettings = {
   theme: 'daylight',
   tyre: 'medium',
   grid: 10,
+  weatherMode: 'dynamic',
+  barrierStyle: 'armco',
+  runoffWidth: 6,
 };
 
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {

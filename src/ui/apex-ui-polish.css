@@ -240,3 +240,37 @@
 #hud .tower-row:not(.quali) { grid-template-columns:22px 24px minmax(0,1fr) 38px 11px; }
 #hud .tower-row.quali { grid-template-columns:30px 24px minmax(64px,1fr) 78px 58px; }
 #hud .tower-num { color:var(--apex-lime,#c8f36a); font:800 8px ui-monospace,monospace; text-align:center; opacity:.88; }
+
+
+/* Environment editor is a compact workbench below the track canvas. */
+#ui .draw-env-controls {
+  display:grid;
+  gap:10px;
+  min-width:0;
+  padding:12px;
+  border:1px solid rgba(224,234,220,.12);
+  border-radius:8px;
+  background:rgba(13,20,17,.82);
+}
+#ui .env-placement-row {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+}
+#ui .env-placement-row .textin { min-width:150px; flex:1 1 180px; }
+#ui .env-placement-row .card-sub { flex:1 1 260px; }
+#ui .env-tuning-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+  gap:10px;
+  min-width:0;
+}
+#ui .env-tuning-grid .field { min-width:0; }
+#ui #env-place-object.active { border-color:var(--lime); color:var(--lime); }
+#ui .draw-env-controls .field-label { margin-bottom:5px; }
+@media (max-width:720px) {
+  #ui .env-placement-row { align-items:stretch; }
+  #ui .env-placement-row > * { width:100%; }
+  #ui .env-tuning-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
