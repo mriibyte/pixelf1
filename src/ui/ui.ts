@@ -34,6 +34,7 @@ import {
   THEME_LABEL,
 } from '../types';
 import { buildDrawnTrack, polylineLength, validateDrawnOverlapCount } from '../track/loopBuilder';
+import { createStarterShape } from '../track/starterShapes';
 import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
 import { validatePitLaneGeometry } from '../track/geometry';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
@@ -1232,43 +1233,6 @@ export class UI {
       updateHistoryButtons();
     };
 
-    const generateStarterShape = (kind: string): Array<{ x: number; z: number }> => {
-      const count = 220;
-      const cx = canvas.width * 0.5;
-      const cz = canvas.height * 0.5;
-      const rx = kind === 'kart' ? 220 : kind === 'oval' ? 300 : 278;
-      const rz = kind === 'kart' ? 142 : kind === 'oval' ? 142 : 176;
-      return Array.from({ length: count }, (_, index) => {
-        const t = (index / count) * Math.PI * 2;
-        const c = Math.cos(t);
-        const sn = Math.sin(t);
-        let x = c;
-        let z = sn;
-        if (kind === 'grand-prix') {
-          x = c + 0.13 * Math.cos(2 * t) - 0.045 * Math.sin(5 * t);
-          z = sn + 0.12 * Math.sin(2 * t + 0.3) + 0.045 * Math.cos(4 * t);
-        } else if (kind === 'flowing') {
-          const r = 1 + 0.105 * Math.sin(2 * t + 0.4) + 0.045 * Math.cos(5 * t - 0.2);
-          x = c * r; z = sn * r;
-        } else if (kind === 'technical') {
-          const r = 1 + 0.085 * Math.cos(4 * t + 0.3) + 0.04 * Math.sin(7 * t);
-          x = c * r; z = sn * r;
-        } else if (kind === 'street') {
-          x = c + 0.13 * Math.cos(2 * t) + 0.035 * Math.sin(5 * t);
-          z = 0.92 * sn + 0.09 * Math.sin(3 * t);
-        } else if (kind === 'oval') {
-          x = c; z = sn;
-        } else if (kind === 'kart') {
-          const r = 1 + 0.065 * Math.sin(4 * t + 0.4);
-          x = c * r; z = sn * r;
-        }
-        return {
-          x: Math.max(34, Math.min(canvas.width - 34, cx + x * rx)),
-          z: Math.max(34, Math.min(canvas.height - 34, cz + z * rz)),
-        };
-      });
-    };
-
     canvas.addEventListener('pointerdown', (event) => {
       if (placingObject && built) {
         const rect = canvas.getBoundingClientRect();
@@ -1433,7 +1397,7 @@ export class UI {
       button.addEventListener('click', () => {
         pushHistory();
         const kind = button.dataset.drawTemplate ?? 'flowing';
-        pts = generateStarterShape(kind);
+        pts = createStarterShape(kind as 'grand-prix' | 'flowing' | 'technical' | 'street' | 'oval' | 'kart', canvas.width, canvas.height);
         drawMode = 'freehand';
         this.root.querySelectorAll('[data-draw-mode]').forEach((item) => item.classList.toggle('active', item.getAttribute('data-draw-mode') === drawMode));
         refreshFromPoints(kind.toUpperCase().replace('-', ' ') + ' STARTER LOADED · EDIT THE SHAPE OR BUILD IT.');
