@@ -713,6 +713,25 @@ export class UI {
       '<div class="ui-screen">' +
         '<div class="panel-wide draw-panel">' +
           '<div class="screen-head"><h2>DRAW A CIRCUIT</h2><span class="mode-tag">TRACK DESIGNER</span></div>' +
+          '<div class="draw-toolbar">' +
+            '<div class="draw-toolset" aria-label="Drawing mode">' +
+              '<button class="btn small active" type="button" data-draw-mode="freehand">FREEHAND</button>' +
+              '<button class="btn small" type="button" data-draw-mode="points">PLACE POINTS</button>' +
+            '</div>' +
+            '<div class="draw-toolset" aria-label="Edit track">' +
+              '<button class="btn small" type="button" data-draw-edit="undo" disabled>UNDO</button>' +
+              '<button class="btn small" type="button" data-draw-edit="redo" disabled>REDO</button>' +
+              '<button class="btn small" type="button" data-draw-edit="reverse" disabled>REVERSE</button>' +
+            '</div>' +
+            '<div class="draw-presets"><span class="field-label">STARTER SHAPES</span>' +
+              '<button class="btn small" type="button" data-draw-template="grand-prix">GRAND PRIX</button>' +
+              '<button class="btn small" type="button" data-draw-template="flowing">FLOWING</button>' +
+              '<button class="btn small" type="button" data-draw-template="technical">TECHNICAL</button>' +
+              '<button class="btn small" type="button" data-draw-template="street">STREET</button>' +
+              '<button class="btn small" type="button" data-draw-template="oval">OVAL</button>' +
+              '<button class="btn small" type="button" data-draw-template="kart">KART</button>' +
+            '</div>' +
+          '</div>' +
           '<div class="draw-wrap">' +
             '<canvas id="draw-canvas" class="draw-canvas" width="900" height="520"></canvas>' +
             '<div class="draw-hint" id="draw-hint">DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER</div>' +
@@ -816,6 +835,24 @@ export class UI {
     let activePath: TrackPath | null = null;
     let selectingCorner = false;
     let placingObject = false;
+    let drawMode: 'freehand' | 'points' = 'freehand';
+    const undoStack: Array<Array<{ x: number; z: number }>> = [];
+    const redoStack: Array<Array<{ x: number; z: number }>> = [];
+    const undoButton = this.root.querySelector<HTMLButtonElement>('[data-draw-edit="undo"]')!;
+    const redoButton = this.root.querySelector<HTMLButtonElement>('[data-draw-edit="redo"]')!;
+    const reverseButton = this.root.querySelector<HTMLButtonElement>('[data-draw-edit="reverse"]')!;
+    const copyPoints = (source: Array<{ x: number; z: number }>) => source.map((point) => ({ ...point }));
+    const updateHistoryButtons = (): void => {
+      undoButton.disabled = undoStack.length === 0;
+      redoButton.disabled = redoStack.length === 0;
+      reverseButton.disabled = pts.length < 3;
+    };
+    const pushHistory = (): void => {
+      undoStack.push(copyPoints(pts));
+      if (undoStack.length > 60) undoStack.shift();
+      redoStack.length = 0;
+      updateHistoryButtons();
+    };
     const sessionId = 'custom-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
 
     const applyEnvironmentSettings = (def: TrackDef): void => {
@@ -1001,6 +1038,38 @@ export class UI {
         }
       }
 
+      if (drawMode === 'points' && !drawing && pts.length) {
+        pts.forEach((point, index) => {
+          g.beginPath();
+          g.arc(point.x, point.z, index === 0 ? 6 : 4, 0, Math.PI * 2);
+          g.fillStyle = index === 0 ? '#c8f36a' : '#f5c451';
+          g.fill();
+          g.strokeStyle = '#101820';
+          g.lineWidth = 1.5;
+          g.stroke();
+        });
+      }
+
+      if (built?.environment?.objects?.length && pts.length && built.points.length) {
+        const source = boundsOf(pts);
+        const world = boundsOf(built.points);
+        built.environment.objects.forEach((object, index) => {
+          const marker = worldToCanvas({ x: object.x, z: object.z }, world, source);
+          g.beginPath();
+          g.arc(marker.x, marker.z, 7, 0, Math.PI * 2);
+          g.fillStyle = '#c8f36a';
+          g.fill();
+          g.lineWidth = 2;
+          g.strokeStyle = '#101820';
+          g.stroke();
+          g.fillStyle = '#08110d';
+          g.font = 'bold 9px monospace';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(String(index + 1), marker.x, marker.z + 0.5);
+        });
+      }
+
       if (!drawing && cornerMarkerPoints.length) {
         cornerMarkerPoints.forEach((corner, index) => {
           g.beginPath();
@@ -1117,6 +1186,7 @@ export class UI {
       } else {
         paint();
       }
+      updateHistoryButtons();
     };
 
     const addPoint = (event: PointerEvent): void => {
