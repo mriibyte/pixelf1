@@ -1281,6 +1281,26 @@ export class UI {
         event.preventDefault();
         return;
       }
+      const pointForPlacement = drawMode === 'points' ? readCanvasPoint(event) : null;
+      if (pointForPlacement) {
+        let nearestIndex = -1;
+        let nearestDistance = 12 * 12;
+        pts.forEach((existing, index) => {
+          const distance = (existing.x - pointForPlacement.x) ** 2 + (existing.z - pointForPlacement.z) ** 2;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestIndex = index;
+          }
+        });
+        if (nearestIndex >= 0) {
+          pushHistory();
+          movingPoint = nearestIndex;
+          try { canvas.setPointerCapture(event.pointerId); } catch { /* test/synthetic pointer */ }
+          hint.textContent = 'MOVING CONTROL POINT · RELEASE TO UPDATE THE TRACK';
+          event.preventDefault();
+          return;
+        }
+      }
       if (!drawing && activePath && cornerMarkerPoints.length) {
         const canvasPoint = readCanvasPoint(event);
         const x = canvasPoint.x;
@@ -1304,32 +1324,14 @@ export class UI {
           return;
         }
       }
-      if (drawMode === 'points') {
-        const point = readCanvasPoint(event);
-        let nearestIndex = -1;
-        let nearestDistance = 18 * 18;
-        pts.forEach((existing, index) => {
-          const distance = (existing.x - point.x) ** 2 + (existing.z - point.z) ** 2;
-          if (distance < nearestDistance) {
-            nearestDistance = distance;
-            nearestIndex = index;
-          }
-        });
-        if (nearestIndex >= 0) {
-          pushHistory();
-          movingPoint = nearestIndex;
-          try { canvas.setPointerCapture(event.pointerId); } catch { /* test/synthetic pointer */ }
-          hint.textContent = 'MOVING CONTROL POINT · RELEASE TO UPDATE THE TRACK';
-          event.preventDefault();
-          return;
-        }
+      if (pointForPlacement) {
         const last = pts[pts.length - 1];
-        if (last && Math.hypot(last.x - point.x, last.z - point.z) < 14) {
+        if (last && Math.hypot(last.x - pointForPlacement.x, last.z - pointForPlacement.z) < 14) {
           hint.textContent = 'POINT TOO CLOSE TO THE LAST ONE · SPACE THE CORNERS OUT';
           return;
         }
         pushHistory();
-        pts.push(point);
+        pts.push(pointForPlacement);
         refreshFromPoints('POINT ADDED · DRAG ANY DOT TO ADJUST ITS POSITION');
         event.preventDefault();
         return;
