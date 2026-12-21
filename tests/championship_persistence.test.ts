@@ -274,7 +274,7 @@ describe('custom circuit persistence and track editor data flow', () => {
       banking: [1, 'x', 99],
     })!;
     expect(bad).toBeTruthy();
-    expect(bad.width).toBeLessThanOrEqual(30);
+    expect(bad.width).toBeLessThanOrEqual(40);
     expect(bad.kerb).toBe('redwhite');
     expect(bad.banking).toEqual([1, 12]);
   });

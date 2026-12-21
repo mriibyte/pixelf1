@@ -18,6 +18,9 @@ export interface SceneryPlacement {
   z: number;
   rotation: number;
   scale: number;
+  /** Optional footprint overrides kept from older map-placed scenery. */
+  length?: number;
+  width?: number;
 }
 
 export interface TrackEnvironment {
@@ -28,6 +31,80 @@ export interface TrackEnvironment {
   barrierStyle?: BarrierStyle;
   elevationScale?: number;
 }
+/** One control point of the closed cubic Bezier circuit spline. */
+export interface SplineNode {
+  x: number;
+  z: number;
+  /** Incoming handle offset from the node, in metres. */
+  hIn?: Pt;
+  /** Outgoing handle offset from the node, in metres. */
+  hOut?: Pt;
+  /** When true the two handles are not kept collinear. */
+  broken?: boolean;
+}
+
+export type ObjectType =
+  | 'grandstand'
+  | 'building'
+  | 'hotel'
+  | 'tree'
+  | 'adboard'
+  | 'bridge'
+  | 'tunnel'
+  | 'water'
+  | 'marshal';
+
+export interface ObjectSpan {
+  /** Start distance from the start/finish line, in metres along the lap. */
+  from: number;
+  /** End distance from the start/finish line, in metres along the lap. */
+  to: number;
+  /** Lateral offset from the centreline, in metres (positive = right). */
+  lateral: number;
+}
+
+/** A placed scenery object. Span objects follow the track between from and to. */
+export interface TrackObject {
+  id: string;
+  type: ObjectType;
+  x: number;
+  z: number;
+  y?: number;
+  rotY: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  width: number;
+  length: number;
+  height: number;
+  span?: ObjectSpan;
+}
+
+export type KerbSide = 'left' | 'right' | 'both';
+
+export interface KerbSection {
+  id: string;
+  /** Start of the section as a fraction of the lap, 0..1. */
+  from: number;
+  /** End of the section as a fraction of the lap, 0..1 (may wrap). */
+  to: number;
+  sides: KerbSide;
+  style: KerbStyle;
+  /** Kerb width in metres. */
+  width: number;
+}
+
+export interface PitConfig {
+  /** Pit lane opening, in metres from the start/finish line along the lap. */
+  entry: number;
+  /** Pit lane exit / rejoin, in metres from the start/finish line along the lap. */
+  exit: number;
+  /** Outer edge lateral offset from the centreline, in metres. */
+  outer: number;
+  /** Optional inner edge offset; defaults to half track width + 2.2 m. */
+  inner?: number;
+}
+
 export type Difficulty = 'rookie' | 'pro' | 'ace';
 export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';
 
@@ -68,6 +145,18 @@ export interface TrackDef {
   /** per-track kerb override; falls back to global settings */
   kerb?: KerbStyle;
   environment?: TrackEnvironment;
+  /** Authoritative editable spline control points. */
+  nodes?: SplineNode[];
+  /** Distance along the raw spline where the start/finish line sits, in metres. */
+  startOffset?: number;
+  /** Authored kerb sections. When absent kerbs are placed automatically. */
+  kerbs?: KerbSection[];
+  /** Authored pit lane geometry relative to the start/finish line. */
+  pit?: PitConfig;
+  /** Authored scenery objects. */
+  objects?: TrackObject[];
+  /** Editor data format version. */
+  version?: number;
 }
 
 export interface TrackSettings {
@@ -105,6 +194,13 @@ export interface SavedTrack {
   elevationProfile?: number[];
   theme?: ThemeId;
   environment?: TrackEnvironment;
+  /** Track Studio spline data and authored features. */
+  nodes?: SplineNode[];
+  startOffset?: number;
+  kerbs?: KerbSection[];
+  pit?: PitConfig;
+  objects?: TrackObject[];
+  version?: number;
 }
 
 export interface AudioSettings {

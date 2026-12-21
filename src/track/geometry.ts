@@ -20,10 +20,13 @@ import {
   PIT_EXIT_GAP,
   PIT_WALL_HEIGHT,
   PIT_WALL_THICKNESS,
+  buildPitLane,
   inPitWindow,
   pitBay,
   type PitLane,
 } from './pit';
+import { buildObjectGroup } from './objects';
+import type { KerbStyle } from '../types';
 import type { ThemeConfig } from '../core/environment';
 import { isWithinPitLaneExclusionZone, type PointXZ } from './scenery';
 import { sceneryProfileFor } from './environmentProfiles';
@@ -308,6 +311,8 @@ export interface BuiltCircuit {
   path: TrackPath;
   startLights: StartLight[];
   pitLane: PitLane;
+  /** Number of authored scenery objects placed from the track definition. */
+  authoredObjects: number;
   /** Floating mission marker above the player's actual pit box. */
   pitMarker: THREE.Group;
   dispose: () => void;
@@ -604,31 +609,73 @@ export function buildCircuit(
   }
 
   // ---- kerbs ------------------------------------------------------------
-  const kerbTex = track(kerbTexture(settings.kerb as never));
-  const kerbMat = track(
-    new THREE.MeshPhongMaterial({
-      map: kerbTex,
-      flatShading: true,
-      side: THREE.DoubleSide,
-      emissive: new THREE.Color(0x000000).setScalar(theme.kerbGlow),
-      shininess: theme.wet ? 90 : 30,
-    }),
-  );
-  kerbMat.name = 'road-kerb';
+  const kerbMats = new Map<string, THREE.MeshPhongMaterial>();
+  const kerbMatFor = (style: string): THREE.MeshPhongMaterial => {
+    let m = kerbMats.get(style);
+    if (!m) {
+      const tex = track(kerbTexture(style as KerbStyle));
+      m = track(
+        new THREE.MeshPhongMaterial({
+          map: tex,
+          flatShading: true,
+          side: THREE.DoubleSide,
+          emissive: new THREE.Color(0x000000).setScalar(theme.kerbGlow),
+          shininess: theme.wet ? 90 : 30,
+        }),
+      );
+      m.name = 'road-kerb';
+      kerbMats.set(style, m);
+    }
+    return m;
+  };
   const gravelTex = track(concreteTexture());
   const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xc8b795, flatShading: true, side: THREE.DoubleSide }));
 
-  for (const [a, b] of kerbRuns(path)) {
+  interface KerbPlan {
+    a: number;
+    b: number;
+    sides: Array<-1 | 1>;
+    style: string;
+    width: number;
+  }
+  const kerbPlans: KerbPlan[] = [];
+  if (def.kerbs && def.kerbs.length) {
+    // Authored kerb sections replace the automatic corner kerbs.
+    for (const sec of def.kerbs) {
+      const fa = ((sec.from % 1) + 1) % 1;
+      const fb = ((sec.to % 1) + 1) % 1;
+      const a = Math.floor(fa * N) % N;
+      const b = Math.floor(fb * N) % N;
+      const span = (b - a + N) % N;
+      if (span < 2) continue;
+      kerbPlans.push({
+        a,
+        b: a + span,
+        sides: sec.sides === 'left' ? [-1] : sec.sides === 'right' ? [1] : [-1, 1],
+        style: sec.style,
+        width: Math.max(0.5, Math.min(4, sec.width)),
+      });
+    }
+  } else {
+    for (const [a, b] of kerbRuns(path)) {
+      kerbPlans.push({ a, b, sides: [-1, 1], style: settings.kerb, width: 1.65 });
+    }
+  }
+
+  for (const plan of kerbPlans) {
+    const { a, b } = plan;
     const seq: PathSample[] = [];
     for (let i = a; i <= b; i++) seq.push(path.sample(i));
     if (seq.length < 3) continue;
-    for (const sign of [-1, 1]) {
+    const kerbMat = kerbMatFor(plan.style);
+    const kerbWidth = plan.width;
+    for (const sign of plan.sides) {
       const kerb = new THREE.Mesh(
         buildStrip(seq, {
           aOff: sign * (hw - 0.05),
           bOff: (i: number) =>
             sign * safeLateralOffset(
-              clearance[path.wrap(i)], hw, hw + 1.65, 0.3,
+              clearance[path.wrap(i)], hw, hw + kerbWidth, 0.3,
               sideClearanceLimit(path, clearance[path.wrap(i)], i, sign, 0.3),
             ),
           aY: (c) => c.y + 0.05,
@@ -648,12 +695,12 @@ export function buildCircuit(
         buildStrip(seq, {
           aOff: (i: number) =>
             sign * safeLateralOffset(
-              clearance[path.wrap(i)], hw, hw + 1.65, 0.25,
+              clearance[path.wrap(i)], hw, hw + kerbWidth, 0.25,
               sideClearanceLimit(path, clearance[path.wrap(i)], i, sign, 0.25),
             ),
           bOff: (i: number) =>
             sign * safeLateralOffset(
-              clearance[path.wrap(i)], hw, hw + 8.5, 0.25,
+              clearance[path.wrap(i)], hw, hw + kerbWidth + 6.8, 0.25,
               sideClearanceLimit(path, clearance[path.wrap(i)], i, sign, 0.25),
             ),
           // Flat and just clear of the grass apron across its whole width.
@@ -684,36 +731,22 @@ export function buildCircuit(
   // rejoins just after the start/finish line.
   // A full-length pit lane: a genuine service road alongside the circuit,
   // wide enough to drive through and long enough for ten spaced boxes.
-  const pitFrom = env.pitEntryPosition == null ? N - 78 : path.wrap(Math.round(Math.max(0.72, Math.min(0.96, env.pitEntryPosition)) * N));
-  const pitTo = 24;
-  const pitSpan = N - pitFrom + pitTo;
-  let pitClear = Infinity;
-  for (let i = pitFrom; i <= pitFrom + pitSpan; i++) {
-    pitClear = Math.min(pitClear, pitClearance[path.wrap(i)]);
-  }
-  // Keep the lane's outer edge clear of any other stretch of the lap: the
-  // distance is measured between centre-lines, so subtract both half-widths
-  // and a safety margin instead of treating it as a lateral offset.
-  const pitOuter = pitOuterOffset(pitClear, hw);
-  const pitInner = hw + 2.2;
-  const laneWidth = pitOuter - pitInner;
-  // Two real lanes: a fast through lane on the wall side and a service lane
-  // on the garage side, where the bays sit, so a stopped car never blocks
-  // the lane and several cars can pit at once.
-  const fastLane = pitInner + Math.min(3.6, laneWidth * 0.24);
-  const serviceLane = Math.min(
-    pitOuter - 0.8,
-    Math.max(fastLane + 3.6, pitOuter - 3.0),
-  );
-  const pitLane: PitLane = {
-    entry: pitFrom,
-    span: pitSpan,
-    boxIndex: (pitFrom + PIT_BOX_AFTER_ENTRY) % N,
-    inner: pitInner,
-    outer: pitOuter,
-    fastLane,
-    serviceLane,
-  };
+  const defaultPitEntry = env.pitEntryPosition == null
+    ? N - 78
+    : path.wrap(Math.round(Math.max(0.72, Math.min(0.96, env.pitEntryPosition)) * N));
+  // Authored pit geometry (metres from start/finish) wins; otherwise the
+  // classic layout is rebuilt. Both produce the two-lane finish pit.
+  const pitLane: PitLane = buildPitLane({
+    count: N,
+    spacing: path.spacing,
+    halfWidth: hw,
+    clearance: pitClearance,
+    lapLength: path.length,
+    pit: def.pit,
+    defaultEntry: defaultPitEntry,
+    defaultExit: 24,
+  });
+  const pitFrom = pitLane.entry;
   // the lane concrete, its walls and its bays all run entry..entry+span
   const pitSamples = rangeSamples(path, pitFrom, pitFrom + pitLane.span + 1);
   const pitLaneCenterline: PointXZ[] = pitSamples.map((sample) => ({
@@ -1171,7 +1204,9 @@ export function buildCircuit(
     0.02, 0.07, 0.12, 0.17, 0.225, 0.28, 0.335, 0.39, 0.445, 0.5, 0.555,
     0.61, 0.665, 0.72, 0.775, 0.83, 0.885, 0.94, 0.975,
   ];
-  standSpots.forEach((f, i) => {
+  // Hand-placed Track Studio scenery replaces the generic grandstands.
+  const customScenery = (def.objects?.length ?? 0) > 0;
+  if (!customScenery) standSpots.forEach((f, i) => {
     const idx = Math.floor(f * N);
     const s = path.sample(idx);
     const main = i === 0;
@@ -1571,7 +1606,7 @@ export function buildCircuit(
   );
   let tents = 0;
   let tentGuard = 0;
-  while (tents < 10 && tentGuard < 500) {
+  while (!customScenery && tents < 10 && tentGuard < 500) {
     tentGuard++;
     const idx = Math.floor(Math.random() * N);
     const s = path.sample(idx);
@@ -1814,11 +1849,21 @@ export function buildCircuit(
     );
   }
 
+  // ---- authored Track Studio scenery objects -----------------------------
+  if (def.objects && def.objects.length) {
+    for (const obj of def.objects) {
+      const prop = buildObjectGroup(obj, path);
+      if (!obj.span) prop.position.y = path.terrainY(obj.x, obj.z) + (obj.y ?? 0);
+      group.add(prop);
+    }
+  }
+
   return {
     group,
     path,
     startLights,
     pitLane,
+    authoredObjects: def.objects?.length ?? 0,
     pitMarker,
     dispose() {
       group.traverse((o) => {

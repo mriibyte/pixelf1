@@ -1,6 +1,7 @@
 import './style.css';
 // Load APEX visual overrides after the base stylesheet so they control the layout.
 import './ui/apex-overhaul';
+import './editor/editor.css';
 import type {
   AudioSettings,
   ControllerSettings,
@@ -24,10 +25,17 @@ import { GarageScene } from './game/garage';
 import { Race, type RaceResult } from './game/race';
 import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
+import { TrackEditor } from './editor/editor';
+import {
+  blankDoc,
+  docFromTrack,
+  docToSavedTrack,
+  savedToDef,
+  type EditorDoc,
+} from './editor/document';
 import {
   effectiveSettings,
   savedToTrackDef,
-  trackDefToSaved,
 } from './track/custom';
 import {
   loadAudioSettings,
@@ -84,6 +92,7 @@ class App {
   private hud: Hud;
   private garage: GarageScene;
   private race: Race | null = null;
+  private editor: TrackEditor | null = null;
   private livery: LiveryConfig;
   private settings: TrackSettings;
   private graphics: GraphicsSettings;
@@ -313,7 +322,14 @@ class App {
   }
 
   // ------------------------------------------------------------- lifecycle
+  private disposeEditor(): void {
+    this.editor?.dispose();
+    this.editor = null;
+  }
+
   private disposeRace(): void {
+    // Leaving a screen always closes Track Studio as well.
+    this.disposeEditor();
     if (this.race) {
       this.race.dispose();
       this.race = null;
@@ -345,7 +361,7 @@ class App {
       onPractice: () => this.showTracks('practice'),
       onQualify: () => this.showTracks('qualifying'),
       onGarage: () => this.showGarage('home'),
-      onDraw: () => this.showDraw(),
+      onDraw: () => this.openEditor(null),
       onSettings: () => this.showSettings(),
     });
   }
@@ -369,7 +385,8 @@ class App {
         saveSavedTracks(this.savedTracks);
         this.showTracks(mode);
       },
-      onDraw: () => this.showDraw(),
+      onEdit: (saved) => this.openEditor(saved),
+      onDraw: () => this.openEditor(null),
       onExport: () => this.exportTracks(),
       onImport: (file) => this.importTracks(file, mode),
     });
@@ -741,19 +758,45 @@ class App {
     });
   }
 
-  // ----------------------------------------------------------------- draw
-  private showDraw(): void {
+  // --------------------------------------------------------- track studio
+  private openEditor(saved: SavedTrack | null): void {
     this.disposeRace();
-    this.ui.draw({
-      onSave: (def) => {
-        const previous = this.savedTracks.find((t) => t.id === def.id) ?? null;
-        const saved = trackDefToSaved(def, this.settings, previous);
-        this.savedTracks = [...this.savedTracks.filter((t) => t.id !== saved.id), saved];
-        const ok = saveSavedTracks(this.savedTracks);
-        this.ui.toast(ok ? `Saved "${saved.name}"` : 'SAVE FAILED · CIRCUIT NOT STORED');
-        this.showSetup(savedToTrackDef(saved), 'quick');
+    this.ui.clear();
+    const initial: EditorDoc = saved ? docFromTrack(saved, this.settings.width) : blankDoc();
+    const previous = saved ?? null;
+    this.editor = new TrackEditor({
+      root: document.body,
+      initial,
+      onBack: () => {
+        this.disposeEditor();
+        this.showTracks('quick');
       },
-      onCancel: () => this.showTracks('quick'),
+      onSave: (doc, thenRace) => {
+        const savedTrack = docToSavedTrack(doc, this.settings.kerb);
+        // Keep per-track data the editor does not own (for example the theme).
+        if (previous?.theme) savedTrack.theme = previous.theme;
+        this.savedTracks = [
+          savedTrack,
+          ...this.savedTracks.filter((t) => t.id !== savedTrack.id),
+        ];
+        const ok = saveSavedTracks(this.savedTracks);
+        if (!ok) {
+          this.editor?.notify('SAVE FAILED · CIRCUIT NOT STORED');
+          return;
+        }
+        const def = savedToDef(savedTrack, this.settings.width);
+        this.selectedTrack = def;
+        this.settings = {
+          ...this.settings,
+          width: Math.max(8, Math.min(40, savedTrack.width)),
+        };
+        saveSettings(this.settings);
+        if (thenRace) {
+          this.showSetup(def, 'quick');
+        } else {
+          this.editor?.notify(`Saved "${savedTrack.name}"`);
+        }
+      },
     });
   }
 
@@ -859,4 +902,5 @@ class App {
   }
 }
 
-new App();
+const app = new App();
+(window as unknown as { __app?: unknown }).__app = app;
