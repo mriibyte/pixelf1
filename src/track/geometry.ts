@@ -27,6 +27,7 @@ import {
 import type { ThemeConfig } from '../core/environment';
 import { isWithinPitLaneExclusionZone, type PointXZ } from './scenery';
 import { sceneryProfileFor } from './environmentProfiles';
+import { resolveKerbSegments } from './kerbSegments';
 import {
   asphaltTexture,
   barrierTexture,
@@ -387,12 +388,12 @@ export function buildCircuit(
     mesh.position.set(x, y, z);
     parent.add(mesh);
   };
-  const buildEnvironmentProp = (kind: SceneryKind, scale: number, tunnelWidth: number): THREE.Group => {
+  const buildEnvironmentProp = (kind: SceneryKind, scale: number, tunnelWidth: number, objectLength = 34): THREE.Group => {
     const prop = new THREE.Group();
     const q = Math.max(0.45, Math.min(4.5, scale));
     if (kind === 'grandstand') {
       const mats: StandMats = { step: sceneryMats.concrete, roof: sceneryMats.roof, crowd: sceneryMats.board };
-      prop.add(buildGrandstand(35 * q, 4, mats));
+      prop.add(buildGrandstand(Math.max(35, objectLength) * q, 4, mats));
     } else if (kind === 'building' || kind === 'hotel') {
       const width = (kind === 'hotel' ? 18 : 15) * q;
       const height = (kind === 'hotel' ? 17 : 24) * q;
@@ -425,16 +426,26 @@ export function buildCircuit(
     } else if (kind === 'billboard') {
       addBox(prop, 0.45 * q, 4.8 * q, 0.45 * q, sceneryMats.steel, -4.6 * q, 2.4 * q, 0);
       addBox(prop, 0.45 * q, 4.8 * q, 0.45 * q, sceneryMats.steel, 4.6 * q, 2.4 * q, 0);
-      addBox(prop, 10 * q, 3.1 * q, 0.38 * q, sceneryMats.board, 0, 5.4 * q, 0);
-      addBox(prop, 10 * q, 0.24 * q, 0.42 * q, sceneryMats.roof, 0, 7.05 * q, 0);
+      const boardLength = Math.max(10, objectLength * 0.3) * q;
+      addBox(prop, boardLength, 3.1 * q, 0.38 * q, sceneryMats.board, 0, 5.4 * q, 0);
+      addBox(prop, boardLength + 2 * q, 0.24 * q, 0.42 * q, sceneryMats.roof, 0, 7.05 * q, 0);
     } else if (kind === 'tunnel') {
       const width = tunnelWidth + 7 * q;
       const height = 8.8 * q;
-      const depth = 34 * q;
+      const depth = Math.max(34, objectLength) * q;
       addBox(prop, width, 1.7 * q, depth, sceneryMats.concrete, 0, height, 0);
       addBox(prop, 2.2 * q, height, depth, sceneryMats.concrete, -width / 2 + 1.1 * q, height / 2, 0);
       addBox(prop, 2.2 * q, height, depth, sceneryMats.concrete, width / 2 - 1.1 * q, height / 2, 0);
       addBox(prop, width - 2.2 * q, 0.35 * q, 1.4 * q, sceneryMats.roof, 0, height - 0.95 * q, depth / 2);
+    } else if (kind === 'bridge') {
+      const span = Math.max(36, objectLength) * q;
+      const deckWidth = Math.max(18, tunnelWidth) * q;
+      addBox(prop, deckWidth, 2.4 * q, span, sceneryMats.steel, 0, 8.5 * q, 0);
+      addBox(prop, deckWidth + 1.2 * q, 0.32 * q, span, sceneryMats.concrete, 0, 9.9 * q, 0);
+      for (const z of [-span * 0.36, span * 0.36]) {
+        addBox(prop, 2.5 * q, 8.3 * q, 3.2 * q, sceneryMats.concrete, -deckWidth * 0.32, 4.15 * q, z);
+        addBox(prop, 2.5 * q, 8.3 * q, 3.2 * q, sceneryMats.concrete, deckWidth * 0.32, 4.15 * q, z);
+      }
     } else if (kind === 'water') {
       const water = new THREE.Mesh(track(new THREE.PlaneGeometry(130 * q, 185 * q)), sceneryMats.water);
       water.rotation.x = -Math.PI / 2;
@@ -443,8 +454,8 @@ export function buildCircuit(
     }
     return prop;
   };
-  const addScenery = (kind: SceneryKind, x: number, z: number, y: number, scale: number, rotation: number, tunnelWidth = hw * 2): void => {
-    const prop = buildEnvironmentProp(kind, scale, tunnelWidth);
+  const addScenery = (kind: SceneryKind, x: number, z: number, y: number, scale: number, rotation: number, tunnelWidth = hw * 2, objectLength = 34): void => {
+    const prop = buildEnvironmentProp(kind, scale, tunnelWidth, objectLength);
     prop.position.set(x, y, z);
     prop.rotation.y = rotation;
     group.add(prop);
@@ -618,11 +629,14 @@ export function buildCircuit(
   const gravelTex = track(concreteTexture());
   const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xc8b795, flatShading: true, side: THREE.DoubleSide }));
 
-  for (const [a, b] of kerbRuns(path)) {
+  const authoredKerbs = resolveKerbSegments(N, env.kerbSegments);
+  const kerbSpans = authoredKerbs ?? kerbRuns(path).map(([a, b]) => ({ a, b, side: 0 as const }));
+  for (const { a, b, side } of kerbSpans) {
     const seq: PathSample[] = [];
     for (let i = a; i <= b; i++) seq.push(path.sample(i));
     if (seq.length < 3) continue;
-    for (const sign of [-1, 1]) {
+    const kerbSides: Array<-1 | 1> = side === 0 ? [-1, 1] : [side];
+    for (const sign of kerbSides) {
       const kerb = new THREE.Mesh(
         buildStrip(seq, {
           aOff: sign * (hw - 0.05),
@@ -1810,7 +1824,8 @@ export function buildCircuit(
       y,
       Math.max(0.4, Math.min(5, placement.scale || 1)),
       placement.rotation || 0,
-      hw * 2,
+      placement.width ?? hw * 2,
+      placement.length ?? 100,
     );
   }
 

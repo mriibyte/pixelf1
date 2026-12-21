@@ -9,7 +9,7 @@ export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
 export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
 export type WeatherMode = 'dry' | 'dynamic' | 'wet';
 export type BarrierStyle = 'concrete' | 'armco' | 'tecpro' | 'street';
-export type SceneryKind = 'grandstand' | 'billboard' | 'building' | 'hotel' | 'tree' | 'tunnel' | 'water';
+export type SceneryKind = 'grandstand' | 'billboard' | 'building' | 'hotel' | 'tree' | 'tunnel' | 'bridge' | 'water';
 
 export interface SceneryPlacement {
   id: string;
@@ -18,6 +18,10 @@ export interface SceneryPlacement {
   z: number;
   rotation: number;
   scale: number;
+  /** Length of a continuous scenery span such as a tunnel or bridge, in metres. */
+  length?: number;
+  /** Width of a scenery span, in metres. */
+  width?: number;
 }
 
 export interface TrackEnvironment {
@@ -27,6 +31,8 @@ export interface TrackEnvironment {
   runoffWidth?: number;
   barrierStyle?: BarrierStyle;
   elevationScale?: number;
+  /** Authored kerb spans along the lap (normalised progress, 0..1). Side 0 means both sides. */
+  kerbSegments?: Array<{ start: number; end: number; side: -1 | 0 | 1 }>;
 }
 export type Difficulty = 'rookie' | 'pro' | 'ace';
 export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';

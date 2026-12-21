@@ -13,7 +13,11 @@ export function savedToTrackDef(t: SavedTrack): TrackDef {
   if (Array.isArray(t.elevationProfile)) def.elevationProfile = t.elevationProfile.slice();
   if (typeof t.width === 'number') def.width = t.width;
   if (t.kerb) def.kerb = t.kerb;
-  if (t.environment) def.environment = { ...t.environment, objects: t.environment.objects?.map((o) => ({ ...o })) };
+  if (t.environment) def.environment = {
+    ...t.environment,
+    objects: t.environment.objects?.map((o) => ({ ...o })),
+    kerbSegments: t.environment.kerbSegments?.map((segment) => ({ ...segment })),
+  };
   return def;
 }
 
@@ -35,8 +39,16 @@ export function trackDefToSaved(
   if (Array.isArray(def.banking)) saved.banking = def.banking.slice();
   if (Array.isArray(def.elevationProfile)) saved.elevationProfile = def.elevationProfile.slice();
   if (previous?.theme) saved.theme = previous.theme;
-  if (def.environment) saved.environment = { ...def.environment, objects: def.environment.objects?.map((o) => ({ ...o })) };
-  else if (previous?.environment) saved.environment = { ...previous.environment, objects: previous.environment.objects?.map((o) => ({ ...o })) };
+  if (def.environment) saved.environment = {
+    ...def.environment,
+    objects: def.environment.objects?.map((o) => ({ ...o })),
+    kerbSegments: def.environment.kerbSegments?.map((segment) => ({ ...segment })),
+  };
+  else if (previous?.environment) saved.environment = {
+    ...previous.environment,
+    objects: previous.environment.objects?.map((o) => ({ ...o })),
+    kerbSegments: previous.environment.kerbSegments?.map((segment) => ({ ...segment })),
+  };
   return saved;
 }
 
