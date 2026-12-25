@@ -2359,10 +2359,12 @@ export class Race {
 
   private onPlayerLap(lapTime: number, car: Car): void {
     if (this.mode === 'time') {
-      const storedMs = this.ghostTimeMs;
+      // The generated reference ghost is a target, not a personal best.
+      const storedMs = this.referenceGhost ? null : this.ghostTimeMs;
       if (!storedMs || lapTime * 1000 < storedMs) {
         if (car.lapTrace.length > 8) {
           saveGhostForTrack(this.recordTrack, car.lapTrace);
+          saveBestForTrack(this.recordTrack, lapTime * 1000);
           this.ghostTimeMs = lapTime * 1000;
           this.storedGhostFrames = car.lapTrace;
           this.referenceGhost = false;
