@@ -23,6 +23,7 @@ import { UI } from './ui/ui';
 import { Hud } from './ui/hud';
 import { GarageScene } from './game/garage';
 import { Race, type RaceResult } from './game/race';
+import { restartOptions } from './game/restart';
 import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
 import { TrackEditor } from './editor/editor';
@@ -705,7 +706,17 @@ class App {
       },
       onResume: () => this.togglePause(),
       onControls: () => this.showControls('pause'),
-      onRestart: () => this.startRace(this.setupTrack, this.setupMode),
+      onRestart: () =>
+        this.startRace(
+          this.setupTrack,
+          this.setupMode,
+          restartOptions({
+            mode: this.setupMode,
+            targetMode: this.qualiTargetMode,
+            gridOrder: this.lastGridOrder,
+            scoringRound: this.raceChampRound,
+          }),
+        ),
       onQuit: () => this.showHome(),
     });
   }
