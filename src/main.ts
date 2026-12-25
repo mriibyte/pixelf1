@@ -280,12 +280,19 @@ class App {
       (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
     if (!coarse) return;
+    document.documentElement.classList.add('touch-ui');
     const wrap = document.createElement('div');
     wrap.className = 'touch-controls';
     wrap.innerHTML = `
       <div class="touch-left">
         <button data-touch="left">◀</button>
         <button data-touch="right">▶</button>
+      </div>
+      <div class="touch-actions">
+        <button data-touch-act="pause" aria-label="Pause">II</button>
+        <button data-touch-act="camera" aria-label="Camera">CAM</button>
+        <button data-touch-act="reset" aria-label="Reset car">RST</button>
+        <button data-touch-act="tyre" aria-label="Next pit tyre">TYRE</button>
       </div>
       <div class="touch-right">
         <button data-touch="ers">ERS</button>
@@ -295,6 +302,17 @@ class App {
       </div>
     `;
     hudRoot.appendChild(wrap);
+    wrap.querySelectorAll<HTMLButtonElement>('[data-touch-act]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        btn.blur();
+        const act = btn.dataset.touchAct;
+        if (act === 'pause') this.togglePause();
+        else if (act === 'camera') this.race?.cycleCamera();
+        else if (act === 'reset') this.race?.resetPlayerCar();
+        else if (act === 'tyre') this.race?.cyclePitTyre();
+      });
+    });
     wrap.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
       const key = btn.dataset.touch as
         | 'left'

@@ -535,6 +535,25 @@ export class Race {
     return this.spectateTarget?.id ?? null;
   }
 
+  /** Cycle the chase/broadcast camera (touch control mirror of C). */
+  cycleCamera(): void {
+    this.cameraRig.cycle();
+  }
+
+  /** Recover the player's car to the track (touch control mirror of R). */
+  resetPlayerCar(): void {
+    if (this.phase === 'racing') this.resetPlayer();
+  }
+
+  /** Cycle the next pit tyre compound (touch control mirror of 1-5). */
+  cyclePitTyre(): TyreCompound {
+    const order: TyreCompound[] = ['soft', 'medium', 'hard', 'inter', 'wet'];
+    const i = order.indexOf(this.player.nextTyre);
+    const next = order[(i + 1) % order.length];
+    this.player.nextTyre = next;
+    return next;
+  }
+
   /** Change the broadcast camera to a specific non-retired driver. */
   selectSpectateDriver(id: number): boolean {
     if (!this.spectating) return false;

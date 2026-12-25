@@ -3276,29 +3276,69 @@ input[type="range"].range::-moz-range-thumb {
   position: absolute;
   left: 0; right: 0; bottom: 0;
   display: none;
+  align-items: flex-end;
   justify-content: space-between;
-  padding: 12px;
+  gap: 6px;
+  padding: 5px 8px;
   pointer-events: none;
-  z-index: 5;
+  z-index: 6;
 }
 .hud-root:not(.hidden) .touch-controls { display: flex; }
 .touch-controls button {
   pointer-events: auto;
   touch-action: none;
-  width: 64px;
-  height: 64px;
-  margin: 4px;
+  width: 52px;
+  height: 52px;
+  margin: 0;
+  padding: 0;
   border-radius: 10px;
   border: 1px solid var(--cyan);
-  background: rgba(9, 15, 26, 0.75);
+  background: rgba(9, 15, 26, 0.82);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 10px;
   font-weight: bold;
 }
 .touch-controls button.active { background: rgba(53, 231, 255, 0.35); }
-.touch-left, .touch-right { display: flex; flex-wrap: wrap; align-items: flex-end; max-width: 50%; }
-.touch-right { justify-content: flex-end; }
+.touch-left, .touch-actions, .touch-right {
+  display: grid;
+  grid-template-columns: repeat(2, 52px);
+  gap: 6px;
+}
+.touch-left, .touch-actions, .touch-right {
+  grid-template-rows: repeat(2, 52px);
+}
+.touch-left { grid-template-rows: 110px; }
+.touch-left button { height: 110px; }
+/* Touch devices: keep driving controls clear of the HUD at phone landscape sizes. */
+html.touch-ui .hud-weather,
+html.touch-ui .hud-air,
+html.touch-ui .hud-help { display: none; }
+html.touch-ui .hud-top {
+  top: 4px; bottom: auto; left: 6px; right: 6px; gap: 4px;
+  flex-wrap: nowrap;
+}
+html.touch-ui .hud-top .panel { padding: 4px 7px; }
+html.touch-ui .hud-bottom {
+  bottom: 124px; left: 6px; right: 6px; gap: 4px;
+  flex-wrap: wrap;
+}
+html.touch-ui .hud-bottom .panel { padding: 4px 7px; }
+html.touch-ui .hud-times { min-width: 132px; }
+html.touch-ui .hud-ers { min-width: 94px; }
+html.touch-ui .hud-tyre { min-width: 68px; }
+html.touch-ui .minimap-panel { padding: 3px; }
+html.touch-ui #h-minimap { width: 112px; height: 74px; }
+html.touch-ui .tower {
+  top: 62px; left: 6px; width: 120px;
+  max-height: calc(100vh - 266px);
+}
+html.touch-ui .pitbox {
+  top: 62px; right: 6px; width: min(190px, 46vw);
+  transform: none; padding: 6px; gap: 4px;
+}
+html.touch-ui .pchip em { display: none; }
+html.touch-ui .toast { bottom: 204px; }
 /* keep HUD legible at the lowest pixel resolution */
 html[data-res="320x180"] .hud-root { font-size: 105%; }
 html[data-res="640x360"] .hud-root { font-size: 100%; }
