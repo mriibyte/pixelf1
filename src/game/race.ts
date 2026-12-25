@@ -130,6 +130,8 @@ interface Car {
   damage: number;
   /** the next line crossing only restarts timing, it does not complete a lap */
   restartPending: boolean;
+  /** solo time trial / qualifying lap invalidated by off-track or reset */
+  lapInvalid: boolean;
   /** progress and position when the car left the circuit, for track limits */
   offProgress: { progress: number; place: number } | null;
   /** seconds spent speeding inside a yellow zone (player enforcement) */
@@ -740,6 +742,7 @@ export class Race {
       retired: false,
       damage: 0,
       restartPending: false,
+      lapInvalid: false,
       offProgress: null,
       yellowTime: 0,
       yellowPenalised: false,
@@ -1193,6 +1196,14 @@ export class Race {
         this.handleWalls(car, dt);
         this.trackCar(car, surface.index, ev);
         car.offTrack = ev.offTrack;
+        if (
+          (this.mode === 'time' || this.mode === 'qualifying') &&
+          ev.offTrack &&
+          !surface.onPitLane &&
+          !this.carInPit(car)
+        ) {
+          this.invalidateSoloLap(car);
+        }
         if (car.isPlayer) this.applyTrackLimits(car, dt);
         car.shake = Math.max(
           car.shake,
@@ -2231,6 +2242,7 @@ export class Race {
     car.sectors = [null, null, null];
     car.sectorBest = [null, null, null];
     car.sectorWorst = [null, null, null];
+    car.lapInvalid = false;
     this.updatePositions();
     this.refreshTiming();
     this.refreshCamPos();
@@ -2300,12 +2312,17 @@ export class Race {
         car.crossings++;
         if (car.crossings > 1) {
           const lapTime = this.time - car.lapStart;
-          car.lastLap = lapTime;
-          car.lapTimes.push(lapTime);
-          if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
-          const s3 = car.sectors[1] != null ? Math.max(0, lapTime - car.sectors[1]) : lapTime;
-          this.recordSector(car, 2, s3);
-          if (car.isPlayer) this.onPlayerLap(lapTime, car);
+          if (!car.lapInvalid) {
+            car.lastLap = lapTime;
+            car.lapTimes.push(lapTime);
+            if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
+            const s3 = car.sectors[1] != null ? Math.max(0, lapTime - car.sectors[1]) : lapTime;
+            this.recordSector(car, 2, s3);
+            if (car.isPlayer) this.onPlayerLap(lapTime, car);
+          } else if (car.isPlayer) {
+            this.message = 'LAP INVALID';
+            this.messageTimer = 4;
+          }
         }
         car.lapStart = this.time;
         const raceDistanceComplete = this.mode !== 'qualifying' && isFinishComplete(car.crossings, this.totalLaps);
@@ -2327,6 +2344,7 @@ export class Race {
           }
         }
       }
+      car.lapInvalid = false;
       car.sectors = [null, null, null];
       car.lapTrace = [];
       car.traceClock = 0;
@@ -2452,8 +2470,20 @@ export class Race {
     });
   }
 
+  private invalidateSoloLap(car: Car): void {
+    if (car.lapInvalid) return;
+    car.lapInvalid = true;
+    if (car.isPlayer) {
+      this.message = 'LAP INVALID';
+      this.messageTimer = 4;
+    }
+  }
+
   private resetPlayer(): void {
     const car = this.player;
+    if ((this.mode === 'time' || this.mode === 'qualifying') && !this.carInPit(car) && !this.playerInPit) {
+      this.invalidateSoloLap(car);
+    }
     const near = this.path.nearest(car.phys.pos, car.hint);
     const s = this.path.sample(near.index);
     const lat = THREE.MathUtils.clamp(
