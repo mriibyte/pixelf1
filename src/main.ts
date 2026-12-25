@@ -19,6 +19,7 @@ import { DEFAULT_SETTINGS, DIFFICULTY_LABEL, THEME_LABEL } from './types';
 import { PixelRenderer } from './core/renderer';
 import { getAudio } from './core/audio';
 import { Input } from './core/input';
+import { isTestMode } from './core/testMode';
 import { UI } from './ui/ui';
 import { Hud } from './ui/hud';
 import { GarageScene } from './game/garage';
@@ -931,4 +932,4 @@ class App {
 }
 
 const app = new App();
-(window as unknown as { __app?: unknown }).__app = app;
+if (isTestMode()) (window as unknown as { __app?: unknown }).__app = app;

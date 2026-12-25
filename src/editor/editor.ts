@@ -22,6 +22,7 @@ import {
 } from '../track/spline';
 import { KERB_LABEL, type KerbSide, type KerbStyle, type ObjectType, type TrackObject } from '../types';
 import { OBJECT_LIBRARY, librarySpec } from '../track/objects';
+import { isTestMode } from '../core/testMode';
 import { History } from './history';
 import { View2D, type Tool2D } from './view2d';
 import { View3D } from './view3d';
@@ -197,7 +198,7 @@ export class TrackEditor {
     this.view3d.setSnap(this.snapEnabled, this.snapSize);
     this.refreshAll();
     this.setStatus('Draw or edit the circuit, then switch to 3D to place scenery.');
-    (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor = this;
+    if (isTestMode()) (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor = this;
   }
 
   // ------------------------------------------------------------------ HTML
@@ -562,9 +563,8 @@ export class TrackEditor {
     window.removeEventListener('keydown', this.keyHandler);
     window.removeEventListener('beforeunload', this.beforeUnloadHandler);
     this.view3d.dispose();
-    if ((window as unknown as { __trackEditor?: TrackEditor }).__trackEditor === this) {
-      delete (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor;
-    }
+    const hook = window as unknown as { __trackEditor?: TrackEditor };
+    if (hook.__trackEditor === this) delete hook.__trackEditor;
     this.el.remove();
   }
 
