@@ -673,6 +673,7 @@ export class Race {
     visual.group.rotation.set(-this.roadPitch(o.slot.index, o.slot.yaw), o.slot.yaw, 0);
     this.scene.add(visual.group);
     const phys = new CarPhysics(o.maxSpeed, o.power);
+    phys.allowReverse = o.isPlayer;
     phys.reset(o.slot.pos, o.slot.yaw);
     const startLateral = this.path.nearest(o.slot.pos, o.slot.index).lateral;
     const car: Car = {
