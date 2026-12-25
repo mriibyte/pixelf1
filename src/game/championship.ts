@@ -116,9 +116,25 @@ export function rebuildConstructors(drivers: ChampDriver[]): Record<string, numb
 }
 
 function eligible(s: RaceStandingLite): boolean {
+  // Projected finishers on an official early-finalized / timed-out result
+  // still score; only retirements and disqualifications score nothing.
   if (s.retired || s.disqualified) return false;
-  if (s.finished === false) return false;
   return s.position >= 1 && s.position <= POINTS_TABLE.length;
+}
+
+/** True when this result should score once for the scheduled championship round. */
+export function shouldScoreChampionship(
+  result: { mode: string; provisional: boolean },
+  raceChampRound: number | null,
+  state: ChampionshipState | null,
+): boolean {
+  return (
+    result.mode === 'championship' &&
+    !result.provisional &&
+    raceChampRound !== null &&
+    !!state &&
+    state.round === raceChampRound
+  );
 }
 
 export function applyRaceResult(

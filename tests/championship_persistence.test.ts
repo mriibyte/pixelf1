@@ -173,11 +173,12 @@ describe('championship identity and scoring', () => {
     expect(r.wins).toBe(1);
     expect(p.points).toBe(18);
     expect(dnf.points).toBe(0);
-    expect(state.drivers.find((d) => d.name === 'L. MOREAU')!.points).toBe(0);
+    // A running car in an official projected classification still scores.
+    expect(state.drivers.find((d) => d.name === 'L. MOREAU')!.points).toBe(12);
     expect(state.drivers.find((d) => d.name === 'M. SILVA')!.points).toBe(0);
     expect(state.constructors['Scuderia Rosso']).toBe(25);
     expect(state.constructors['Pixel Racing']).toBe(18);
-    expect(state.constructors['Azure GP']).toBe(0);
+    expect(state.constructors['Azure GP']).toBe(12);
     expect(state.constructors).toEqual(rebuildConstructors(state.drivers));
     expect(state.round).toBe(1);
     expect(state.complete).toBe(false);

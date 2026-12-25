@@ -71,6 +71,7 @@ import {
   loadChampionship,
   PLAYER_KEY,
   saveChampionship,
+  shouldScoreChampionship,
   sortedConstructors,
   sortedDrivers,
   syncPlayerIdentity,
@@ -597,18 +598,12 @@ class App {
     this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
-    // Championship points are only applied to an official (non-provisional)
-    // classification, and only once for the scheduled round (restarts do not
-    // score again). Eligible finishers only: DNF and DSQ score nothing.
+    // Championship points apply to every official classification, including
+    // projected early-finalize / field-timeout results, and only once for the
+    // scheduled round. Retired cars and DSQ score nothing.
     let saveFailed = false;
     let applied = false;
-    if (
-      result.mode === 'championship' &&
-      !result.provisional &&
-      this.raceChampRound !== null &&
-      this.champ &&
-      this.champ.round === this.raceChampRound
-    ) {
+    if (shouldScoreChampionship(result, this.raceChampRound, this.champ) && this.champ) {
       this.champ = syncPlayerIdentity(this.champ, this.livery);
       this.champ = applyRaceResult(
         this.champ,

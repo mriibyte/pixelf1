@@ -748,7 +748,7 @@ export class UI {
     const statusLabel = qual
       ? 'QUALIFYING CLASSIFICATION · BEST LAP SETS THE GRID'
       : r.earlyFinalized
-        ? 'EARLY FINALIZED · PROJECTED CLASSIFICATION · NO POINTS'
+        ? 'EARLY FINALIZED · PROJECTED CLASSIFICATION · POINTS AWARDED'
         : r.provisional
           ? 'PROVISIONAL CLASSIFICATION · NO POINTS AWARDED'
           : 'FINAL CLASSIFICATION';
@@ -794,7 +794,7 @@ export class UI {
               <tbody>${rows}</tbody>
             </table>
           </div>
-          ${!qual && r.standings.some((s) => !s.finished && !s.retired) ? '<div class="hero-sub">~ STILL RUNNING · TIME PROJECTED · PROVISIONAL</div>' : ''}
+          ${!qual && r.standings.some((s) => !s.finished && !s.retired) ? `<div class="hero-sub">~ STILL RUNNING · TIME PROJECTED · ${r.provisional ? 'PROVISIONAL' : 'FINAL'}</div>` : ''}
           ${qual ? '' : `<div class="race-stats hidden" id="race-stats">
             <div class="stats-head">
               <span class="field-label">RACE STATISTICS</span>
@@ -888,7 +888,7 @@ export class UI {
           <div class="finish-sub">${o.retired ? 'THE RACE CONTINUES WITHOUT YOU' : `OF ${o.total} DRIVERS`} · PROVISIONAL UNTIL THE FIELD FINISHES</div>
           <div class="finish-live" id="finish-live">${o.running} STILL RUNNING</div>
           <div class="finish-confirm hidden" id="finish-confirm">
-            <div>FINALIZE EARLY? RUNNING CARS WILL USE PROJECTED FINISH TIMES. CLASSIFICATION IS PROVISIONAL; NO CHAMPIONSHIP POINTS ARE AWARDED.</div>
+            <div>FINALIZE EARLY? RUNNING CARS WILL USE PROJECTED FINISH TIMES. CLASSIFICATION IS FINAL AND CHAMPIONSHIP POINTS ARE AWARDED.</div>
             <div class="finish-actions">
               <button class="btn small" data-act="wait">KEEP WAITING</button>
               <button class="btn small primary" data-act="confirm-early">FINALIZE EARLY</button>
@@ -946,7 +946,7 @@ export class UI {
         <span class="spectate-live" id="finish-live">${o.running} STILL RUNNING</span>
         <button class="btn small" data-act="results">RESULTS (ESC)</button>
         <span class="spectate-confirm hidden" id="spectate-confirm">
-          <span>FINALIZE EARLY? RUNNING CARS GET PROJECTED TIMES · NO POINTS</span>
+          <span>FINALIZE EARLY? RUNNING CARS GET PROJECTED TIMES · POINTS AWARDED</span>
           <button class="btn small" data-act="wait">WAIT</button>
           <button class="btn small primary" data-act="confirm-early">FINALIZE</button>
         </span>
