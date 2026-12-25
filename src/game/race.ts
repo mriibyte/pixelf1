@@ -1505,9 +1505,14 @@ export class Race {
         const hit = Math.abs(vn);
         if (hit > 6) {
           car.phys.addDamage(Math.max(0, hit - 6) / 240);
-          const dirSign = s.right.x + s.right.z >= 0 ? 1 : -1;
+          // Turn the nose away from the wall: use the wall side (+1 right,
+          // -1 left) and the direction the car is travelling along the lap.
+          const side = sign;
+          const travel =
+            Math.sign(car.phys.vel.x * s.tangent.x + car.phys.vel.z * s.tangent.z) || 1;
+          const kick = side * travel * Math.min(0.5, hit * 0.02);
           car.phys.yawRate = THREE.MathUtils.clamp(
-            car.phys.yawRate + dirSign * Math.min(0.5, hit * 0.02),
+            car.phys.yawRate + kick,
             -2.4,
             2.4,
           );
