@@ -1987,8 +1987,10 @@ export class Race {
       car.lapStart = this.time;
       car.sectors = [null, null, null];
       car.lapTrace = [];
-      // progress is carried over untouched: the grid order is the standing
-      // order and the restart must not shuffle the classification
+      // Rebase progress onto the new grid slot: completed laps keep lapped
+      // cars a lap down, while the slot index restores the captured order.
+      // This matches trackCar's progress = completed laps + index / count.
+      car.progress = car.crossings - 1 + slot.index / this.path.count;
       car.history = [{ t: this.time, progress: car.progress }];
       car.pitService = 0;
       car.pitExit = false;
