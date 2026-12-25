@@ -1,0 +1,80 @@
+
+.home-menu .btn:hover {transform:translateY(-2px);background:#26332d}
+
+.home-menu .btn.primary.feature {grid-column:1/-1;min-height:88px;justify-content:space-between;padding:16px 20px;border-radius:8px}
+
+.home-menu .btn.primary.feature::after {content:"↗";font-size:28px;font-weight:400;color:#18210f}
+
+.home-menu .btn.primary.feature span {font-size:20px;letter-spacing:-.035em}
+
+.home-menu .btn.primary.feature small {color:rgba(18,25,13,.72);text-align:left}
+
+.home-menu .btn.feature:not(.primary) {border-color:rgba(242,103,69,.35);background:rgba(242,103,69,.07)}
+
+.home-foot {grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:9px;min-width:0;padding-top:13px;border-top:1px solid var(--line-soft)}
+
+.home-foot-brand {display:flex;align-items:center;gap:9px;margin-right:auto;color:#e9eee5;font-size:10px;font-weight:950;letter-spacing:.12em}
+
+.home-foot-brand i {width:6px;height:6px}
+
+.home-foot-brand b {color:#829087;font-size:8px;letter-spacing:.12em}
+
+.corner-legend {left:50%;bottom:6px;right:auto;transform:translateX(-50%);display:flex;gap:15px;max-width:96vw;padding:6px 12px;border:1px solid rgba(220,232,219,.1);border-radius:4px;background:rgba(6,10,10,.7);color:#9ba59d;font:700 8px ui-monospace,monospace;letter-spacing:.08em;white-space:nowrap}
+
+
+/* Circuit browser, designer and settings */
+.track-grid {gap:13px}
+
+.track-card {border:1px solid rgba(230,237,226,.14);border-radius:8px;background:linear-gradient(145deg,#1b2421,#111715);box-shadow:0 8px 24px rgba(0,0,0,.18);overflow:hidden}
+
+.track-card:hover {transform:translateY(-3px);border-color:rgba(200,243,106,.7);box-shadow:0 15px 30px rgba(0,0,0,.3)}
+
+.track-card .thumb {border-bottom:1px solid var(--line-soft)}
+
+.card-meta {padding:13px 14px}
+
+.card-name {font-size:13px;font-weight:900;letter-spacing:.01em}
+
+.del {border-radius:5px}
+
+.draw-panel {border-radius:12px}
+
+.draw-wrap,.draw-layout,.draw-bar {border-color:var(--line-soft);border-radius:8px}
+
+.draw-canvas {border:1px solid #4a5650;border-radius:7px;cursor:crosshair;background:#0c1211}
+
+.draw-hint {color:#d9e3d5;letter-spacing:.045em}
+
+.draw-error {border-radius:5px}
+
+.draw-metric,.draw-control {border:1px solid rgba(220,232,219,.12);border-radius:7px;background:linear-gradient(145deg,rgba(28,37,33,.96),rgba(15,21,19,.94))}
+
+.draw-metric b,.draw-control .field-label b {color:var(--lime)}
+
+.draw-metric small,.draw-control small {color:#9aa79d}
+
+.draw-control .field-label {font-size:9px}
+
+.screen-actions {gap:8px}
+
+.range {accent-color:var(--lime)}
+
+.optbtn {border-radius:5px}
+
+.set-section,.settings-panel .set-section {border:1px solid var(--line-soft);border-radius:8px;background:rgba(255,255,255,.02)}
+
+.field {gap:7px}
+
+.field-label {font-size:9px;font-weight:850}
+
+input[type=range] {accent-color:var(--lime)}
+
+select,.textin {min-height:38px}
+
+.pause-menu .btn,.pause-panel .btn {border-radius:7px}
+
+.ui-toast {border:1px solid rgba(200,243,106,.4);border-radius:7px;background:rgba(13,20,16,.95);color:var(--ink);box-shadow:0 16px 42px rgba(0,0,0,.4)}
+
+
+/* Race HUD: modern broadcast telemetry */
+.hud-root {font-family:Inter,"Segoe UI",system-ui,sans-serif;color:#f3f0e8}

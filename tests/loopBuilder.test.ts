@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDrawnTrack,
+  loopArea,
   polylineLength,
   validateDrawnOverlapCount,
+  validateLoop,
 } from '../src/track/loopBuilder';
 import type { Pt } from '../src/types';
 
@@ -80,6 +82,116 @@ describe('hand-drawn track geometry', () => {
   });
 });
 
+
+function figureEight(count = 240, rx = 210, rz = 150): Pt[] {
+  return Array.from({ length: count }, (_, i) => {
+    const t = (i / count) * Math.PI * 2;
+    return { x: Math.sin(t) * rx, z: Math.sin(2 * t) * rz };
+  });
+}
+
+function signedArea(points: Pt[]): number {
+  let twice = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    twice += a.x * b.z - b.x * a.z;
+  }
+  return twice * 0.5;
+}
+
+describe('custom circuit shape and crossing validation', () => {
+  it('accepts an ordinary closed circuit', () => {
+    const built = buildDrawnTrack(ellipse(200, 160), 'Closed Loop', 2800, 'closed-loop');
+    expect(built.def).toBeDefined();
+    expect(built.error).toBeUndefined();
+  });
+
+  it('accepts a figure-eight even when its lobes have opposite signed area', () => {
+    const shape = figureEight();
+    // Signed shoelace area cancels on a symmetric figure-eight; crossing-aware
+    // area must still see both lobes.
+    expect(Math.abs(signedArea(shape))).toBeLessThan(loopArea(shape) * 0.1);
+    expect(loopArea(shape)).toBeGreaterThan(2500);
+    expect(validateLoop(shape).ok).toBe(true);
+    const built = buildDrawnTrack(shape, 'Figure Eight', 3000, 'figure-eight', {
+      smoothness: 0.25,
+      width: 12,
+    });
+    expect(built.error).toBeUndefined();
+    expect(built.def).toBeDefined();
+    expect(polylineLength(built.def!.points)).toBeCloseTo(3000, -1);
+  });
+
+  it('accepts a closed loop with two bridge crossings and rejects more than two', () => {
+    const raw: Pt[] = [
+      { x: 0, z: 0 },
+      { x: 150, z: 0 },
+      { x: 300, z: 0 },
+      { x: 300, z: 200 },
+      { x: 200, z: 200 },
+      { x: 170, z: 40 },
+      { x: 160, z: -50 },
+      { x: 135, z: -50 },
+      { x: 125, z: 40 },
+      { x: 100, z: 200 },
+      { x: 0, z: 200 },
+      { x: 0, z: 100 },
+    ];
+    const two = resampledLoop(raw);
+    const built = buildDrawnTrack(two, 'Two Bridges', 3000, 'two-bridges', {
+      smoothness: 0.2,
+      width: 12,
+    });
+    expect(built.def).toBeDefined();
+
+    const four = Array.from({ length: 360 }, (_, i) => {
+      const t = (i / 360) * Math.PI * 2;
+      return { x: Math.sin(2 * t) * 260, z: Math.sin(3 * t) * 170 };
+    });
+    const rejected = buildDrawnTrack(four, 'Too Many Bridges', 3000, 'four-bridges', {
+      smoothness: 0.2,
+      width: 12,
+    });
+    expect(rejected.def).toBeUndefined();
+    expect(rejected.error).toMatch(/more than 2 overlaps|maximum of 2|too close|corner is too tight/i);
+  });
+
+  it('rejects invalid points, degenerate loops and undersized or oversized circuits', () => {
+    const invalid = figureEight();
+    invalid[10] = { x: Number.NaN, z: 10 };
+    expect(validateLoop(invalid).ok).toBe(false);
+    expect(validateLoop([{ x: 0, z: 0 }, { x: 1, z: 0 }]).ok).toBe(false);
+    expect(validateLoop(Array.from({ length: 20 }, () => ({ x: 0, z: 0 }))).ok).toBe(false);
+    expect(buildDrawnTrack([{ x: 0, z: 0 }, { x: 1, z: 1 }], 'Degenerate').def).toBeUndefined();
+
+    // A very small closed loop is below the 1 km rule if presented directly
+    // to validateLoop, and validateLoop rejects >8 km loops as well.
+    const tiny = ellipse(20, 20, 80);
+    expect(validateLoop(tiny).ok).toBe(false);
+    const huge = ellipse(2000, 1500, 160);
+    expect(validateLoop(huge).ok).toBe(false);
+  });
+});
+
+function resampledLoop(raw: Pt[]): Pt[] {
+  // same sampling density buildDrawnTrack expects from the drawing editor
+  return Array.from({ length: 300 }, (_, i) => {
+    const total = polylineLength(raw, true);
+    let target = (i / 300) * total;
+    for (let k = 0; k < raw.length; k++) {
+      const a = raw[k];
+      const b = raw[(k + 1) % raw.length];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      if (target <= d) {
+        const t = target / Math.max(1e-9, d);
+        return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      }
+      target -= d;
+    }
+    return raw[0];
+  });
+}
 
 describe('custom circuit overlap limit', () => {
   it('allows circuits with zero, one or two bridge overlaps', () => {

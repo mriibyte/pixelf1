@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Pt } from '../types';
+import { BRIDGE_HEIGHT, detectCrossings } from './intersections';
 
 export interface PathSample {
   pos: THREE.Vector3;
@@ -52,9 +53,22 @@ export interface BridgeSpan {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
-const BRIDGE_HEIGHT = 6.4;
-/** Lowest road height allowed. Keeps the lap above the flat ground plane. */
+/** Lowest road height allowed. Keeps the lap above the base terrain. */
 const MIN_ROAD_Y = -0.45;
+/** Base terrain level far away from the circuit. */
+export const TERRAIN_BASE_Y = -0.92;
+/** Terrain kept below the road centreline by this much so the mesh cannot poke through. */
+const ROAD_TERRAIN_CLEARANCE = 0.35;
+
+interface TerrainBin {
+  indices: number[];
+}
+
+interface TerrainSample {
+  x: number;
+  z: number;
+  y: number;
+}
 
 export class TrackPath {
   readonly curve: THREE.CatmullRomCurve3;
@@ -68,16 +82,36 @@ export class TrackPath {
   readonly drsZones: DrsZone[];
   /** Signed cross-slope (rise per metre to the path's right) at each sample. */
   readonly bankSlopes: Float32Array;
+  /** Centreline terrain heights before bridge decks were raised. */
+  readonly baseHeights: Float32Array;
+  /** True on the raised upper deck / ramps of a flyover. */
+  readonly bridgeRaised: Uint8Array;
+  /** Radius over which the terrain blends from the road embankment to base level. */
+  readonly terrainRadius: number;
+  private readonly terrainSamples: TerrainSample[] = [];
+  private readonly terrainBins = new Map<number, TerrainBin>();
+  private readonly terrainCell = 64;
 
-  constructor(points: Pt[], halfWidth: number, elevation = 0, waves = 2, banking: number[] = []) {
+  constructor(
+    points: Pt[],
+    halfWidth: number,
+    elevation = 0,
+    waves = 2,
+    banking: number[] = [],
+    elevationProfile: number[] = [],
+  ) {
     const n = points.length;
-    const ctrl: THREE.Vector3[] = [];
-    for (let i = 0; i < n; i++) {
-      const p = points[i];
-      const y = elevation * Math.sin((i / n) * Math.PI * 2 * waves);
-      ctrl.push(new THREE.Vector3(p.x, y, p.z));
-    }
-    this.curve = new THREE.CatmullRomCurve3(ctrl, true, 'catmullrom', 0.5);
+    const profile = elevationProfile.length >= 2 ? elevationProfile : null;
+    // Build the plan-view curve first. Sampling height by the point index
+    // before Catmull-Rom resampling shifted profiles whenever control points
+    // were unevenly spaced; here the centreline is resampled in 2D and the
+    // elevation profile is applied by true lap-distance fraction afterwards.
+    this.curve = new THREE.CatmullRomCurve3(
+      points.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+      true,
+      'catmullrom',
+      0.5,
+    );
     const len = this.curve.getLength();
     this.length = len;
     this.halfWidth = halfWidth;
@@ -88,30 +122,67 @@ export class TrackPath {
     const pts = this.curve.getSpacedPoints(res);
     const raw = pts.slice(0, res);
 
-    // Heights: the gentle elevation waves, plus a raised deck wherever the lap
-    // runs over itself, so an overlapping drawing becomes a real flyover.
+    // Heights are sampled by arc-distance fraction. Dense profiles generated
+    // from geographic/feature keyframes therefore keep their features at the
+    // right place regardless of how the original trace was resampled.
     const heights = new Float32Array(res);
+    const baseHeights = new Float32Array(res);
+    const bridgeRaised = new Uint8Array(res);
     for (let i = 0; i < res; i++) {
-      heights[i] = elevation * Math.sin((i / res) * Math.PI * 2 * waves);
+      const f = i / res;
+      heights[i] = profile
+        ? sampleElevationProfile(profile, f)
+        : elevation * Math.sin(f * Math.PI * 2 * waves);
+      baseHeights[i] = heights[i];
     }
     const ramp = Math.max(10, Math.min(70, Math.round(80 / this.spacing)));
-    for (const span of this.findCrossings(raw, ramp)) {
-      const deck = { ...span, ramp, height: BRIDGE_HEIGHT };
+    const found = detectCrossings(raw, this.spacing, { minGapMetres: 24, maxCrossings: 8 });
+    for (const span of found) {
+      const deck = {
+        index: this.wrap(span.index),
+        lower: this.wrap(span.lower),
+        ramp,
+        height: BRIDGE_HEIGHT,
+      };
       this.bridges.push(deck);
       for (let k = -ramp; k <= ramp; k++) {
         const t = Math.min(1, Math.abs(k) / ramp);
         const bump = 0.5 + 0.5 * Math.cos(Math.PI * t);
-        heights[this.wrap(deck.index + k)] += BRIDGE_HEIGHT * bump;
+        const idx = this.wrap(deck.index + k);
+        heights[idx] += BRIDGE_HEIGHT * bump;
+        if (bump > 0.08) bridgeRaised[idx] = 1;
       }
     }
 
-    // Lift the whole lap so its lowest point stays clear of the flat grass
-    // plane the scenery stands on (y = -0.9). Without this the road, kerbs
-    // and gravel sinks under that plane on the low half of an elevation wave.
+    // Lift the whole lap so its lowest point stays above the base terrain.
     let lowest = Infinity;
     for (let i = 0; i < res; i++) lowest = Math.min(lowest, heights[i]);
     const raiseBy = Math.max(0, MIN_ROAD_Y - lowest);
-    if (raiseBy > 0) for (let i = 0; i < res; i++) heights[i] += raiseBy;
+    if (raiseBy > 0) {
+      for (let i = 0; i < res; i++) {
+        heights[i] += raiseBy;
+        baseHeights[i] += raiseBy;
+      }
+    }
+    this.baseHeights = baseHeights;
+    this.bridgeRaised = bridgeRaised;
+
+    // Prepare the continuous terrain field from the non-bridge centreline.
+    let maxBase = -Infinity;
+    for (let i = 0; i < res; i++) maxBase = Math.max(maxBase, baseHeights[i]);
+    this.terrainRadius = Math.max(125, 100 + (maxBase - TERRAIN_BASE_Y) * 4);
+    for (let i = 0; i < res; i++) {
+      const sample = { x: raw[i].x, z: raw[i].z, y: baseHeights[i] };
+      const si = this.terrainSamples.length;
+      this.terrainSamples.push(sample);
+      const key = this.terrainBinKey(Math.floor(sample.x / this.terrainCell), Math.floor(sample.z / this.terrainCell));
+      let bin = this.terrainBins.get(key);
+      if (!bin) {
+        bin = { indices: [] };
+        this.terrainBins.set(key, bin);
+      }
+      bin.indices.push(si);
+    }
 
     for (let i = 0; i < res; i++) {
       const pos = raw[i].clone();
@@ -174,59 +245,79 @@ export class TrackPath {
     this.drsZones = findDrsZones(this.samples, this.corners, this.spacing);
   }
 
-  /**
-   * Finds places where the lap passes over itself. Sections that merely run
-   * close and parallel are ignored (a hairpin is not a crossing), and the
-   * later part of the lap becomes the elevated deck.
-   */
-  private findCrossings(raw: THREE.Vector3[], ramp: number): Array<{ index: number; lower: number }> {
-    const res = raw.length;
-    const out: Array<{ index: number; lower: number }> = [];
-    const minGap = Math.max(30, Math.ceil(170 / this.spacing));
-    const thresh = Math.min(6.5, Math.max(2.6, this.halfWidth * 0.85));
-    const thresh2 = thresh * thresh;
-    const near = (a: number, b: number) => {
-      const d = Math.abs(a - b);
-      return Math.min(d, res - d);
-    };
-    // a crossing near the seam of the loop is found twice; keep one deck per
-    // physical crossing by comparing where it sits in the world
-    const freshSpot = (x: number, z: number) =>
-      out.every((b) => {
-        const p = raw[b.index];
-        const l = raw[b.lower];
-        return Math.hypot(p.x - x, p.z - z) > 70 && Math.hypot(l.x - x, l.z - z) > 70;
-      });
-    for (let i = 0; i < res; i++) {
-      for (let j = i + minGap; j < res; j++) {
-        if (res - (j - i) < minGap) continue;
-        const dx = raw[j].x - raw[i].x;
-        const dz = raw[j].z - raw[i].z;
-        if (dx * dx + dz * dz > thresh2) continue;
-        const ai = (i + 3) % res;
-        const bi = (i - 3 + res) % res;
-        const aj = (j + 3) % res;
-        const bj = (j - 3 + res) % res;
-        const tix = raw[ai].x - raw[bi].x;
-        const tiz = raw[ai].z - raw[bi].z;
-        const tjx = raw[aj].x - raw[bj].x;
-        const tjz = raw[aj].z - raw[bj].z;
-        const l1 = Math.hypot(tix, tiz);
-        const l2 = Math.hypot(tjx, tjz);
-        if (l1 < 1e-6 || l2 < 1e-6) continue;
-        // parallel stretches (hairpins, pit straights running back) are not crossings
-        if (Math.abs(tix * tjz - tiz * tjx) / (l1 * l2) < 0.48) continue;
-        if (out.some((b) => near(b.index, j) < ramp * 2 || near(b.lower, i) < ramp * 2)) continue;
-        if (!freshSpot(raw[j].x, raw[j].z)) continue;
-        out.push({ index: j, lower: i });
-        if (out.length >= 4) return out;
-      }
-    }
-    return out;
-  }
-
   wrap(i: number): number {
     return ((i % this.count) + this.count) % this.count;
+  }
+
+  /** True when the sample belongs to a raised flyover ramp/deck. */
+  isBridgeRaised(index: number): boolean {
+    return this.bridgeRaised[this.wrap(index)] === 1;
+  }
+
+  private terrainBinKey(bx: number, bz: number): number {
+    // Bin coordinates are small signed integers around the world origin.
+    return (bx + 4096) * 8192 + (bz + 4096);
+  }
+
+  /**
+   * Continuous terrain height at a world XZ position. The mesh smooths from
+   * the local road embankment down to the base terrain over terrainRadius,
+   * using the pre-bridge centreline so a flyover never puts a hill through
+   * the road passing underneath it.
+   */
+  terrainY(x: number, z: number): number {
+    const cell = this.terrainCell;
+    const bx = Math.floor(x / cell);
+    const bz = Math.floor(z / cell);
+    const r = this.terrainRadius;
+    const search = Math.min(12, Math.ceil(r / cell) + 1);
+    let bestDistSq = Infinity;
+    let best: TerrainSample | null = null;
+    for (let dx = -search; dx <= search; dx++) {
+      for (let dz = -search; dz <= search; dz++) {
+        const bin = this.terrainBins.get(this.terrainBinKey(bx + dx, bz + dz));
+        if (!bin) continue;
+        for (const idx of bin.indices) {
+          const s = this.terrainSamples[idx];
+          const ddx = s.x - x;
+          const ddz = s.z - z;
+          const d = ddx * ddx + ddz * ddz;
+          if (d < bestDistSq) {
+            bestDistSq = d;
+            best = s;
+          }
+        }
+      }
+    }
+    if (!best) return TERRAIN_BASE_Y;
+    const d = Math.sqrt(bestDistSq);
+    if (d >= r) return TERRAIN_BASE_Y;
+    const flat = this.halfWidth + 3;
+    const roadY = Math.max(TERRAIN_BASE_Y, best.y - ROAD_TERRAIN_CLEARANCE);
+    if (d <= flat) return roadY;
+    const u = Math.min(1, Math.max(0, (d - flat) / Math.max(1, r - flat)));
+    // Smoothstep gives a level shoulder next to the tarmac and a soft toe at
+    // the far edge of the embankment.
+    const w = 1 - u * u * (3 - 2 * u);
+    return TERRAIN_BASE_Y + (roadY - TERRAIN_BASE_Y) * w;
+  }
+
+  /** Plan-view gradient along the centreline tangent (dy / horizontal metre). */
+  slopeAt(index: number): number {
+    const t = this.sample(index).tangent;
+    const horizontal = Math.hypot(t.x, t.z);
+    return horizontal > 1e-6 ? t.y / horizontal : 0;
+  }
+
+  /** Road pitch along a heading, positive when the road climbs ahead. */
+  roadPitch(index: number, yaw: number): number {
+    const sample = this.sample(index);
+    const t = sample.tangent;
+    const horizontal = Math.hypot(t.x, t.z);
+    if (horizontal < 1e-5) return 0;
+    const slope = t.y / horizontal;
+    const alignment = Math.cos(yaw - Math.atan2(t.x, t.z));
+    return Math.atan(slope * alignment);
   }
 
   /** Height offset of the banked road at a signed lateral distance. */
@@ -329,8 +420,111 @@ export class TrackPath {
   }
 }
 
+/** Periodic interpolation of an elevation profile in metres. */
+export function sampleElevationProfile(profile: number[], f: number): number {
+  const n = profile.length;
+  if (n === 0) return 0;
+  if (n === 1) return profile[0];
+  const t = ((f % 1) + 1) % 1;
+  const scaled = t * n;
+  const i0 = Math.floor(scaled) % n;
+  const i1 = (i0 + 1) % n;
+  const u = scaled - Math.floor(scaled);
+  // Dense feature-aligned profiles (built from keyframes in presets.ts) use
+  // linear interpolation so the gradient stays continuous between the small
+  // samples. Sparse legacy profiles keep smoothstep to avoid kinks.
+  const s = n > 32 ? u : u * u * (3 - 2 * u);
+  return profile[i0] + (profile[i1] - profile[i0]) * s;
+}
+
 /** Distance to the nearest non-adjacent part of the lap at every sample. */
 const clearanceCache = new WeakMap<TrackPath, Map<number, Float32Array>>();
+
+/** Minimum gap between the two barrier lines on neighbouring road sections. */
+export const BARRIER_WALL_GAP = 0.5;
+
+/**
+ * Clamps a track-side surface offset so that both sides of two nearby road
+ * sections stay on their own side of the gap between them. `clearance` is the
+ * distance from this centreline to the nearest other centreline.
+ */
+/**
+ * Safe maximum lateral offset on one side of a road sample. It accounts for
+ * the gap to the nearest other road and for the inside of a tight bend, where
+ * an offset strip would otherwise fold over itself.
+ */
+export function sideClearanceLimit(
+  path: TrackPath,
+  clearance: number,
+  index: number,
+  side: number,
+  gap = 0.3,
+): number {
+  const idx = path.wrap(index);
+  let limit = Number.isFinite(clearance)
+    ? clearance * 0.5 - gap * 0.5
+    : Infinity;
+  const curvature = path.samples[idx].curvature;
+  if (curvature * side > 1e-6) {
+    limit = Math.min(limit, 1 / Math.abs(curvature) - 0.75);
+  }
+  return limit;
+}
+
+export function safeLateralOffset(
+  clearance: number,
+  halfWidth: number,
+  desired: number,
+  gap = 0.3,
+  sideLimit = Infinity,
+): number {
+  const limit = Math.min(
+    Number.isFinite(clearance) ? clearance * 0.5 - gap * 0.5 : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth, Math.min(desired, limit));
+}
+
+/** Rendered and collision barrier offset for a normal guardrail. */
+export function normalBarrierOffset(
+  clearance: number,
+  halfWidth: number,
+  desired = halfWidth + 9.2,
+  sideLimit = Infinity,
+): number {
+  const limit = Math.min(
+    Number.isFinite(clearance)
+      ? clearance * 0.5 - BARRIER_WALL_GAP * 0.5
+      : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth + 0.2, Math.min(desired, limit));
+}
+
+/** Outer pit-lane barrier offset, kept clear of both the pit lane and roads. */
+export function pitBarrierOffset(
+  clearance: number,
+  halfWidth: number,
+  pitOuter: number,
+  sideLimit = Infinity,
+): number {
+  const other = normalBarrierOffset(clearance, halfWidth);
+  const limit = Math.min(
+    Number.isFinite(clearance) ? clearance - halfWidth - 0.6 : Infinity,
+    Number.isFinite(clearance) ? clearance - other - BARRIER_WALL_GAP : Infinity,
+    sideLimit,
+  );
+  return Math.max(halfWidth + 0.2, Math.min(pitOuter + 2.4, limit));
+}
+
+/** Pit lane outer edge, leaving room for its outer barrier and any road nearby. */
+export function pitOuterOffset(clearance: number, halfWidth: number): number {
+  if (!Number.isFinite(clearance)) return halfWidth + 22;
+  const other = normalBarrierOffset(clearance, halfWidth);
+  const maxOuter =
+    clearance - other - BARRIER_WALL_GAP - 0.8;
+  return Math.max(halfWidth + 5.5, Math.min(halfWidth + 22, maxOuter));
+}
 
 export function lateralClearance(path: TrackPath, adjacentSkipMetres = 26): Float32Array {
   const cachedBySkip = clearanceCache.get(path);

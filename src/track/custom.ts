@@ -1,4 +1,35 @@
-import type { SavedTrack, TrackDef, TrackSettings } from '../types';
+import type {
+  KerbSection,
+  PitConfig,
+  SavedTrack,
+  SplineNode,
+  TrackDef,
+  TrackObject,
+  TrackSettings,
+} from '../types';
+
+function cloneNodes(nodes: SplineNode[]): SplineNode[] {
+  return nodes.map((n) => ({
+    ...n,
+    hIn: n.hIn ? { ...n.hIn } : undefined,
+    hOut: n.hOut ? { ...n.hOut } : undefined,
+  }));
+}
+
+function cloneKerbs(kerbs: KerbSection[]): KerbSection[] {
+  return kerbs.map((k) => ({ ...k }));
+}
+
+function cloneObjects(objects: TrackObject[]): TrackObject[] {
+  return objects.map((o) => ({
+    ...o,
+    span: o.span ? { ...o.span } : undefined,
+  }));
+}
+
+function clonePit(pit: PitConfig | undefined): PitConfig | undefined {
+  return pit ? { ...pit } : undefined;
+}
 
 /** Convert a stored custom circuit into a TrackDef without losing data. */
 export function savedToTrackDef(t: SavedTrack): TrackDef {
@@ -10,8 +41,16 @@ export function savedToTrackDef(t: SavedTrack): TrackDef {
     builtin: false,
   };
   if (Array.isArray(t.banking)) def.banking = t.banking.slice();
+  if (Array.isArray(t.elevationProfile)) def.elevationProfile = t.elevationProfile.slice();
   if (typeof t.width === 'number') def.width = t.width;
   if (t.kerb) def.kerb = t.kerb;
+  if (t.environment) def.environment = { ...t.environment, objects: t.environment.objects?.map((o) => ({ ...o })) };
+  if (Array.isArray(t.nodes)) def.nodes = cloneNodes(t.nodes);
+  if (typeof t.startOffset === 'number') def.startOffset = t.startOffset;
+  if (Array.isArray(t.kerbs)) def.kerbs = cloneKerbs(t.kerbs);
+  if (t.pit) def.pit = clonePit(t.pit);
+  if (Array.isArray(t.objects)) def.objects = cloneObjects(t.objects);
+  if (typeof t.version === 'number') def.version = t.version;
   return def;
 }
 
@@ -31,7 +70,16 @@ export function trackDefToSaved(
     elevation: typeof def.elevation === 'number' ? def.elevation : previous?.elevation ?? 0.55,
   };
   if (Array.isArray(def.banking)) saved.banking = def.banking.slice();
+  if (Array.isArray(def.elevationProfile)) saved.elevationProfile = def.elevationProfile.slice();
   if (previous?.theme) saved.theme = previous.theme;
+  if (def.environment) saved.environment = { ...def.environment, objects: def.environment.objects?.map((o) => ({ ...o })) };
+  else if (previous?.environment) saved.environment = { ...previous.environment, objects: previous.environment.objects?.map((o) => ({ ...o })) };
+  if (Array.isArray(def.nodes)) saved.nodes = cloneNodes(def.nodes);
+  if (typeof def.startOffset === 'number') saved.startOffset = def.startOffset;
+  if (Array.isArray(def.kerbs)) saved.kerbs = cloneKerbs(def.kerbs);
+  if (def.pit) saved.pit = clonePit(def.pit);
+  if (Array.isArray(def.objects)) saved.objects = cloneObjects(def.objects);
+  if (typeof def.version === 'number') saved.version = def.version;
   return saved;
 }
 
@@ -41,5 +89,7 @@ export function effectiveSettings(track: TrackDef, global: TrackSettings): Track
     ...global,
     width: track.width ?? global.width,
     kerb: track.kerb ?? global.kerb,
+    barrierStyle: track.environment?.barrierStyle ?? global.barrierStyle,
+    runoffWidth: track.environment?.runoffWidth ?? global.runoffWidth,
   };
 }

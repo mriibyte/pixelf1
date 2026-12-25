@@ -14,6 +14,9 @@ import type {
   ThemeId,
   TrackDef,
   TrackSettings,
+  WeatherMode,
+  BarrierStyle,
+  SceneryKind,
 } from '../types';
 import { DEFAULT_KEYBINDS } from '../types';
 import {
@@ -30,8 +33,6 @@ import {
   PATTERN_LABEL,
   THEME_LABEL,
 } from '../types';
-import { buildDrawnTrack, polylineLength, validateDrawnOverlapCount } from '../track/loopBuilder';
-import { TrackPath, autoBankFor, type CornerInfo } from '../track/path';
 import { COMPOUND_ORDER, TYRES, type TyreCompound } from '../car/tyres';
 import { formatTime } from '../core/format';
 import { RES_ORDER } from '../core/resolutions';
@@ -115,7 +116,7 @@ export class UI {
     onSettings: () => void;
   }): void {
     this.mount(`
-      <div class="ui-screen">
+      <div class="ui-screen home-screen">
         <div class="home-panel">
           <div class="brand">
             <div class="brand-kicker">3D PIXEL FORMULA ONE</div>
@@ -167,6 +168,7 @@ export class UI {
     onPick: (def: TrackDef) => void;
     onBack: () => void;
     onDelete: (id: string) => void;
+    onEdit: (saved: SavedTrack) => void;
     onDraw: () => void;
     onExport: () => void;
     onImport: (file: File) => void;
@@ -181,6 +183,7 @@ export class UI {
             <div class="card-name">${esc(def.name)}</div>
             <div class="card-sub">${def.builtin ? 'OFFICIAL CIRCUIT' : 'CUSTOM CIRCUIT'}${extra}</div>
           </div>
+          ${saved ? `<button class="card-edit" data-edit="${esc(saved.id)}" title="Open in Track Studio">EDIT</button>` : ''}
           ${saved ? `<button class="del" data-del="${esc(saved.id)}" title="Delete">×</button>` : ''}
         </div>
       `;
@@ -214,9 +217,17 @@ export class UI {
     }
     this.root.querySelectorAll<HTMLElement>('[data-pick]').forEach((el) => {
       el.addEventListener('click', (ev) => {
-        if ((ev.target as HTMLElement).closest('[data-del]')) return;
+        if ((ev.target as HTMLElement).closest('[data-del],[data-edit]')) return;
         const def = all.find((t) => t.id === el.dataset.pick);
         if (def) o.onPick(def);
+      });
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-edit]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = el.dataset.edit;
+        const saved = o.customs.find((t) => t.id === id);
+        if (saved) o.onEdit(saved);
       });
     });
     this.root.querySelectorAll<HTMLElement>('[data-del]').forEach((el) => {
@@ -316,10 +327,11 @@ export class UI {
     difficulty: Difficulty;
     tyre: TyreCompound;
     onTyre: (c: TyreCompound) => void;
-    onStart: () => void;
+    onStart: (startFromPit: boolean) => void;
     onQuit: () => void;
   }): void {
     let chosen = o.tyre;
+    let startFromPit = false;
     const wet = o.weather === 'wet';
     const strategy = (c: TyreCompound): string =>
       strategyPlan(o.laps, o.trackLength, c, wet, TYRES[c].wearRate).text;
@@ -338,12 +350,20 @@ export class UI {
             <canvas class="briefing-map" width="420" height="250" id="brief-map"></canvas>
             <div class="briefing-facts">
               <div class="fact"><span>LENGTH</span><b>${(o.trackLength / 1000).toFixed(2)} KM</b></div>
-              <div class="fact"><span>LAPS</span><b>${o.laps}</b></div>
+              <div class="fact"><span>${o.mode === 'qualifying' ? 'SESSION' : 'LAPS'}</span><b>${o.mode === 'qualifying' ? '5 MIN' : o.laps}</b></div>
               <div class="fact"><span>WEATHER</span><b>${THEME_LABEL[o.weather]}</b></div>
               <div class="fact"><span>TRACK</span><b>${wet ? 'WET' : 'DRY'}</b></div>
               <div class="fact"><span>STRATEGY</span><b id="brief-strategy">${strategy(chosen)}</b></div>
             </div>
           </div>
+          ${o.mode === 'qualifying' ? `<div class="quali-start-picker">
+            <div class="field-label">QUALIFYING START</div>
+            <div class="seg">
+              <button class="segbtn active" data-quali-start="grid">GRID START</button>
+              <button class="segbtn" data-quali-start="pit">PIT LANE · OUT LAP</button>
+            </div>
+            <div class="card-sub">PIT LANE START GIVES YOU AN UNTIMED OUT LAP BEFORE YOUR FIRST FLYING LAP.</div>
+          </div>` : ''}
           <div class="field-label">AVAILABLE TYRES · PICK YOUR STARTING SET</div>
           <div class="brief-tyres">
             ${COMPOUND_ORDER.map(
@@ -352,7 +372,7 @@ export class UI {
             ).join('')}
           </div>
           <div class="briefing-foot">
-            <span class="card-sub">${o.mode === 'qualifying' ? 'ENTER TO START · YOUR BEST LAP SETS THE STARTING GRID' : 'ENTER / LIGHTS OUT TO START · 1-5 CHANGES PIT TYRES DURING THE RACE'}</span>
+            <span class="card-sub">${o.mode === 'qualifying' ? '5 MIN SESSION · BEST LAP SETS THE STARTING GRID' : 'ENTER / LIGHTS OUT TO START · 1-5 CHANGES PIT TYRES DURING THE RACE'}</span>
             <button class="btn small" data-act="quit">BACK TO MENU</button>
           </div>
         </div>
@@ -383,12 +403,20 @@ export class UI {
     const cleanup = (): void => window.removeEventListener('keydown', onKey);
     const finish = (): void => {
       cleanup();
-      o.onStart();
+      o.onStart(startFromPit);
     };
     window.addEventListener('keydown', onKey);
 
     this.root.querySelectorAll<HTMLElement>('[data-brief-tyre]').forEach((el) => {
       el.addEventListener('click', () => select(el.dataset.briefTyre as TyreCompound));
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-quali-start]').forEach((el) => {
+      el.addEventListener('click', () => {
+        startFromPit = el.dataset.qualiStart === 'pit';
+        this.root.querySelectorAll<HTMLElement>('[data-quali-start]').forEach((button) => {
+          button.classList.toggle('active', button === el);
+        });
+      });
     });
     this.root.querySelector('[data-act="go"]')?.addEventListener('click', finish);
     this.root.querySelector('[data-act="quit"]')?.addEventListener('click', () => {
@@ -421,7 +449,9 @@ export class UI {
         : o.mode === 'practice'
           ? 'START PRACTICE'
           : 'START RACE';
-    const themes: ThemeId[] = ['daylight', 'sunset', 'night', 'wet'];
+    const themes: ThemeId[] = ['daylight', 'sunset', 'night'];
+    const weatherModes: WeatherMode[] = ['dry', 'dynamic', 'wet'];
+    const barriers: BarrierStyle[] = ['concrete', 'armco', 'tecpro', 'street'];
     const kerbs: KerbStyle[] = ['redwhite', 'bluewhite', 'yellowblack'];
     this.mount(`
       <div class="ui-screen">
@@ -442,15 +472,28 @@ export class UI {
                 </div>
               </div>
 
-              <div class="field-label">ENVIRONMENT / WEATHER</div>
+              <div class="field-label">TIME OF DAY</div>
               <div class="theme-grid">
                 ${themes.map((t) => `<button class="theme-card theme-${t}${t === settings.theme ? ' active' : ''}" data-theme="${t}"><span>${THEME_LABEL[t]}</span></button>`).join('')}
               </div>
+              <div class="field-label">WEATHER SYSTEM</div>
+              <div class="seg weather-mode-options">
+                ${weatherModes.map((mode) => `<button class="segbtn${(settings.weatherMode ?? 'dynamic') === mode ? ' active' : ''}" data-weather="${mode}">${mode === 'dynamic' ? 'DYNAMIC FORECAST' : mode === 'dry' ? 'DRY' : 'WET START'}</button>`).join('')}
+              </div>
+              <div class="card-sub">DYNAMIC WEATHER CAN CHANGE MID-SESSION. THE FORECAST SHOWS RAIN PROBABILITY AND ETA.</div>
 
               <div class="field-label">KERB STYLE</div>
               <div class="seg">
                 ${kerbs.map((k) => `<button class="segbtn${k === settings.kerb ? ' active' : ''}" data-kerb="${k}"><i style="background:${KERB_PREVIEW[k]}"></i>${KERB_LABEL[k]}</button>`).join('')}
               </div>
+              <div class="field-label">BARRIER SYSTEM</div>
+              <div class="seg barrier-options">
+                ${barriers.map((barrier) => `<button class="segbtn${(settings.barrierStyle ?? 'armco') === barrier ? ' active' : ''}" data-barrier="${barrier}">${barrier.toUpperCase()}</button>`).join('')}
+              </div>
+              <label class="field">
+                <span class="field-label">RUNOFF BEFORE BARRIER <b id="val-runoff">${settings.runoffWidth ?? 6} M</b></span>
+                <input class="range" type="range" min="2" max="22" step="1" value="${settings.runoffWidth ?? 6}" data-runoff />
+              </label>
             </div>
 
             <div class="setup-col">
@@ -458,10 +501,13 @@ export class UI {
                 <span class="field-label">TRACK WIDTH <b id="val-width">${settings.width} M</b></span>
                 <input class="range" type="range" min="14" max="24" step="1" value="${settings.width}" data-range="width" />
               </label>
-              <label class="field">
+              ${o.mode === 'qualifying' ? `<div class="field qualifying-session-length">
+                <span class="field-label">SESSION LENGTH <b>5 MINUTES</b></span>
+                <div class="card-sub">TIMED SESSION · COMPLETE YOUR CURRENT FLYING LAP AFTER THE FLAG</div>
+              </div>` : `<label class="field">
                 <span class="field-label">RACE DISTANCE <b id="val-laps">${settings.laps} LAPS</b></span>
                 <input class="range" type="range" min="1" max="10" step="1" value="${settings.laps}" data-range="laps" />
-              </label>
+              </label>`}
               ${solo ? '' : `<label class="field">
                 <span class="field-label">STARTING GRID <b id="val-grid">P${settings.grid ?? 10} OF 10</b></span>
                 <input class="range" type="range" min="1" max="10" step="1" value="${settings.grid ?? 10}" data-range="grid" />
@@ -564,9 +610,9 @@ export class UI {
   }
 
   private diffNote(d: Difficulty): string {
-    if (d === 'rookie') return 'AI eases off. Corner brake + grip assist enabled for you.';
-    if (d === 'ace') return 'Maximum AI pace, sharper braking, no assist.';
-    return 'Balanced AI pace with no driving assists.';
+    if (d === 'rookie') return 'More forgiving AI pace. Steering assist is controlled separately in Settings.';
+    if (d === 'ace') return 'Maximum AI pace. Steering assist remains your choice in Settings.';
+    return 'Balanced AI pace. Choose steering assist separately in Settings.';
   }
 
   // ---------------------------------------------------------------- garage
@@ -665,537 +711,6 @@ export class UI {
     });
   }
 
-  // ------------------------------------------------------------------ draw
-  draw(o: {
-    onSave: (def: TrackDef) => void;
-    onCancel: () => void;
-  }): void {
-    this.mount(
-      '<div class="ui-screen">' +
-        '<div class="panel-wide draw-panel">' +
-          '<div class="screen-head"><h2>DRAW A CIRCUIT</h2><span class="mode-tag">TRACK DESIGNER</span></div>' +
-          '<div class="draw-wrap">' +
-            '<canvas id="draw-canvas" class="draw-canvas" width="900" height="520"></canvas>' +
-            '<div class="draw-hint" id="draw-hint">DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER</div>' +
-            '<div class="draw-error hidden" id="draw-error"></div>' +
-          '</div>' +
-          '<div class="draw-controls">' +
-            '<div class="draw-metric"><span class="field-label">AUTO LAP PREDICTION</span><b id="draw-len-val">— KM</b><small id="draw-len-note">ESTIMATED FROM THE DRAWN LINE</small></div>' +
-            '<label class="field draw-control"><span class="field-label">TARGET LENGTH <b id="draw-length-val">AUTO</b></span><input class="range" type="range" min="1" max="8" step="0.05" value="3" id="draw-length" /><small id="draw-length-note">AUTO TARGET · MOVE THE SLIDER TO OVERRIDE</small></label>' +
-            '<label class="field draw-control"><span class="field-label">SMOOTHNESS <b id="draw-smooth-val">58%</b></span><input class="range" type="range" min="0" max="100" step="1" value="58" id="draw-smooth" /><small>LOW PRESERVES SHARP TURNS · HIGH CLEANS POINTER WOBBLE</small></label>' +
-            '<label class="field draw-control"><span class="field-label">TRACK WIDTH <b id="draw-width-val">14 M</b></span><input class="range" type="range" min="8" max="24" step="1" value="14" id="draw-width" /><small>SET THE TARMAC WIDTH BEFORE BUILDING</small></label>' +
-          '</div>' +
-          '<div class="draw-layout hidden" id="draw-layout">' +
-            '<div class="layout-head"><span class="field-label">CORNERS & DRS · DETECTED FROM THE BUILT LINE</span><b id="layout-len">0.00 KM</b></div>' +
-            '<div class="corner-bank hidden" id="corner-bank-panel">' +
-              '<span class="field-label" id="corner-name">PICK A CORNER</span>' +
-              '<input class="range" type="range" min="0" max="12" step="1" value="0" id="corner-bank" />' +
-              '<b id="corner-bank-val">0°</b>' +
-            '</div>' +
-            '<div class="drs-list" id="drs-list"></div>' +
-          '</div>' +
-          '<div class="draw-bar">' +
-            '<label class="field inline"><span class="field-label">CIRCUIT NAME</span><input class="textin" id="draw-name" maxlength="26" value="MY CIRCUIT" /></label>' +
-            '<button class="btn small" data-act="clear">CLEAR</button>' +
-            '<button class="btn small" data-act="cancel">BACK</button>' +
-            '<button class="btn small primary" data-act="build">BUILD 3D CIRCUIT</button>' +
-            '<button class="btn small primary hidden" data-act="save">SAVE CIRCUIT</button>' +
-          '</div>' +
-        '</div>' +
-      '</div>'
-    );
-
-    const canvas = this.root.querySelector<HTMLCanvasElement>('#draw-canvas')!;
-    const g = canvas.getContext('2d')!;
-    const hint = this.root.querySelector<HTMLElement>('#draw-hint')!;
-    const errEl = this.root.querySelector<HTMLElement>('#draw-error')!;
-    const lenVal = this.root.querySelector<HTMLElement>('#draw-len-val')!;
-    const lenNote = this.root.querySelector<HTMLElement>('#draw-len-note')!;
-    const lengthInput = this.root.querySelector<HTMLInputElement>('#draw-length')!;
-    const lengthVal = this.root.querySelector<HTMLElement>('#draw-length-val')!;
-    const lengthNote = this.root.querySelector<HTMLElement>('#draw-length-note')!;
-    const smoothInput = this.root.querySelector<HTMLInputElement>('#draw-smooth')!;
-    const smoothVal = this.root.querySelector<HTMLElement>('#draw-smooth-val')!;
-    const widthInput = this.root.querySelector<HTMLInputElement>('#draw-width')!;
-    const widthVal = this.root.querySelector<HTMLElement>('#draw-width-val')!;
-    const layoutEl = this.root.querySelector<HTMLElement>('#draw-layout')!;
-    const cornerPanelEl = this.root.querySelector<HTMLElement>('#corner-bank-panel')!;
-    const cornerNameEl = this.root.querySelector<HTMLElement>('#corner-name')!;
-    const bankEl = this.root.querySelector<HTMLInputElement>('#corner-bank')!;
-    const bankValEl = this.root.querySelector<HTMLElement>('#corner-bank-val')!;
-    const drsEl = this.root.querySelector<HTMLElement>('#drs-list')!;
-    const lenEl = this.root.querySelector<HTMLElement>('#layout-len')!;
-    const buildBtn = this.root.querySelector<HTMLElement>('[data-act="build"]')!;
-    const saveBtn = this.root.querySelector<HTMLElement>('[data-act="save"]')!;
-
-    let pts: Array<{ x: number; z: number }> = [];
-    let previewPts: Array<{ x: number; z: number }> = [];
-    let drawing = false;
-    let smoothness = 0.58;
-    let widthM = 14;
-    let autoLengthM = 0;
-    let targetLengthM = 3000;
-    let lengthOverridden = false;
-    let built: TrackDef | null = null;
-    let banking: number[] = [];
-    let corners: CornerInfo[] = [];
-    let cornerMarkerPoints: Array<{ x: number; z: number }> = [];
-    let selectedCorner = -1;
-    let activePath: TrackPath | null = null;
-    let selectingCorner = false;
-    const sessionId = 'custom-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
-
-    const boundsOf = (points: Array<{ x: number; z: number }>) => {
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      for (const point of points) {
-        minX = Math.min(minX, point.x);
-        maxX = Math.max(maxX, point.x);
-        minZ = Math.min(minZ, point.z);
-        maxZ = Math.max(maxZ, point.z);
-      }
-      return { minX, maxX, minZ, maxZ };
-    };
-
-    let previewLineWidth = 14;
-    const worldToCanvas = (
-      point: { x: number; z: number },
-      world: { minX: number; maxX: number; minZ: number; maxZ: number },
-      source: { minX: number; maxX: number; minZ: number; maxZ: number },
-    ) => {
-      const worldWidth = Math.max(1e-6, world.maxX - world.minX);
-      const worldDepth = Math.max(1e-6, world.maxZ - world.minZ);
-      const sourceWidth = Math.max(1e-6, source.maxX - source.minX);
-      const sourceDepth = Math.max(1e-6, source.maxZ - source.minZ);
-      const scale = Math.min(sourceWidth / worldWidth, sourceDepth / worldDepth);
-      const worldCenterX = (world.minX + world.maxX) * 0.5;
-      const worldCenterZ = (world.minZ + world.maxZ) * 0.5;
-      const sourceCenterX = (source.minX + source.maxX) * 0.5;
-      const sourceCenterZ = (source.minZ + source.maxZ) * 0.5;
-      return {
-        x: sourceCenterX + (point.x - worldCenterX) * scale,
-        z: sourceCenterZ + (point.z - worldCenterZ) * scale,
-      };
-    };
-
-    const updatePreviewPoints = (worldPoints: Array<{ x: number; z: number }>): void => {
-      if (!pts.length || !worldPoints.length) {
-        previewPts = [];
-        return;
-      }
-      const source = boundsOf(pts);
-      const world = boundsOf(worldPoints);
-      const width = Math.max(1e-6, world.maxX - world.minX);
-      const depth = Math.max(1e-6, world.maxZ - world.minZ);
-      const scale = Math.min(
-        (source.maxX - source.minX) / width,
-        (source.maxZ - source.minZ) / depth,
-      );
-      previewLineWidth = Math.max(6, Math.min(40, widthM * scale));
-      previewPts = worldPoints.map((point) => worldToCanvas(point, world, source));
-    };
-
-    const updateCornerMarkers = (path: TrackPath): void => {
-      if (!pts.length || !corners.length) {
-        cornerMarkerPoints = [];
-        return;
-      }
-      const source = boundsOf(pts);
-      const bounds = path.bounds();
-      cornerMarkerPoints = corners.map((corner) =>
-        worldToCanvas(path.samples[corner.apex].pos, bounds, source),
-      );
-    };
-
-    const invalidate = (keepBanking = false): void => {
-      built = null;
-      if (!keepBanking) {
-        banking = [];
-        selectedCorner = -1;
-      }
-      corners = [];
-      cornerMarkerPoints = [];
-      activePath = null;
-      cornerPanelEl.classList.add('hidden');
-      layoutEl.classList.add('hidden');
-      saveBtn.classList.add('hidden');
-      buildBtn.classList.remove('hidden');
-      buildBtn.textContent = keepBanking ? 'REBUILD 3D CIRCUIT' : 'BUILD 3D CIRCUIT';
-      saveBtn.textContent = 'SAVE CIRCUIT';
-    };
-
-    const drawLine = (
-      points: Array<{ x: number; z: number }>,
-      color: string,
-      width: number,
-      closed = false,
-      dash: number[] = [],
-    ): void => {
-      if (points.length < 2) return;
-      g.beginPath();
-      points.forEach((point, index) => {
-        if (index === 0) g.moveTo(point.x, point.z);
-        else g.lineTo(point.x, point.z);
-      });
-      if (closed) g.closePath();
-      g.strokeStyle = color;
-      g.lineWidth = width;
-      g.lineJoin = 'round';
-      g.lineCap = 'round';
-      g.setLineDash(dash);
-      g.stroke();
-      g.setLineDash([]);
-    };
-
-    const paint = (): void => {
-      const w = canvas.width;
-      const h = canvas.height;
-      g.fillStyle = '#080d16';
-      g.fillRect(0, 0, w, h);
-      g.strokeStyle = 'rgba(53,231,255,0.075)';
-      g.lineWidth = 1;
-      for (let x = 0; x <= w; x += 40) {
-        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
-      }
-      for (let y = 0; y <= h; y += 40) {
-        g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
-      }
-      g.strokeStyle = 'rgba(255,61,129,0.18)';
-      g.setLineDash([5, 7]);
-      g.strokeRect(10, 10, w - 20, h - 20);
-      g.setLineDash([]);
-
-      const loopClosed = !drawing && pts.length >= 8 && previewPts.length > 2;
-      canvas.dataset.loopClosed = String(loopClosed);
-      if (pts.length > 1) drawLine(pts, 'rgba(155,184,206,0.42)', 2.2, false);
-      if (loopClosed) {
-        drawLine(previewPts, 'rgba(53,231,255,0.12)', previewLineWidth + 18, true);
-        drawLine(previewPts, '#152b3b', previewLineWidth + 8, true);
-        drawLine(previewPts, 'rgba(73,172,204,0.9)', previewLineWidth, true);
-        drawLine(previewPts, 'rgba(230,251,255,0.92)', 2, true, [9, 12]);
-      } else if (pts.length > 1) {
-        // Keep the in-progress stroke open. The closure and road preview appear
-        // only after pointerup, so the player can draw without a live rubber band.
-        drawLine(pts, '#35e7ff', 4, false);
-      }
-
-      if (pts.length) {
-        const first = pts[0];
-        g.fillStyle = '#ff3d81';
-        g.beginPath(); g.arc(first.x, first.z, 7, 0, Math.PI * 2); g.fill();
-        g.strokeStyle = '#fff';
-        g.lineWidth = 2;
-        g.stroke();
-        if (pts.length > 1 && !drawing) {
-          const last = pts[pts.length - 1];
-          g.setLineDash([6, 6]);
-          g.strokeStyle = 'rgba(255,61,129,0.9)';
-          g.lineWidth = 2;
-          g.beginPath(); g.moveTo(last.x, last.z); g.lineTo(first.x, first.z); g.stroke();
-          g.setLineDash([]);
-        }
-      }
-
-      if (!drawing && cornerMarkerPoints.length) {
-        cornerMarkerPoints.forEach((corner, index) => {
-          g.beginPath();
-          g.arc(corner.x, corner.z, 14, 0, Math.PI * 2);
-          g.fillStyle = index === selectedCorner ? '#ff3d81' : '#101a2c';
-          g.fill();
-          g.lineWidth = 2;
-          g.strokeStyle = '#ffffff';
-          g.stroke();
-          g.fillStyle = '#ffffff';
-          g.font = 'bold 13px monospace';
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
-          g.fillText(String(index + 1), corner.x, corner.z + 0.5);
-        });
-      }
-    };
-
-    const renderDrsZones = (path: TrackPath): void => {
-      const n = path.count;
-      drsEl.innerHTML = '';
-      if (!path.drsZones.length) {
-        drsEl.innerHTML = '<div class="drs-item"><span>NO DRS · LENGTHEN A STRAIGHT</span></div>';
-        return;
-      }
-      for (const [index, zone] of path.drsZones.entries()) {
-        const span = (zone.end - zone.start + n) % n;
-        const metres = Math.round((span * path.spacing) / 10) * 10;
-        drsEl.insertAdjacentHTML(
-          'beforeend',
-          '<div class="drs-item"><b>DRS ' + (index + 1) + '</b> <span>T' + zone.from + ' → T' + zone.to + '</span> <em>' + metres + ' M</em></div>',
-        );
-      }
-    };
-
-    const renderLayoutImpl = (path: TrackPath): void => {
-      activePath = path;
-      lenEl.textContent = (path.length / 1000).toFixed(2) + ' KM · ' + corners.length + ' CORNERS';
-      renderDrsZones(path);
-      if (corners[selectedCorner]) {
-        cornerPanelEl.classList.remove('hidden');
-        cornerNameEl.textContent = 'T' + (selectedCorner + 1) + '  R ' +
-          Math.round(corners[selectedCorner].radius) + 'M  ' +
-          UI.bankDeg(banking[selectedCorner] ?? 0) + '° BANK';
-        bankEl.value = String(banking[selectedCorner] ?? 0);
-        bankValEl.textContent = UI.bankDeg(banking[selectedCorner] ?? 0) + '°';
-      } else {
-        cornerPanelEl.classList.add('hidden');
-        cornerNameEl.textContent = corners.length ? 'TAP A NUMBERED CORNER ON THE MAP' : 'NO CORNERS DETECTED';
-        bankEl.value = '';
-        bankValEl.textContent = '—';
-      }
-      paint();
-    };
-
-    const updateTargetDisplay = (): void => {
-      const km = targetLengthM / 1000;
-      lengthInput.value = String(km);
-      lengthVal.textContent = km.toFixed(2) + ' KM';
-      lengthNote.textContent = lengthOverridden
-        ? 'MANUAL TARGET · AUTO PREDICTION REMAINS ABOVE'
-        : 'AUTO TARGET · MOVE THE SLIDER TO OVERRIDE';
-    };
-
-    const updateLengthDisplay = (metres: number): void => {
-      autoLengthM = metres;
-      lenVal.textContent = (metres / 1000).toFixed(2) + ' KM';
-      lenNote.textContent = 'ESTIMATED FROM YOUR SKETCH · ASPECT RATIO PRESERVED';
-      if (!lengthOverridden) targetLengthM = metres;
-      updateTargetDisplay();
-    };
-
-    let lastPreview = 0;
-    const previewLength = (force = false): void => {
-      const now = performance.now();
-      if (!force && now - lastPreview < 120) {
-        paint();
-        return;
-      }
-      lastPreview = now;
-      const options = { smoothness, width: widthM };
-      const automatic = buildDrawnTrack(pts, 'PREVIEW', 0, sessionId, options);
-      if (!automatic.def) {
-        previewPts = [];
-        autoLengthM = 0;
-        lenVal.textContent = '— KM';
-        lenNote.textContent = automatic.error ?? 'KEEP DRAWING TO ESTIMATE THE LAP';
-        if (!lengthOverridden) {
-          targetLengthM = 3000;
-          updateTargetDisplay();
-        }
-        if (force) paint();
-        return;
-      }
-      const naturalLength = polylineLength(automatic.def.points, true);
-      updateLengthDisplay(naturalLength);
-      const result = lengthOverridden
-        ? buildDrawnTrack(pts, 'PREVIEW', targetLengthM, sessionId, options)
-        : automatic;
-      if (!result.def) {
-        previewPts = [];
-        if (force) paint();
-        return;
-      }
-      updatePreviewPoints(result.def.points);
-      if (force) {
-        const path = new TrackPath(result.def.points, widthM / 2, result.def.elevation);
-        corners = path.corners;
-        updateCornerMarkers(path);
-        if (banking.length !== corners.length) {
-          banking = corners.map((corner) => autoBankFor(corner.radius));
-        }
-        renderLayoutImpl(path);
-      } else {
-        paint();
-      }
-    };
-
-    const addPoint = (event: PointerEvent): void => {
-      const rect = canvas.getBoundingClientRect();
-      const point = {
-        x: ((event.clientX - rect.left) / rect.width) * canvas.width,
-        z: ((event.clientY - rect.top) / rect.height) * canvas.height,
-      };
-      const clamped = {
-        x: Math.max(12, Math.min(canvas.width - 12, point.x)),
-        z: Math.max(12, Math.min(canvas.height - 12, point.z)),
-      };
-      const last = pts[pts.length - 1];
-      if (last && Math.hypot(last.x - clamped.x, last.z - clamped.z) < 1.25) return;
-      pts.push(clamped);
-      previewLength();
-    };
-
-    canvas.addEventListener('pointerdown', (event) => {
-      if (!drawing && activePath && cornerMarkerPoints.length) {
-        const rect = canvas.getBoundingClientRect();
-        const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
-        const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
-        let hit = -1;
-        let bestDistance = 22 * 22;
-        cornerMarkerPoints.forEach((corner, index) => {
-          const dx = corner.x - x;
-          const dy = corner.z - y;
-          const distance = dx * dx + dy * dy;
-          if (distance <= bestDistance) {
-            bestDistance = distance;
-            hit = index;
-          }
-        });
-        if (hit >= 0) {
-          selectingCorner = true;
-          selectedCorner = hit;
-          renderLayoutImpl(activePath);
-          event.preventDefault();
-          return;
-        }
-      }
-      drawing = true;
-      canvas.dataset.loopClosed = 'false';
-      pts = [];
-      previewPts = [];
-      invalidate();
-      errEl.classList.add('hidden');
-      try { canvas.setPointerCapture(event.pointerId); } catch { /* test/synthetic pointer */ }
-      addPoint(event);
-    });
-
-    canvas.addEventListener('pointermove', (event) => {
-      if (drawing) addPoint(event);
-    });
-
-    const stop = (): void => {
-      if (selectingCorner) {
-        selectingCorner = false;
-        return;
-      }
-      if (!drawing) return;
-      drawing = false;
-      if (pts.length) {
-        previewLength(true);
-        layoutEl.classList.remove('hidden');
-        hint.textContent = 'SMOOTH THE LINE OR CHANGE WIDTH · TAP A NUMBERED CORNER TO BANK IT';
-      }
-    };
-
-    canvas.addEventListener('pointerup', stop);
-    canvas.addEventListener('pointercancel', stop);
-    canvas.addEventListener('lostpointercapture', stop);
-
-    const refreshGeometry = (keepBanking = true): void => {
-      if (built || corners.length) invalidate(keepBanking);
-      if (pts.length >= 8) previewLength(true);
-      else paint();
-    };
-
-    smoothInput.addEventListener('input', () => {
-      smoothness = Number(smoothInput.value) / 100;
-      smoothVal.textContent = smoothInput.value + '%';
-      refreshGeometry(true);
-    });
-
-    lengthInput.addEventListener('input', () => {
-      lengthOverridden = true;
-      targetLengthM = Math.max(1000, Math.min(8000, Number(lengthInput.value) * 1000));
-      updateTargetDisplay();
-      refreshGeometry(true);
-    });
-
-    widthInput.addEventListener('input', () => {
-      widthM = Number(widthInput.value);
-      widthVal.textContent = widthM + ' M';
-      refreshGeometry(true);
-    });
-
-    this.root.querySelector<HTMLElement>('[data-act="clear"]')?.addEventListener('click', () => {
-      pts = [];
-      previewPts = [];
-      banking = [];
-      errEl.classList.add('hidden');
-      invalidate();
-      layoutEl.classList.add('hidden');
-      autoLengthM = 0;
-      targetLengthM = 3000;
-      lengthOverridden = false;
-      lenVal.textContent = '— KM';
-      lenNote.textContent = 'ESTIMATED FROM THE DRAWN LINE';
-      updateTargetDisplay();
-      canvas.dataset.loopClosed = 'false';
-      hint.textContent = 'DRAW A CLOSED LOOP · BRING THE END NEAR THE PINK START MARKER';
-      paint();
-    });
-
-    this.root.querySelector<HTMLElement>('[data-act="cancel"]')?.addEventListener('click', o.onCancel);
-
-    const buildCurrent = (): boolean => {
-      const name = this.root.querySelector<HTMLInputElement>('#draw-name')?.value ?? 'My Circuit';
-      const result = buildDrawnTrack(pts, name, lengthOverridden ? targetLengthM : 0, sessionId, {
-        smoothness,
-        width: widthM,
-      });
-      if (result.error || !result.def) {
-        errEl.textContent = result.error ?? 'Could not build that loop.';
-        errEl.classList.remove('hidden');
-        return false;
-      }
-      errEl.classList.add('hidden');
-      const def = result.def;
-      const path = new TrackPath(def.points, widthM / 2, def.elevation);
-      const overlapValidation = validateDrawnOverlapCount(path.bridges.length);
-      if (!overlapValidation.ok) {
-        built = null;
-        errEl.textContent = overlapValidation.reason ?? 'A maximum of 2 overlaps is allowed.';
-        errEl.classList.remove('hidden');
-        hint.textContent = 'SIMPLIFY THE SKETCH · MAXIMUM 2 BRIDGE CROSSINGS';
-        return false;
-      }
-      corners = path.corners;
-      updateCornerMarkers(path);
-      banking = corners.map((corner, index) => banking[index] ?? autoBankFor(corner.radius));
-      def.banking = banking.slice();
-      built = def;
-      if (selectedCorner >= corners.length) selectedCorner = -1;
-      // Keep the automatic estimate visible even when the player chose a
-      // different target length with the manual slider.
-      if (autoLengthM <= 0) updateLengthDisplay(path.length);
-      else updateTargetDisplay();
-      updatePreviewPoints(def.points);
-      renderLayoutImpl(path);
-      hint.textContent = 'CIRCUIT BUILT · REVIEW THE SHAPE AND SAVE WHEN READY';
-      return true;
-    };
-
-    buildBtn.addEventListener('click', () => {
-      if (!buildCurrent()) return;
-      buildBtn.classList.add('hidden');
-      saveBtn.classList.remove('hidden');
-      saveBtn.textContent = 'SAVE CIRCUIT';
-    });
-
-    saveBtn.addEventListener('click', () => {
-      if (!built) return;
-      const name = this.root.querySelector<HTMLInputElement>('#draw-name')?.value ?? '';
-      built.name = name.trim().slice(0, 28) || built.name;
-      built.banking = banking.slice();
-      o.onSave(built);
-    });
-
-    bankEl.addEventListener('input', () => {
-      if (!corners[selectedCorner]) return;
-      banking[selectedCorner] = Number(bankEl.value);
-      bankValEl.textContent = UI.bankDeg(banking[selectedCorner]) + '°';
-      cornerNameEl.textContent = 'T' + (selectedCorner + 1) + '  R ' +
-        Math.round(corners[selectedCorner].radius) + 'M  ' +
-        UI.bankDeg(banking[selectedCorner]) + '° BANK';
-      if (built) built.banking = banking.slice();
-    });
-
-    paint();
-  }
-
   // --------------------------------------------------------------- results
   results(o: {
     result: RaceResult;
@@ -1239,7 +754,7 @@ export class UI {
         <div class="panel-wide results-panel">
           <div class="screen-head">
             <h2>${qual ? 'QUALIFYING RESULT' : r.mode === 'practice' ? 'PRACTICE RESULT' : 'RACE RESULT'}</h2>
-            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${r.laps} LAPS</span>
+            <span class="mode-tag${r.provisional ? ' provisional' : ''}">${statusLabel} · ${modeLabel(r.mode)} · ${qual ? "5 MINUTES" : `${r.laps} LAPS`}</span>
           </div>
           <div class="result-hero">
             <div class="hero-pos">P${player?.position ?? 1}</div>
@@ -1424,7 +939,7 @@ export class UI {
       if (Number.isFinite(id)) o.onSelectDriver(id);
     });
     this.root.querySelector<HTMLElement>('[data-act="driver-prev"]')?.addEventListener('click', o.onPreviousDriver);
-    this.root.querySelector<HTMLElement>('[data-act="driver-next]')?.addEventListener('click', o.onNextDriver);
+    this.root.querySelector<HTMLElement>('[data-act="driver-next"]')?.addEventListener('click', o.onNextDriver);
     resultsBtn?.addEventListener('click', () => {
       if (this.finishRunning > 0) {
         confirmEl?.classList.remove('hidden');
@@ -1651,6 +1166,14 @@ export class UI {
           </section>
 
           <section class="set-section">
+            <div class="set-head"><span class="set-kicker">STEERING ASSIST</span></div>
+            <div class="seg steering-assist-options">
+              ${(['off', 'light', 'high'] as const).map((level) => `<button class="segbtn${g.steerAssist === level ? ' active' : ''}" data-assist="${level}">${level.toUpperCase()}</button>`).join('')}
+            </div>
+            <div class="card-sub">GENTLE HEADING / CENTRE-LINE CORRECTION · NEVER BRAKES OR CUTS THROTTLE</div>
+          </section>
+
+          <section class="set-section">
             <div class="set-head"><span class="set-kicker">AUDIO</span></div>
             <label class="field"><span class="field-label">MASTER VOLUME <b id="val-audio-master">${Math.round(a.master * 100)}%</b></span>
               <input class="range" type="range" min="0" max="100" step="1" value="${Math.round(a.master * 100)}" data-audio="master" /></label>
@@ -1709,6 +1232,15 @@ export class UI {
       if (steerValue) steerValue.textContent = `${Math.round(value * 100)}%`;
       o.onSteer(value);
       o.onChange({ ...g });
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-assist]').forEach((el) => {
+      el.addEventListener('click', () => {
+        g.steerAssist = el.dataset.assist as GraphicsSettings['steerAssist'];
+        this.root.querySelectorAll<HTMLElement>('[data-assist]').forEach((button) => {
+          button.classList.toggle('active', button === el);
+        });
+        o.onChange({ ...g });
+      });
     });
     // update the controls in place: re-mounting the whole screen just to flip
     // a highlight was pointless work on every click

@@ -12,6 +12,17 @@ import type {
   SavedTrack,
   ThemeId,
   TrackSettings,
+  WeatherMode,
+  BarrierStyle,
+  KerbSection,
+  KerbSide,
+  ObjectType,
+  PitConfig,
+  SceneryKind,
+  SceneryPlacement,
+  SplineNode,
+  TrackEnvironment,
+  TrackObject,
 } from '../types';
 import {
   DEFAULT_AUDIO,
@@ -43,7 +54,9 @@ const KEYS = {
 } as const;
 
 const KERBS: KerbStyle[] = ['redwhite', 'bluewhite', 'yellowblack'];
-const THEMES: ThemeId[] = ['daylight', 'sunset', 'night', 'wet'];
+const THEMES: ThemeId[] = ['daylight', 'sunset', 'night'];
+const WEATHER_MODES: WeatherMode[] = ['dry', 'dynamic', 'wet'];
+const BARRIER_STYLES: BarrierStyle[] = ['concrete', 'armco', 'tecpro', 'street'];
 const DIFFICULTIES: Difficulty[] = ['rookie', 'pro', 'ace'];
 const RESOLUTIONS: ResId[] = RES_ORDER;
 const PATTERNS: PatternId[] = ['stripes', 'swoop', 'twotone', 'block'];
@@ -140,7 +153,7 @@ export function validateSavedTrack(raw: unknown): SavedTrack | null {
     id,
     name: clampText(raw.name, 'Custom Circuit', 28),
     points,
-    width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
+    width: num(raw.width, DEFAULT_SETTINGS.width, 8, 40),
     kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
     updated: num(raw.updated, Date.now(), 0, Number.MAX_SAFE_INTEGER),
   };
@@ -155,7 +168,183 @@ export function validateSavedTrack(raw: unknown): SavedTrack | null {
     out.elevation = Math.min(4, Math.max(0, raw.elevation));
   }
   if (THEMES.includes(raw.theme as ThemeId)) out.theme = raw.theme as ThemeId;
+  if (Array.isArray(raw.elevationProfile)) {
+    const profile = raw.elevationProfile
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .slice(0, 512)
+      .map((v) => Math.min(60, Math.max(-60, v)));
+    if (profile.length >= 8) out.elevationProfile = profile;
+  }
+  const environment = validEnvironment(raw.environment);
+  if (environment) out.environment = environment;
+  const nodes = validNodes(raw.nodes);
+  if (nodes) out.nodes = nodes;
+  if (typeof raw.startOffset === 'number' && Number.isFinite(raw.startOffset)) {
+    out.startOffset = Math.max(0, Math.min(1e6, raw.startOffset));
+  }
+  const kerbs = validKerbs(raw.kerbs);
+  if (kerbs) out.kerbs = kerbs;
+  const pit = validPit(raw.pit);
+  if (pit) out.pit = pit;
+  const objects = validTrackObjects(raw.objects);
+  if (objects) out.objects = objects;
+  if (typeof raw.version === 'number' && Number.isFinite(raw.version)) {
+    out.version = Math.max(0, Math.min(999, Math.round(raw.version)));
+  }
   return out;
+}
+
+const KERB_SIDES: KerbSide[] = ['left', 'right', 'both'];
+const SCENERY_KINDS: SceneryKind[] = ['grandstand', 'billboard', 'building', 'hotel', 'tree', 'tunnel', 'water'];
+const OBJECT_TYPES: ObjectType[] = [
+  'grandstand', 'building', 'hotel', 'tree', 'adboard', 'bridge', 'tunnel', 'water', 'marshal',
+];
+
+function validEnvironment(raw: unknown): TrackEnvironment | undefined {
+  if (!isRecord(raw)) return undefined;
+  const env: TrackEnvironment = {};
+  if (typeof raw.startOffset === 'number' && Number.isFinite(raw.startOffset)) {
+    env.startOffset = Math.min(0.98, Math.max(0, raw.startOffset));
+  }
+  if (typeof raw.pitEntryPosition === 'number' && Number.isFinite(raw.pitEntryPosition)) {
+    env.pitEntryPosition = Math.min(0.96, Math.max(0.72, raw.pitEntryPosition));
+  }
+  if (typeof raw.runoffWidth === 'number' && Number.isFinite(raw.runoffWidth)) {
+    env.runoffWidth = Math.min(22, Math.max(2, raw.runoffWidth));
+  }
+  if (BARRIER_STYLES.includes(raw.barrierStyle as BarrierStyle)) {
+    env.barrierStyle = raw.barrierStyle as BarrierStyle;
+  }
+  if (typeof raw.elevationScale === 'number' && Number.isFinite(raw.elevationScale)) {
+    env.elevationScale = Math.min(2.5, Math.max(0.35, raw.elevationScale));
+  }
+  if (Array.isArray(raw.objects)) {
+    const list: SceneryPlacement[] = [];
+    for (const item of raw.objects) {
+      if (!isRecord(item)) continue;
+      if (typeof item.x !== 'number' || typeof item.z !== 'number') continue;
+      if (!Number.isFinite(item.x) || !Number.isFinite(item.z)) continue;
+      const kind = SCENERY_KINDS.includes(item.kind as SceneryKind)
+        ? (item.kind as SceneryKind)
+        : 'tree';
+      const p: SceneryPlacement = {
+        id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : `placed-${list.length}`,
+        kind,
+        x: item.x,
+        z: item.z,
+        rotation: num(item.rotation, 0, -Math.PI * 4, Math.PI * 4),
+        scale: num(item.scale, 1, 0.4, 5),
+      };
+      if (typeof item.length === 'number' && Number.isFinite(item.length)) {
+        p.length = Math.min(400, Math.max(4, item.length));
+      }
+      if (typeof item.width === 'number' && Number.isFinite(item.width)) {
+        p.width = Math.min(120, Math.max(4, item.width));
+      }
+      list.push(p);
+    }
+    env.objects = list;
+  }
+  return env;
+}
+
+function validVec(raw: unknown): { x: number; z: number } | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.x !== 'number' || typeof raw.z !== 'number') return undefined;
+  if (!Number.isFinite(raw.x) || !Number.isFinite(raw.z)) return undefined;
+  return { x: raw.x, z: raw.z };
+}
+
+function validNodes(raw: unknown): SplineNode[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const nodes: SplineNode[] = [];
+  for (const item of raw.slice(0, 400)) {
+    if (!isRecord(item)) continue;
+    if (typeof item.x !== 'number' || typeof item.z !== 'number') continue;
+    if (!Number.isFinite(item.x) || !Number.isFinite(item.z)) continue;
+    const node: SplineNode = { x: item.x, z: item.z };
+    const hIn = validVec(item.hIn);
+    const hOut = validVec(item.hOut);
+    if (hIn) node.hIn = hIn;
+    if (hOut) node.hOut = hOut;
+    if (item.broken === true) node.broken = true;
+    nodes.push(node);
+  }
+  return nodes.length >= 3 ? nodes : undefined;
+}
+
+function validKerbs(raw: unknown): KerbSection[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const kerbs: KerbSection[] = [];
+  for (const item of raw.slice(0, 64)) {
+    if (!isRecord(item)) continue;
+    if (typeof item.from !== 'number' || typeof item.to !== 'number') continue;
+    if (!Number.isFinite(item.from) || !Number.isFinite(item.to)) continue;
+    kerbs.push({
+      id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : `kerb-${kerbs.length}`,
+      from: ((item.from % 1) + 1) % 1,
+      to: ((item.to % 1) + 1) % 1,
+      sides: oneOf(item.sides, KERB_SIDES, 'both'),
+      style: oneOf(item.style, KERBS, 'redwhite'),
+      width: num(item.width, 1.5, 0.4, 4),
+    });
+  }
+  return kerbs;
+}
+
+function validPit(raw: unknown): PitConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.entry !== 'number' || typeof raw.exit !== 'number' || typeof raw.outer !== 'number') {
+    return undefined;
+  }
+  if (!Number.isFinite(raw.entry) || !Number.isFinite(raw.exit) || !Number.isFinite(raw.outer)) {
+    return undefined;
+  }
+  const pit: PitConfig = {
+    entry: Math.max(0, Math.min(1e6, raw.entry)),
+    exit: Math.max(0, Math.min(1e6, raw.exit)),
+    outer: Math.max(4, Math.min(80, raw.outer)),
+  };
+  if (typeof raw.inner === 'number' && Number.isFinite(raw.inner) && raw.inner > 0) {
+    pit.inner = Math.max(1, Math.min(80, raw.inner));
+  }
+  return pit;
+}
+
+function validTrackObjects(raw: unknown): TrackObject[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const objects: TrackObject[] = [];
+  for (const item of raw.slice(0, 500)) {
+    if (!isRecord(item)) continue;
+    if (!OBJECT_TYPES.includes(item.type as ObjectType)) continue;
+    const type = item.type as ObjectType;
+    const obj: TrackObject = {
+      id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : `${type}-${objects.length}`,
+      type,
+      x: num(item.x, 0, -10000, 10000),
+      z: num(item.z, 0, -10000, 10000),
+      rotY: num(item.rotY, 0, -Math.PI * 4, Math.PI * 4),
+      sx: num(item.sx, 1, 0.05, 20),
+      sy: num(item.sy, 1, 0.05, 20),
+      sz: num(item.sz, 1, 0.05, 20),
+      width: num(item.width, 12, 0.5, 300),
+      length: num(item.length, 20, 0.5, 500),
+      height: num(item.height, 8, 0.5, 200),
+    };
+    if (typeof item.y === 'number' && Number.isFinite(item.y)) {
+      obj.y = Math.max(-50, Math.min(200, item.y));
+    }
+    if (isRecord(item.span)) {
+      const s = item.span;
+      if (typeof s.from === 'number' && typeof s.to === 'number' && typeof s.lateral === 'number') {
+        if (Number.isFinite(s.from) && Number.isFinite(s.to) && Number.isFinite(s.lateral)) {
+          obj.span = { from: s.from, to: s.to, lateral: Math.max(-500, Math.min(500, s.lateral)) };
+        }
+      }
+    }
+    objects.push(obj);
+  }
+  return objects;
 }
 
 export function loadSavedTracks(): SavedTrack[] {
@@ -205,9 +394,12 @@ export function loadSettings(): TrackSettings {
     width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
     kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
     laps: Math.round(num(raw.laps, DEFAULT_SETTINGS.laps, 1, 10)),
-    theme: oneOf(raw.theme, THEMES, DEFAULT_SETTINGS.theme),
+    theme: oneOf(raw.theme === 'wet' ? 'daylight' : raw.theme, THEMES, DEFAULT_SETTINGS.theme),
     tyre: oneOf(raw.tyre, TYRE_IDS, DEFAULT_SETTINGS.tyre),
     grid: Math.round(num(raw.grid, DEFAULT_SETTINGS.grid ?? 10, 1, 10)),
+    weatherMode: oneOf(raw.weatherMode, WEATHER_MODES, raw.theme === 'wet' ? 'wet' : DEFAULT_SETTINGS.weatherMode ?? 'dynamic'),
+    barrierStyle: oneOf(raw.barrierStyle, BARRIER_STYLES, DEFAULT_SETTINGS.barrierStyle ?? 'armco'),
+    runoffWidth: num(raw.runoffWidth, DEFAULT_SETTINGS.runoffWidth ?? 6, 2, 22),
   };
 }
 
@@ -238,6 +430,7 @@ export function loadGraphics(): GraphicsSettings {
     res: oneOf(raw.res, RESOLUTIONS, DEFAULT_GRAPHICS.res),
     crt: typeof raw.crt === 'boolean' ? raw.crt : DEFAULT_GRAPHICS.crt,
     steer: num(raw.steer, DEFAULT_GRAPHICS.steer, 0.3, 2),
+    steerAssist: oneOf(raw.steerAssist, ['off', 'light', 'high'] as const, DEFAULT_GRAPHICS.steerAssist),
   };
 }
 

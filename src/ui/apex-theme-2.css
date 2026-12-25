@@ -1,0 +1,47 @@
+
+.textin:focus,select:focus,textarea:focus {border-color:var(--lime);outline:none;box-shadow:0 0 0 3px rgba(200,243,106,.09)}
+
+
+/* Main menu */
+.home-screen {align-items:center;justify-content:center}
+
+.home-panel {width:min(1240px,100%);height:min(760px,94vh);min-height:550px;padding:clamp(22px,3vw,38px);display:grid;grid-template-columns:minmax(280px,.92fr) minmax(440px,1.08fr);grid-template-rows:minmax(0,1fr) auto;gap:24px;position:relative;overflow:auto}
+
+.home-panel::before {content:"";position:absolute;inset:0 auto 0 0;width:5px;background:linear-gradient(180deg,var(--lime),var(--pink))}
+
+.home-panel::after {content:"";position:absolute;left:42%;top:0;bottom:0;width:1px;background:linear-gradient(180deg,transparent,rgba(220,232,219,.14),transparent);pointer-events:none}
+
+.brand {grid-column:1;grid-row:1;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;min-width:0;padding:5px 12px 0 4px}
+
+.brand-kicker {display:flex;align-items:center;gap:9px;color:#aab4ac;font-size:9px;font-weight:800;letter-spacing:.18em}
+
+.brand-kicker::before {display:none}
+
+.brand-kicker i,.session-live i,.home-foot-brand i {display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--lime);box-shadow:0 0 15px rgba(200,243,106,.75)}
+
+.brand h1 {margin:17px 0 8px;font-size:clamp(38px,4.6vw,61px);font-weight:1000;line-height:.9;letter-spacing:-.08em;text-shadow:none}
+
+.brand h1 span {color:var(--pink);letter-spacing:-.075em;text-shadow:none}
+
+.brand-sub {margin:0;color:#a4ada5;font-size:10px;font-weight:750;letter-spacing:.19em}
+
+.brand::after {content:"MAKE YOUR\A MARK.";white-space:pre-line;margin-top:auto;margin-bottom:18px;color:var(--ink);font-size:clamp(58px,7vw,98px);font-weight:1000;line-height:.79;letter-spacing:-.095em;text-transform:uppercase}
+
+.brand::before {content:"";position:absolute;left:42px;bottom:118px;width:52px;height:5px;background:var(--pink);transform:skewX(-25deg)}
+
+
+.home-menu {grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:26px minmax(82px,1.1fr) repeat(4,minmax(58px,1fr));gap:9px;align-content:stretch;counter-reset:menu}
+
+.home-menu::before {content:"THE PADDOCK / SELECT YOUR SESSION";grid-column:1/-1;color:#98a49b;font-size:9px;font-weight:900;letter-spacing:.19em;align-self:center}
+
+.home-menu .btn {width:100%;min-width:0;min-height:64px;display:flex;flex-direction:row;align-items:center;gap:13px;padding:12px 13px;text-align:left;white-space:normal}
+
+.home-menu .btn:not(.primary) {counter-increment:menu;background:linear-gradient(135deg,rgba(34,43,40,.92),rgba(17,24,22,.96))}
+
+.home-menu .btn:not(.primary)::before {content:counter(menu,decimal-leading-zero);flex:0 0 25px;color:var(--pink);font:800 10px ui-monospace,monospace}
+
+.home-menu .btn span {display:block;flex:1;font-size:12px;font-weight:900;letter-spacing:.06em}
+
+.home-menu .btn small {display:block;flex:1;margin-left:auto;text-align:right;color:#94a098;font-size:8px;line-height:1.35;letter-spacing:.07em}
+
+.home-menu .btn:not(.primary)::after {content:"↗";color:#a7b19f;font-size:15px}

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings } from '../types';
+import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings, type WeatherMode } from '../types';
 import type { GhostFrame } from '../core/storage';
 import { saveBest, saveGhost } from '../core/storage';
 import { createReferenceGhostFrames } from './ghost';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
+import { WeatherDirector, type WeatherSnapshot } from './weather';
 import { buildCircuit, type BuiltCircuit } from '../track/geometry';
 import { gridSlots, type GridSlot } from '../track/grid';
 import {
@@ -18,16 +19,28 @@ import {
 import { pitGuidance, type PitGuidance, type PitPhase } from './pitStop';
 import { wrapAngle, type TrackPath } from '../track/path';
 import { CarPhysics, type DriveInput, type PhysicsEvents } from '../car/physics';
+import { applySteerAssist, type SteerAssistLevel } from './steerAssist';
 import { createCarVisual, type CarVisual } from '../car/model';
 import { makeSurfaceResolver, type SurfaceInfo, type SurfaceResolver } from '../car/surface';
-import { TYRES, tyreGrip, tyreTopSpeed, tyreWeatherGrip, type TyreCompound } from '../car/tyres';
+import {
+  TYRES,
+  advanceTyreTemperature,
+  advanceTyreWear,
+  tyreGrip,
+  tyreTemperatureTarget,
+  tyreTopSpeed,
+  tyreWeatherGrip,
+  type TyreCompound,
+  type TyreWearInputs,
+} from '../car/tyres';
 import { getAudio } from '../core/audio';
 import { CameraRig } from './camera';
-import { AIDriver, aiMaxSpeed, aiSkill, type AIPitTarget } from './ai';
+import { AIDriver, aiRaceMaxSpeed, aiSkill, type AIPitTarget } from './ai';
+import { prepareTrackPlan, type DriverPersonality } from './racingLine';
 import { ROSTER } from './roster';
 import { RaceControl } from './raceControl';
 import { gridAssignment, isFinishComplete, lapAdvance, orderGrid, stepTrackLimits } from './rules';
-import { qualifyingClassification } from './qualifying';
+import { sortQualifyingEntries } from './qualifying';
 import { driverKey, PLAYER_KEY } from './championship';
 import type { Input } from '../core/input';
 import type { HudState, TimingRow } from '../ui/hud';
@@ -46,6 +59,8 @@ interface Car {
   visual: CarVisual;
   phys: CarPhysics;
   ai: AIDriver | null;
+  lastThrottle: number;
+  lastBrake: number;
   hint: number;
   index: number;
   lateral: number;
@@ -83,6 +98,8 @@ interface Car {
   tyre: TyreCompound;
   nextTyre: TyreCompound;
   tyreWear: number;
+  /** normalised tyre temperature (working window around 0.75-0.88) */
+  tyreTemp: number;
   stops: number;
   pitService: number;
   /** where this car is in its pit-stop sequence */
@@ -263,6 +280,14 @@ export class Race {
   private penaltiesEnabled = true;
   private collisionsEnabled = true;
   private steerSensitivity = 1;
+  private autopilotControls: { steer: number; throttle: number; brake: number } | null = null;
+  private readonly weatherDirector: WeatherDirector;
+  private weatherSnapshot: WeatherSnapshot;
+  private lastWetnessApplied = -1;
+  private steerAssist: SteerAssistLevel = 'light';
+  private qualifyingTimeLeft = 300;
+  private qualifyingExpired = false;
+  private originalPlayerSlot: GridSlot | null = null;
   /** race control owns flags, the safety car decision and suspensions */
   private control = new RaceControl();
   /** physical safety-car entity, driven along the circuit */
@@ -289,7 +314,12 @@ export class Race {
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
     this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
-    this.theme = THEMES[opts.settings.theme];
+    const timeTheme = opts.settings.theme === 'wet' ? 'daylight' : opts.settings.theme;
+    this.theme = { ...THEMES[timeTheme], wet: false, rain: false, grip: 1 };
+    const weatherMode: WeatherMode = opts.settings.weatherMode ?? (opts.settings.theme === 'wet' ? 'wet' : 'dynamic');
+    this.weatherDirector = new WeatherDirector(weatherMode, (Math.random() * 0xffffffff) >>> 0);
+    this.weatherSnapshot = this.weatherDirector.snapshot();
+    this.syncWeatherTheme();
     this.onPlayerFinished = opts.onPlayerFinished;
     this.penaltiesEnabled = opts.penalties ?? true;
     this.collisionsEnabled = opts.collisions ?? true;
@@ -299,8 +329,9 @@ export class Race {
     // the rain tyre even if the setup screen still holds a dry choice
     const wantsRain = this.theme.wet;
     const picked = opts.settings.tyre ?? 'medium';
-    const startTyre: TyreCompound =
-      wantsRain && picked !== 'inter' && picked !== 'wet' ? 'inter' : picked;
+    const startTyre: TyreCompound = wantsRain
+      ? this.weatherSnapshot.wetness > 0.62 ? 'wet' : 'inter'
+      : picked;
 
     const theme = this.theme;
     this.scene.background = new THREE.Color(theme.sky);
@@ -314,18 +345,19 @@ export class Race {
     sun.position.set(...theme.sunPos);
     this.scene.add(sun);
 
-    this.circuit = buildCircuit(opts.trackDef, opts.settings, theme);
+    const circuitSettings = { ...opts.settings, theme: timeTheme };
+    this.circuit = buildCircuit(opts.trackDef, circuitSettings, theme);
     this.path = this.circuit.path;
+    // Pre-race planning: build the racing line and speed profile once for
+    // every driver before the lights go out.
+    prepareTrackPlan(this.path);
     this.scene.add(this.circuit.group);
-    this.resolver = makeSurfaceResolver(this.path, opts.settings.theme, this.circuit.pitLane);
-    if (theme.rain) {
-      this.rain = createRain();
-      this.scene.add(this.rain.object);
-    }
+    this.resolver = makeSurfaceResolver(this.path, timeTheme, this.circuit.pitLane);
+    this.syncWeatherVisuals(true);
 
     // ---- cars ----------------------------------------------------------
     const slots = gridSlots(this.path, 10);
-    const solo = opts.mode === 'time' || opts.mode === 'qualifying';
+    const solo = opts.mode === 'time';
     let playerSlotIndex = 0;
     let playerGrid = 1;
     let aiSlots: Array<{ slot: number; grid: number }> = [];
@@ -347,6 +379,7 @@ export class Race {
       aiSlots = grid.aiSlots;
     }
     const playerSlot = slots[playerSlotIndex];
+    this.originalPlayerSlot = playerSlot;
     this.player = this.makeCar({
       isPlayer: true,
       name: opts.livery.driverName.toUpperCase() || 'YOU',
@@ -379,12 +412,12 @@ export class Race {
             livery: entry.livery,
             // a little machinery spread on top of driver skill, so the pack
             // does not travel as one identical block
-            maxSpeed: aiMaxSpeed(opts.difficulty) * (0.975 + ((i * 7) % 10) * 0.0045),
-            power: 30,
+            maxSpeed: aiRaceMaxSpeed(opts.difficulty) * (0.994 + ((i * 7) % 10) * 0.0009),
+            power: 33,
             skill,
             slot: slots[aiGrid.slot],
             // the field runs the rain tyre when it is wet
-            tyre: this.theme.wet ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
+            tyre: this.weatherSnapshot.wetness > 0.62 ? 'wet' : this.weatherSnapshot.wetness > 0.24 ? 'inter' : i % 3 === 0 ? 'soft' : i % 3 === 1 ? 'medium' : 'hard',
             // No fixed stop lap: the team reacts to the tyres. Soft runners
             // wear out and come in, the harder compounds stay out unless
             // their rubber goes off, which is what a stop is actually for.
@@ -393,6 +426,7 @@ export class Race {
             pitBox: pitBay(this.circuit.pitLane, i + 1, this.path.count),
             pitSlot: i + 1,
             gridPosition: aiGrid.grid,
+            personality: entry.personality,
           }),
         );
       });
@@ -600,7 +634,7 @@ export class Race {
     car.visual.group.position.set(car.visX, car.visY, car.visZ);
     car.visual.group.rotation.order = 'YXZ';
     car.visual.group.rotation.set(
-      0,
+      -this.roadPitch(near.index, car.phys.yaw),
       car.phys.yaw,
       -this.path.bankAngleAt(near.index),
     );
@@ -624,10 +658,12 @@ export class Race {
     pitBox: number;
     pitSlot: number;
     gridPosition: number;
+    personality?: DriverPersonality;
   }): Car {
     const visual = createCarVisual(o.livery);
     visual.group.position.set(o.slot.pos.x, o.slot.pos.y, o.slot.pos.z);
-    visual.group.rotation.y = o.slot.yaw;
+    visual.group.rotation.order = 'YXZ';
+    visual.group.rotation.set(-this.roadPitch(o.slot.index, o.slot.yaw), o.slot.yaw, 0);
     this.scene.add(visual.group);
     const phys = new CarPhysics(o.maxSpeed, o.power);
     phys.reset(o.slot.pos, o.slot.yaw);
@@ -641,9 +677,11 @@ export class Race {
       color: o.livery.primary,
       visual,
       phys,
+      lastThrottle: 0,
+      lastBrake: 0,
       ai: o.isPlayer
         ? null
-        : new AIDriver(o.skill, this.cars.length, startLateral),
+        : new AIDriver(o.skill, this.cars.length, startLateral, o.personality),
       hint: o.slot.index,
       index: o.slot.index,
       lateral: 0,
@@ -675,10 +713,11 @@ export class Race {
       stints: [{ tyre: o.tyre, fromLap: 1, toLap: null }],
       penaltyLog: [],
       tyre: o.tyre,
-      nextTyre: this.theme.wet ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
+      nextTyre: this.weatherSnapshot.wetness > 0.62 ? 'wet' : this.weatherSnapshot.wetness > 0.24 ? 'inter' : o.tyre === 'medium' ? 'soft' : 'medium',
       pitBox: o.pitBox,
       pitSlot: o.pitSlot,
       tyreWear: 0,
+      tyreTemp: 0.64,
       stops: 0,
       pitService: 0,
       pitPhase: 'none',
@@ -700,6 +739,40 @@ export class Race {
       lastPlace: 0,
     };
     return car;
+  }
+
+  private syncWeatherTheme(): void {
+    const wetness = this.weatherSnapshot.wetness;
+    this.theme.wet = wetness > 0.32;
+    this.theme.grip = 1 - wetness * 0.22;
+    this.theme.rain = this.weatherSnapshot.rainIntensity > 0.02;
+  }
+
+  private syncWeatherVisuals(force = false): void {
+    const wetness = this.weatherSnapshot.wetness;
+    if (this.weatherSnapshot.rainIntensity > 0.02) {
+      if (!this.rain) {
+        this.rain = createRain();
+        this.scene.add(this.rain.object);
+      }
+      this.rain.setIntensity(this.weatherSnapshot.rainIntensity);
+    } else if (this.rain) {
+      this.rain.setIntensity(0);
+    }
+    if (!force && Math.abs(wetness - this.lastWetnessApplied) < 0.025) return;
+    this.lastWetnessApplied = wetness;
+    this.circuit.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material instanceof THREE.MeshPhongMaterial &&
+            (material.name === 'road-asphalt' || material.name === 'road-kerb')) {
+          material.shininess = material.name === 'road-asphalt' ? 14 + wetness * 105 : 30 + wetness * 48;
+          material.specular.setHex(wetness > 0.2 ? 0x9fc4e8 : 0x2a2a30);
+          material.needsUpdate = true;
+        }
+      }
+    });
   }
 
   private applyStartLights(): void {
@@ -786,30 +859,34 @@ export class Race {
 
   private updateAudio(input: Input): void {
     const audio = getAudio();
-    const p = this.player;
+    // In broadcast mode audio follows the selected driver, not the player's parked car.
+    const p = this.spectating ? this.viewCar : this.player;
     if (p.phys.gear !== this.lastGear) {
       audio.shift(p.phys.gear > this.lastGear);
       this.lastGear = p.phys.gear;
     }
     const speedRatio = Math.min(1, p.phys.speed / p.phys.maxSpeed);
-    const handbrakeSlip = input.handbrake && p.phys.speed > 4 ? 0.65 : 0;
+    const handbrakeSlip = !this.spectating && input.handbrake && p.phys.speed > 4 ? 0.65 : 0;
     audio.update({
       speed: p.phys.speed,
       maxSpeed: p.phys.maxSpeed,
       gear: p.phys.gear,
-      throttle: this.phase === 'racing' ? input.throttle : 0,
-      brake: input.brake,
+      throttle: this.spectating ? p.lastThrottle : this.phase === 'racing' ? input.throttle : 0,
+      brake: this.spectating ? p.lastBrake : input.brake,
       boost: p.phys.boostActive,
       slip: Math.min(1, Math.abs(p.phys.steerSmooth) * speedRatio * 1.7 + handbrakeSlip),
       offTrack: p.offTrack,
     });
-    if (this.playerInPit !== this.wasInPit) {
+    if (!this.spectating && this.playerInPit !== this.wasInPit) {
       audio.limiter(this.playerInPit);
       this.wasInPit = this.playerInPit;
     }
   }
 
   private step(dt: number, input: Input): void {
+    this.weatherSnapshot = this.weatherDirector.advance(dt);
+    this.syncWeatherTheme();
+    this.syncWeatherVisuals();
     if (this.phase === 'countdown') {
       this.countdown = Math.max(0, this.countdown - dt);
       const elapsed = 4.2 - this.countdown;
@@ -846,7 +923,8 @@ export class Race {
       // two seconds after the flag the app asks what to do next: watch the
       // rest of the field or go straight to the results. The race keeps
       // running in the background so the timing board stays live.
-      if (!this.finishNoticeSent && this.finishTimer >= PLAYER_FINISH_GRACE) {
+      if (!this.finishNoticeSent && this.finishTimer >= PLAYER_FINISH_GRACE &&
+          (this.mode !== 'qualifying' || this.fieldDone)) {
         this.finishNoticeSent = true;
         this.onPlayerFinished(this.buildResult(false));
       }
@@ -859,6 +937,15 @@ export class Race {
     }
 
     this.time += dt;
+    if (this.mode === 'qualifying' && this.phase === 'racing') {
+      this.qualifyingTimeLeft = Math.max(0, this.qualifyingTimeLeft - dt);
+      if (this.qualifyingTimeLeft <= 0 && !this.qualifyingExpired) {
+        // End the session clock, but let drivers already on a flying lap finish it.
+        this.qualifyingExpired = true;
+        this.message = 'CHEQUERED FLAG · COMPLETE CURRENT LAP';
+        this.messageTimer = 8;
+      }
+    }
     this.messageTimer = Math.max(0, this.messageTimer - dt);
     if (this.messageTimer <= 0) this.message = '';
     this.updateSafetyCar(dt);
@@ -871,6 +958,12 @@ export class Race {
         if (car.history.length > 900) car.history.shift();
       }
     }
+
+    let leaderProgress = -Infinity;
+    for (const c of this.cars) {
+      if (!c.retired) leaderProgress = Math.max(leaderProgress, c.progress);
+    }
+    if (!Number.isFinite(leaderProgress)) leaderProgress = 0;
 
     for (const car of this.cars) {
       car.shake = Math.max(0, car.shake - dt * 2.2);
@@ -949,16 +1042,34 @@ export class Race {
         });
         let drive: DriveInput;
         if (car.isPlayer) {
-          drive = {
-            throttle: input.throttle,
-            brake: input.brake,
-            steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
-            ers: input.ers,
-            handbrake: input.handbrake,
-          };
-          if (this.difficulty === 'rookie') {
-            this.applyRookieAssist(car, surface.index, drive);
+          drive = this.autopilotControls
+            ? {
+                throttle: this.autopilotControls.throttle,
+                brake: this.autopilotControls.brake,
+                steer: this.autopilotControls.steer,
+                ers: false,
+                handbrake: false,
+              }
+            : {
+                throttle: input.throttle,
+                brake: input.brake,
+                steer: Math.max(-1, Math.min(1, input.steer * this.steerSensitivity)),
+                ers: input.ers,
+                handbrake: input.handbrake,
+              };
+          if (!this.autopilotControls && this.steerAssist !== 'off') {
+            // Aim at the same prepared, offset racing line used by the AI.
+            // A tangent-only correction can reverse sign around tight corners;
+            // a forward target point gives the assist an unambiguous bearing.
+            const lookAhead = Math.round(Math.max(7, car.phys.speed * 0.2) / this.path.spacing);
+            const targetIndex = this.path.wrap(surface.index + lookAhead);
+            const line = prepareTrackPlan(this.path);
+            const target = this.path.offsetPoint(targetIndex, line.offset[targetIndex]);
+            const desiredYaw = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+            const headingError = wrapAngle(desiredYaw - car.phys.yaw);
+            drive.steer = applySteerAssist(drive.steer, headingError, car.phys.yawRate, this.steerAssist);
           }
+          if (this.difficulty === 'rookie' && car.offTrack) drive.throttle = Math.min(drive.throttle, 0.75);
           if (pit.offset !== null) this.pitSteerAssist(car, surface, pit.offset, drive);
         } else {
           drive = car.ai!.update(
@@ -971,7 +1082,7 @@ export class Race {
               playerProgress: this.player.progress,
               // the AI plans its corner speeds on the grip it actually has:
               // rain and worn tyres both shorten the braking zone
-              grip: surface.grip * this.tyreGripOf(car) * (this.theme.wet ? 0.8 : 1),
+              grip: surface.grip * this.tyreGripOf(car) * (1 - this.weatherSnapshot.wetness * 0.18),
               pit: this.aiPitTarget(pit),
               // race control also talks to the AI: local yellows, the safety
               // car and no-overtaking zones arrive as a speed cap
@@ -980,7 +1091,8 @@ export class Race {
                 surface.index,
                 this.path.count,
               ),
-              launch: this.time < 2.2,
+              launch: this.time < 3.0,
+              leaderProgress,
               cars: this.cars
                 .filter((c) => c.id !== car.id)
                 .map((c) => ({
@@ -1029,6 +1141,8 @@ export class Race {
           this.holdBehindSafetyCar(car, drive);
         }
 
+        car.lastThrottle = drive.throttle;
+        car.lastBrake = drive.brake;
         const gripBoost = car.isPlayer && this.difficulty === 'rookie' ? 1.06 : 1;
         const tyreMul = this.tyreGripOf(car);
         const ev = car.phys.step(
@@ -1044,7 +1158,7 @@ export class Race {
         // the stop profile caps the speed, so the car arrives on its marks
         // whatever the driver does with the pedals
         if (pit.cap !== null) car.phys.limitSpeed(pit.cap);
-        this.wearTyres(car, dt);
+        this.wearTyres(car, surface, dt);
         if (pit.hold) this.beginPitService(car, surface);
         if (car.isPlayer) {
           this.playerInPit = surface.onPitLane;
@@ -1114,17 +1228,26 @@ export class Race {
       car.visY += (roadY - car.visY) * Math.min(1, dt * 20);
       car.visual.group.position.set(car.visX, car.visY, car.visZ);
       car.visual.group.rotation.order = 'YXZ';
-      car.visual.group.rotation.set(0, car.phys.yaw, -this.path.bankAngleAt(visualNear.index));
+      car.visual.group.rotation.set(
+        -this.roadPitch(visualNear.index, car.phys.yaw),
+        car.phys.yaw,
+        -this.path.bankAngleAt(visualNear.index),
+      );
       const spin = car.phys.wheelDistance / 0.37;
       for (const w of car.visual.wheelSpins) w.rotation.x = spin;
       for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
     }
     this.timingClock += dt;
-    if (this.timingClock >= 2) {
+    if (this.timingClock >= (this.mode === 'qualifying' ? 0.5 : 2)) {
       this.timingClock = 0;
       this.refreshTiming();
     }
     this.recordGhostTrace(dt);
+  }
+
+  /** Road gradient along the car's heading, so the body follows climbs/dips. */
+  private roadPitch(index: number, yaw: number): number {
+    return this.path.roadPitch(index, yaw);
   }
 
   // ------------------------------------------------------------- tyres/pit
@@ -1171,12 +1294,34 @@ export class Race {
     return { tow: Math.min(1, tow), dirty: Math.min(1, dirty) };
   }
 
-  private wearTyres(car: Car, dt: number): void {
+  private wearTyres(car: Car, surface: SurfaceInfo, dt: number): void {
     const spec = TYRES[car.tyre];
-    const speedRatio = Math.min(1, car.phys.speed / car.phys.maxSpeed);
-    const slip = Math.abs(car.phys.steerSmooth) * speedRatio;
-    const rate = 0.0035 * spec.wearRate * (0.6 + slip * 2.2 + speedRatio * 0.5);
-    car.tyreWear = Math.min(1, car.tyreWear + rate * dt);
+    const speedRatio = Math.min(1, car.phys.speed / Math.max(10, car.phys.maxSpeed));
+    const lateralLoad = Math.min(1.4, car.phys.lateralLoad);
+    const targetTemp = tyreTemperatureTarget({
+      lateralLoad,
+      wheelspin: car.phys.wheelspin,
+      locking: car.phys.locking,
+      wet: this.theme.wet,
+      speedRatio,
+    });
+    car.tyreTemp = advanceTyreTemperature(car.tyreTemp, targetTemp, dt, 5);
+    const style = car.ai
+      ? car.ai.tyreWearFactor
+      : 0.94 + 0.18 * Math.min(1, lateralLoad);
+    const inputs: TyreWearInputs = {
+      speedRatio,
+      lateralLoad,
+      wheelspin: car.phys.wheelspin,
+      locking: car.phys.locking,
+      temperature: car.tyreTemp,
+      offTrack: !surface.onTrack,
+      kerb: surface.onKerb,
+      wet: this.theme.wet,
+      damage: car.phys.damage,
+      style,
+    };
+    car.tyreWear = advanceTyreWear(car.tyreWear, spec, inputs, dt);
   }
 
   /**
@@ -1185,17 +1330,17 @@ export class Race {
    * sits inside the pit lane, so asking then would be asking after the bay.
    */
   private aiWantsPit(car: Car): boolean {
-    if (car.isPlayer || car.stops > 0) return false;
-    // the start line sits inside the pit lane, so a car on the grid or in the
-    // lane waits until it is back on the circuit before it asks
+    if (car.isPlayer || car.stops >= 2) return false;
     if (inPitWindow(this.circuit.pitLane, car.index, this.path.count)) return false;
     const lapsDone = Math.max(0, car.crossings - 1);
-    // no point taking fresh rubber for the last lap
     if (lapsDone >= this.totalLaps - 1) return false;
-    // a stop costs about twenty seconds, so it only makes sense with at least
-    // three laps left to use the fresh rubber
     const lapsLeft = this.totalLaps - lapsDone;
-    return lapsDone + 1 >= car.pitLap || (car.tyreWear > 0.82 && lapsLeft >= 3);
+    const wetness = this.weatherSnapshot.wetness;
+    const needsFullWet = wetness > 0.62 && car.tyre !== 'wet';
+    const needsInter = wetness > 0.24 && wetness <= 0.62 && car.tyre !== 'inter' && car.tyre !== 'wet';
+    const needsDry = wetness < 0.12 && (car.tyre === 'inter' || car.tyre === 'wet');
+    return needsFullWet || needsInter || needsDry ||
+      lapsDone + 1 >= car.pitLap || (car.tyreWear > 0.82 && lapsLeft >= 3);
   }
 
   /**
@@ -1291,6 +1436,7 @@ export class Race {
     const lap = Math.min(this.totalLaps, Math.max(1, car.crossings));
     car.tyre = to;
     car.tyreWear = 0;
+    car.tyreTemp = 0.64;
     car.stops++;
     car.pitHistory.push({ lap, from, to, serviceTime: PIT_SERVICE_TIME, raceTime: this.time });
     const current = car.stints[car.stints.length - 1];
@@ -1304,7 +1450,9 @@ export class Race {
 
   /** Compound for the rest of the race: the less distance left, the softer. */
   private aiNextTyre(car: Car): TyreCompound {
-    if (this.theme.wet) return 'inter';
+    if (this.weatherSnapshot.wetness > 0.62) return 'wet';
+    if (this.weatherSnapshot.wetness > 0.24) return 'inter';
+    if (car.tyre === 'inter' || car.tyre === 'wet') return 'medium';
     const left = this.totalLaps - Math.max(0, car.crossings - 1);
     return left >= 4 ? 'hard' : left >= 2 ? 'medium' : 'soft';
   }
@@ -1312,33 +1460,15 @@ export class Race {
   /** Compound grip including the weather: rain rubber only works in the wet. */
   private tyreGripOf(car: Car): number {
     const spec = TYRES[car.tyre];
-    return tyreGrip(spec, car.tyreWear) * tyreWeatherGrip(spec, this.theme.wet);
-  }
-
-  private applyRookieAssist(car: Car, index: number, drive: DriveInput): void {
-    let maxCurv = 0;
-    for (let k = 1; k <= 10; k++) {
-      const s = this.path.sample(index + Math.round((k * 12) / this.path.spacing));
-      maxCurv = Math.max(maxCurv, Math.abs(s.curvature));
-    }
-    if (maxCurv > 0.004) {
-      const target = Math.sqrt(22 / maxCurv);
-      if (car.phys.speed > target * 1.08) {
-        drive.brake = Math.max(drive.brake, 0.22);
-        drive.throttle = 0;
-      }
-    }
-    if (car.offTrack) {
-      drive.throttle = Math.min(drive.throttle, 0.75);
-    }
+    return tyreGrip(spec, car.tyreWear) * tyreWeatherGrip(spec, this.weatherSnapshot.wetness > 0.32);
   }
 
   private handleWalls(car: Car, dt: number): void {
     const near = this.path.nearest(car.phys.pos, car.hint);
-    const limit = this.resolver.barrierOffsetAt(near.index) - CAR_HALF;
-    const lat = Math.abs(near.lateral);
     const s = this.path.sample(near.index);
     const sign = Math.sign(near.lateral) || 1;
+    const limit = this.resolver.barrierOffsetAt(near.index, sign) - CAR_HALF;
+    const lat = Math.abs(near.lateral);
     const excess = lat - limit;
     if (excess > 0) {
       car.phys.pos.x -= s.right.x * sign * excess;
@@ -1472,7 +1602,9 @@ export class Race {
       this.control.setBlue(car.id, blue);
     }
 
-    this.control.update(
+    // Time trial and qualifying are solo sessions: no safety car, VSC or
+    // red-flag neutralisation should interrupt a stationary or slow lap.
+    if (this.mode !== 'time' && this.mode !== 'qualifying') this.control.update(
       dt,
       this.cars.map((c) => ({
         id: c.id,
@@ -1682,7 +1814,11 @@ export class Race {
       const g = this.scVisual.group;
       g.position.set(s.pos.x, s.pos.y + 0.02, s.pos.z);
       g.rotation.order = 'YXZ';
-      g.rotation.set(0, Math.atan2(s.tangent.x, s.tangent.z), -this.path.bankAngleAt(this.scIndex));
+      g.rotation.set(
+        -this.roadPitch(this.scIndex, Math.atan2(s.tangent.x, s.tangent.z)),
+        Math.atan2(s.tangent.x, s.tangent.z),
+        -this.path.bankAngleAt(this.scIndex),
+      );
       for (const w of this.scVisual.wheelSpins) w.rotation.x += (this.scSpeed * dt) / 0.37;
     }
     if (control.scPhase === 'deploying' && control.scTimer > 2.5) {
@@ -1857,12 +1993,14 @@ export class Race {
       // call for everyone else; a fresh set also cancels any planned stop
       car.tyre = car.isPlayer ? car.nextTyre : this.aiNextTyre(car);
       car.tyreWear = 0;
+      car.tyreTemp = 0.64;
       if (!car.isPlayer) {
         car.nextTyre = this.aiNextTyre(car);
         car.pitLap = Infinity;
       }
       car.visual.group.position.copy(slot.pos);
-      car.visual.group.rotation.set(0, slot.yaw, 0);
+      car.visual.group.rotation.order = 'YXZ';
+      car.visual.group.rotation.set(-this.roadPitch(slot.index, slot.yaw), slot.yaw, 0);
     });
     this.playerInPit = false;
     this.playerAtBox = false;
@@ -1933,8 +2071,96 @@ export class Race {
     this.collisionsEnabled = on;
   }
 
+  /** Test-only analogue input; main exposes it only with ?test=1. */
+  setAutopilotControls(controls: { steer: number; throttle: number; brake: number } | null): void {
+    this.autopilotControls = controls ? {
+      steer: Math.max(-1, Math.min(1, controls.steer)),
+      throttle: Math.max(0, Math.min(1, controls.throttle)),
+      brake: Math.max(0, Math.min(1, controls.brake)),
+    } : null;
+  }
+
+  /** Exact racing-line telemetry exposed only to the opt-in browser smoke harness. */
+  /** Test-only session clock override; the browser harness is exposed only with ?test=1. */
+  setTestQualifyingDuration(seconds: number): void {
+    if (this.mode !== 'qualifying' || this.phase !== 'racing') return;
+    this.qualifyingTimeLeft = Math.max(1, Math.min(60, seconds));
+    this.qualifyingExpired = false;
+  }
+
+  getAutopilotTelemetry(): {
+    headingError: number; yawRate: number; speedKmh: number;
+    targetSpeedKmh: number; lap: number; offTrack: boolean; racing: boolean;
+  } {
+    const car = this.player;
+    const index = this.path.wrap(car.index);
+    const lookAhead = Math.max(8, Math.round((7 + car.phys.speed * 0.2) / this.path.spacing));
+    const targetIndex = this.path.wrap(index + lookAhead);
+    const plan = prepareTrackPlan(this.path);
+    const target = this.path.offsetPoint(targetIndex, plan.offset[targetIndex]);
+    const bearing = Math.atan2(target.x - car.phys.pos.x, target.z - car.phys.pos.z);
+    const referenceSpeed = plan.speed[index] ?? 0;
+    return {
+      headingError: wrapAngle(bearing - car.phys.yaw),
+      yawRate: car.phys.yawRate,
+      speedKmh: car.phys.speed * 3.6,
+      targetSpeedKmh: Math.max(45, Math.min(310, referenceSpeed * 3.6 * 0.84)),
+      lap: car.crossings,
+      offTrack: car.offTrack,
+      racing: this.phase === 'racing',
+    };
+  }
+
   setSteerSensitivity(value: number): void {
     this.steerSensitivity = Math.max(0.3, Math.min(2, value));
+  }
+
+  setSteerAssist(level: SteerAssistLevel): void {
+    this.steerAssist = level;
+  }
+
+  /** Select a pit-exit roll-out for qualifying, or restore the normal grid box. */
+  setQualifyingPitStart(enabled: boolean): void {
+    if (this.mode !== 'qualifying' || this.phase !== 'countdown' || !this.originalPlayerSlot) return;
+    const slot = enabled
+      ? (() => {
+          const pit = this.circuit.pitLane;
+          const index = this.path.wrap(pit.entry + pit.span - 8);
+          const sample = this.path.sample(index);
+          return {
+            index,
+            yaw: Math.atan2(sample.tangent.x, sample.tangent.z),
+            pos: new THREE.Vector3(
+              sample.pos.x + sample.right.x * pit.fastLane,
+              sample.pos.y,
+              sample.pos.z + sample.right.z * pit.fastLane,
+            ),
+          };
+        })()
+      : this.originalPlayerSlot;
+    const car = this.player;
+    car.phys.reset(slot.pos, slot.yaw);
+    car.hint = slot.index;
+    car.index = slot.index;
+    car.progress = -1 + slot.index / this.path.count;
+    car.history = [{ t: 0, progress: car.progress }];
+    car.visX = slot.pos.x;
+    car.visY = slot.pos.y;
+    car.visZ = slot.pos.z;
+    car.visual.group.position.copy(slot.pos);
+    car.visual.group.rotation.set(-this.roadPitch(slot.index, slot.yaw), slot.yaw, 0);
+    car.crossings = 0;
+    car.lapStart = 0;
+    car.lastLap = null;
+    car.bestLap = null;
+    car.lapTimes = [];
+    car.sectors = [null, null, null];
+    car.sectorBest = [null, null, null];
+    car.sectorWorst = [null, null, null];
+    this.updatePositions();
+    this.refreshTiming();
+    this.refreshCamPos();
+    this.cameraRig.snap(this.camPosOf(car), car.phys.yaw);
   }
 
   private resolveCarCollisions(): void {
@@ -1998,7 +2224,9 @@ export class Race {
           if (car.isPlayer) this.onPlayerLap(lapTime, car);
         }
         car.lapStart = this.time;
-        if (isFinishComplete(car.crossings, this.totalLaps)) {
+        const raceDistanceComplete = this.mode !== 'qualifying' && isFinishComplete(car.crossings, this.totalLaps);
+        const qualifyingLapComplete = this.mode === 'qualifying' && this.qualifyingExpired;
+        if (raceDistanceComplete || qualifyingLapComplete) {
           car.finished = true;
           car.finishTime = this.time + car.penalty;
           if (car.isPlayer) {
@@ -2008,7 +2236,7 @@ export class Race {
             this.control.finish();
             this.scActive = false;
             if (this.scVisual) this.scVisual.group.visible = false;
-            this.message = 'CHEQUERED FLAG';
+            this.message = this.mode === 'qualifying' ? 'CHEQUERED FLAG · SESSION COMPLETE' : 'CHEQUERED FLAG';
             this.messageTimer = 6;
           }
         }
@@ -2040,6 +2268,7 @@ export class Race {
     if (prevWorst == null || split > prevWorst) car.sectorWorst[k] = split;
     const session = this.sessionSectorBest[k];
     if (session == null || split < session) this.sessionSectorBest[k] = split;
+    if (this.mode === 'qualifying') this.refreshTiming();
   }
 
   private onPlayerLap(lapTime: number, car: Car): void {
@@ -2117,6 +2346,11 @@ export class Race {
 
   private updatePositions(): void {
     const order = [...this.cars].sort((a, b) => {
+      if (this.mode === 'qualifying' && !a.retired && !b.retired) {
+        if (a.bestLap == null && b.bestLap != null) return 1;
+        if (b.bestLap == null && a.bestLap != null) return -1;
+        if (a.bestLap != null && b.bestLap != null && a.bestLap !== b.bestLap) return a.bestLap - b.bestLap;
+      }
       if (a.retired && b.retired) return b.progress - a.progress;
       if (a.retired) return 1;
       if (b.retired) return -1;
@@ -2191,9 +2425,12 @@ export class Race {
     const hudFlag = this.hudFlagState();
     const best = v.bestLap ?? (this.ghostTimeMs ? this.ghostTimeMs / 1000 : null);
     return {
+      weather: this.weatherSnapshot,
+      mode: this.mode,
+      sessionTimeRemaining: this.mode === 'qualifying' ? this.qualifyingTimeLeft : 0,
       position: v.position,
       total: this.cars.length,
-      lap: Math.min(this.totalLaps, Math.max(1, v.crossings)),
+      lap: this.mode === 'qualifying' ? v.crossings : Math.min(this.totalLaps, Math.max(1, v.crossings)),
       totalLaps: this.totalLaps,
       lapTime: this.phase === 'countdown' ? 0 : this.time - v.lapStart,
       bestLap: best,
@@ -2283,44 +2520,32 @@ export class Race {
     };
   }
 
-  /** Qualifying classification: best lap against the simulated AI laps. */
+  /** Final qualifying order from the real laps completed by every car. */
   private buildQualifyingResult(): RaceResult {
-    const p = this.player;
-    const rows = qualifyingClassification(
-      { name: p.name, team: p.team, number: p.number, bestLap: p.bestLap },
-      this.path.length,
-      this.difficulty,
-    );
-    const lapTimes = p.lapTimes.slice();
-    const standings: RaceStanding[] = rows.map((row, i) => ({
-      name: row.name,
-      team: row.team,
-      number: row.number,
-      isPlayer: row.isPlayer,
+    const order = sortQualifyingEntries(this.cars.map((car) => ({ car, name: car.name, bestLap: car.bestLap })));
+    const standings: RaceStanding[] = order.map(({ car }, i) => ({
+      name: car.name,
+      team: car.team,
+      number: car.number,
+      isPlayer: car.isPlayer,
       position: i + 1,
-      laps: row.isPlayer ? lapTimes.length : this.totalLaps,
-      bestLap: row.bestLap,
-      totalTime: row.bestLap,
-      finished: row.bestLap != null,
-      penalty: 0,
-      retired: false,
+      laps: car.lapTimes.length,
+      bestLap: car.bestLap,
+      totalTime: car.bestLap,
+      finished: car.finished || car.bestLap != null,
+      penalty: car.penalty,
+      retired: car.retired,
       disqualified: false,
-      lapTimes: row.isPlayer ? lapTimes : [],
-      bestSectors: row.isPlayer ? p.sectorBest.slice() : [null, null, null],
-      worstSectors: row.isPlayer ? p.sectorWorst.slice() : [null, null, null],
-      gridPosition: i + 1,
+      lapTimes: car.lapTimes.slice(),
+      bestSectors: car.sectorBest.slice(),
+      worstSectors: car.sectorWorst.slice(),
+      gridPosition: car.gridPosition,
       positionsGained: 0,
-      pitStops: row.isPlayer ? p.pitHistory.map((x) => ({ ...x })) : [],
-      stints: row.isPlayer
-        ? p.stints.map((s) => ({
-            tyre: s.tyre,
-            fromLap: s.fromLap,
-            toLap: s.toLap ?? Math.max(1, lapTimes.length),
-          }))
-        : [],
-      penalties: row.isPlayer ? p.penaltyLog.map((x) => ({ ...x })) : [],
+      pitStops: car.pitHistory.map((x) => ({ ...x })),
+      stints: car.stints.map((st) => ({ tyre: st.tyre, fromLap: st.fromLap, toLap: st.toLap ?? Math.max(1, car.lapTimes.length) })),
+      penalties: car.penaltyLog.map((x) => ({ ...x })),
     }));
-    const pole = rows[0]?.bestLap ?? null;
+    const pole = order.find((row) => row.bestLap != null);
     return {
       trackId: this.trackId,
       trackName: this.trackName,
@@ -2328,9 +2553,9 @@ export class Race {
       difficulty: this.difficulty,
       laps: this.totalLaps,
       standings,
-      bestLap: p.bestLap,
-      fastestLap: pole != null ? { name: rows[0].name, time: pole } : null,
-      playerFinished: p.bestLap != null,
+      bestLap: this.player.bestLap,
+      fastestLap: pole?.bestLap != null ? { name: pole.name, time: pole.bestLap } : null,
+      playerFinished: this.player.bestLap != null,
       provisional: false,
       earlyFinalized: false,
     };
@@ -2424,6 +2649,7 @@ export class Race {
     if (this.phase !== 'countdown') return;
     this.player.tyre = compound;
     this.player.tyreWear = 0;
+    this.player.tyreTemp = 0.64;
     if (this.player.stints.length) this.player.stints[0].tyre = compound;
   }
 
@@ -2462,30 +2688,25 @@ export class Race {
   }
 
   /** Broadcast timing, refreshed every two seconds. */
+  /** Broadcast timing, refreshed twice a second (and on qualifying sector changes). */
   private refreshTiming(): void {
     const order = [...this.cars].sort((a, b) => a.position - b.position);
+    const pole = order.find((car) => car.bestLap != null)?.bestLap ?? null;
     this.timing = order.map((car, i) => {
       const ahead = i > 0 ? order[i - 1] : null;
       let gap: number | null = null;
       let lapped = 0;
-      if (ahead) {
+      if (this.mode === 'qualifying') {
+        gap = car.bestLap != null && pole != null && car.bestLap !== pole ? car.bestLap - pole : null;
+      } else if (ahead) {
         const metres = (ahead.progress - car.progress) * this.path.length;
         lapped = Math.max(0, Math.floor(metres / this.path.length));
         if (!lapped) gap = this.gapTo(ahead, car);
       }
       return {
-        position: car.position,
-        name: car.name,
-        number: car.number,
-        isPlayer: car.isPlayer,
-        gap,
-        lapped,
-        lastLap: car.lastLap,
-        bestLap: car.bestLap,
-        tyre: car.tyre,
-        stops: car.stops,
-        penalty: car.penalty,
-        // a finished car shows its real total time instead of a gap
+        position: car.position, name: car.name, number: car.number, isPlayer: car.isPlayer, gap, lapped,
+        lastLap: car.lastLap, bestLap: car.bestLap, sectorBest: car.sectorBest.slice(),
+        tyre: car.tyre, stops: car.stops, penalty: car.penalty,
         finishTime: car.finished && !car.retired ? car.finishTime : null,
       };
     });

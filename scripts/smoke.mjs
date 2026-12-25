@@ -19,7 +19,7 @@ import { autopilot } from './autopilot.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SMOKE_PORT || 4174);
-const BASE = `http://127.0.0.1:${PORT}/`;
+const BASE = `http://127.0.0.1:${PORT}/?test=1`;
 const SHOTS = process.env.SMOKE_SHOTS || '/tmp/apex-smoke';
 const HEADLESS = process.env.SMOKE_HEADLESS !== '0';
 /** --lap adds two full autopilot laps: qualifying and a championship race. */
@@ -159,7 +159,22 @@ async function shot(name) {
 }
 
 async function press(key) {
-  await driver.actions().sendKeys(key).perform();
+  const value = String(key);
+  const special = value === Key.ESCAPE ? { key: 'Escape', code: 'Escape' } : null;
+  const character = value.length === 1 ? value : '';
+  const mapped = special ?? (/^[0-9]$/.test(character)
+    ? { key: character, code: 'Digit' + character }
+    : /^[a-z]$/i.test(character)
+      ? { key: character.toLowerCase(), code: 'Key' + character.toUpperCase() }
+      : null);
+  if (!mapped) {
+    await driver.actions().sendKeys(key).perform();
+  } else {
+    await driver.executeScript((keyName, codeName) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: keyName, code: codeName, bubbles: true, cancelable: true }));
+    }, mapped.key, mapped.code);
+  }
   await sleep(250);
 }
 
@@ -318,49 +333,16 @@ async function main() {
 
   // ----------------------------------------------------- draw and persist
   await click('[data-act="draw"]');
-  await exists('#draw-canvas');
-  await exists('#draw-smooth');
-  await exists('#draw-width');
-  await exists('#draw-length');
-  assert((await driver.findElements(By.css('#draw-len'))).length === 0, 'old fixed length control is removed');
-  await setRange('#draw-smooth', 72);
-  await setRange('#draw-width', 18);
+  await exists('.editor-root');
+  await exists('#ed-2d-canvas');
   await js(`
-    const c = document.querySelector('#draw-canvas');
-    const r = c.getBoundingClientRect();
-    const fire = (type, nx, nz) => {
-      const ev = new PointerEvent(type, {
-        bubbles: true,
-        clientX: r.left + ((nx + 1) / 2) * r.width,
-        clientY: r.top + ((nz + 1) / 2) * r.height,
-        pointerId: 1,
-        isPrimary: true,
-      });
-      c.dispatchEvent(ev);
-    };
-    fire('pointerdown', 0, -0.5);
-    for (let i = 1; i <= 48; i++) {
-      const a = (i / 48) * Math.PI * 2 - Math.PI / 2;
-      fire('pointermove', Math.cos(a) * 0.55, Math.sin(a) * 0.55);
-    }
-    if (c.dataset.loopClosed !== 'false') throw new Error('track preview closed before pointer release');
-    fire('pointerup', 0, -0.5);
-    if (c.dataset.loopClosed !== 'true') throw new Error('track preview did not close after pointer release');
+    const n = document.querySelector('#ed-name');
+    n.value = 'SMOKE CIRCUIT';
+    n.dispatchEvent(new Event('input', { bubbles: true }));
+    n.dispatchEvent(new Event('change', { bubbles: true }));
   `);
-  const autoLength = await text('#draw-len-val');
-  const estimatedKm = Number(autoLength.replace(/[^0-9.]/g, ''));
-  assert(estimatedKm >= 1 && estimatedKm <= 8, `drawing produces an adaptive 1–8 km estimate (got "${autoLength}")`);
-  await setRange('#draw-length', 4.2);
-  assert((await text('#draw-length-val')).includes('4.20 KM'), 'manual target length updates to 4.20 km');
-  await click('[data-act="build"]');
-  await waitFor(
-    async () => (await driver.findElements(By.css('[data-act="save"]'))).length && await js(`return !document.querySelector('[data-act="save"]').classList.contains('hidden')`),
-    'save circuit button',
-  );
-  await js(
-    `const n = document.querySelector('#draw-name'); n.value = 'SMOKE CIRCUIT'; n.dispatchEvent(new Event('input', { bubbles: true }));`,
-  );
-  await click('[data-act="save"]');
+  // The default oval is valid, so Save & Race opens the setup screen.
+  await click('[data-action="save-race"]');
   await exists('.setup-panel');
   const savedName = await text('.track-summary .card-name');
   assert(savedName.toUpperCase().includes('SMOKE CIRCUIT'), 'saved custom track opens in setup');
@@ -368,21 +350,22 @@ async function main() {
   const smokeTrack = savedTracks.find((track) => track.name === 'SMOKE CIRCUIT');
   assert(!!smokeTrack, 'custom track is written to localStorage');
   assert(smokeTrack.width === 18, `chosen track width is stored (got ${smokeTrack.width})`);
+  assert(Array.isArray(smokeTrack.nodes) && smokeTrack.nodes.length >= 3, 'spline control points are stored');
+  assert(!!smokeTrack.pit, 'pit lane layout is stored');
   const savedLength = smokeTrack.points.reduce((total, point, index, points) => {
     const next = points[(index + 1) % points.length];
     return total + Math.hypot(next.x - point.x, next.z - point.z);
   }, 0);
-  assert(savedLength > 4150 && savedLength < 4250, `manual track length override is used (got ${Math.round(savedLength)} m)`);
-  const xs = smokeTrack.points.map((point) => point.x);
-  const zs = smokeTrack.points.map((point) => point.z);
-  const aspect = (Math.max(...xs) - Math.min(...xs)) / (Math.max(...zs) - Math.min(...zs));
-  assert(aspect > 1.5 && aspect < 2.0, `drawn aspect ratio is preserved (got ${aspect.toFixed(2)})`);
+  assert(savedLength > 600, `Track Studio circuit length is stored (got ${Math.round(savedLength)} m)`);
   await shot('04-draw-saved-setup');
   await click('[data-act="back"]');
   await exists('.track-grid');
   const gridNames = await js(`return Array.from(document.querySelectorAll('.track-card .card-name')).map(e => e.textContent)`);
   assert(gridNames.some((n) => n.includes('SMOKE CIRCUIT')), 'custom track appears in circuit list');
-  ok('track editor draws, builds and saves a custom circuit that persists');
+  for (const real of ['Monza', 'Silverstone', 'Spa-Francorchamps', 'Suzuka', 'Monaco', 'Bahrain', 'Interlagos', 'Singapore']) {
+    assert(gridNames.some((n) => n.toLowerCase().includes(real.toLowerCase())), `real circuit listed: ${real}`);
+  }
+  ok('Track Studio saves a custom circuit that persists; all real circuits are listed');
 
   // ---------------------------------------------- practice, controls, HUD
   await click('[data-act="back"]'); // circuits -> home
@@ -455,8 +438,9 @@ async function main() {
   await exists('.setup-panel');
   await textIncludes('.setup-panel .mode-tag', 'QUALIFYING');
   assert((await driver.findElements(By.css('[data-range="grid"]'))).length === 0, 'qualifying setup hides grid slider');
-  await setRange('[data-range="laps"]', 1);
-  assert((await text('#val-laps')).includes('1'), 'qualifying laps slider works');
+  await exists('.qualifying-session-length');
+  await textIncludes('.qualifying-session-length', '5 MINUTES');
+  assert((await driver.findElements(By.css('[data-range="laps"]'))).length === 0, 'qualifying setup uses timed session instead of lap-count slider');
   await click('[data-act="start"]');
   await exists('.briefing-panel');
   assert((await text('[data-act="go"]')).includes('QUALIFYING'), 'qualifying briefing button label');
@@ -501,7 +485,7 @@ async function main() {
   await click('[data-act="go"]');
   await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'time trial HUD');
   await textIncludes('#h-mode', 'TIME TRIAL');
-  await sleep(5200);
+  await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'time trial green flag');
   assert((await text('#h-extra')).includes('GHOST'), 'time trial always has a visible ghost target');
   // next-tyre keys update the pit compound
   await press('3');
@@ -599,11 +583,14 @@ async function main() {
     await exists('.track-grid');
     await click('[data-pick]');
     await exists('.setup-panel');
-    await setRange('[data-range="laps"]', 1);
+    await exists('.qualifying-session-length');
+    await textIncludes('.qualifying-session-length', '5 MINUTES');
     await click('[data-act="start"]');
     await exists('.briefing-panel');
     await click('[data-act="go"]');
     await waitFor(async () => await js(`return !document.querySelector('#hud').classList.contains('hidden')`), 'qualifying HUD');
+    await waitFor(async () => await js(`return window.__apexTest?.telemetry?.()?.racing === true`), 'qualifying green flag');
+    await js(`window.__apexTest?.setQualifyingDuration?.(10)`);
     await sleep(5400);
     await driveLap();
     await exists('.results-panel');
@@ -634,7 +621,8 @@ async function main() {
     await textIncludes('#h-mode', 'QUICK RACE');
     const racePos = await text('#h-pos');
     assert(racePos === `P${qPos}`, `race grid follows qualifying (quali P${qPos}, race ${racePos})`);
-    await textIncludes('#h-lap', '/1');
+    const raceLapLabel = await text('#h-lap');
+    assert(/^1\/\d+$/.test(raceLapLabel), `race HUD starts at lap 1 with a valid total (${raceLapLabel})`);
     await shot('17-grid-race');
     ok(`START RACE uses the qualifying grid (player starts ${racePos})`);
     await press(Key.ESCAPE);

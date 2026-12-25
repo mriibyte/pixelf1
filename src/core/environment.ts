@@ -119,6 +119,7 @@ export const THEMES: Record<ThemeId, ThemeConfig> = {
 export interface RainSystem {
   object: THREE.Points;
   update: (dt: number, camera: THREE.Camera) => void;
+  setIntensity: (intensity: number) => void;
   dispose: () => void;
 }
 
@@ -150,6 +151,11 @@ export function createRain(): RainSystem {
 
   return {
     object: points,
+    setIntensity(intensity) {
+      const value = Math.max(0, Math.min(1, intensity));
+      mat.opacity = 0.62 * value;
+      points.visible = value > 0.02;
+    },
     update(dt, camera) {
       base.copy(camera.position);
       for (let i = 0; i < count; i++) {

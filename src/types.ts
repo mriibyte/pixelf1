@@ -7,6 +7,104 @@ import type { TyreCompound } from './car/tyres';
 
 export type KerbStyle = 'redwhite' | 'bluewhite' | 'yellowblack';
 export type ThemeId = 'daylight' | 'sunset' | 'night' | 'wet';
+export type WeatherMode = 'dry' | 'dynamic' | 'wet';
+export type BarrierStyle = 'concrete' | 'armco' | 'tecpro' | 'street';
+export type SceneryKind = 'grandstand' | 'billboard' | 'building' | 'hotel' | 'tree' | 'tunnel' | 'water';
+
+export interface SceneryPlacement {
+  id: string;
+  kind: SceneryKind;
+  x: number;
+  z: number;
+  rotation: number;
+  scale: number;
+  /** Optional footprint overrides kept from older map-placed scenery. */
+  length?: number;
+  width?: number;
+}
+
+export interface TrackEnvironment {
+  objects?: SceneryPlacement[];
+  startOffset?: number;
+  pitEntryPosition?: number;
+  runoffWidth?: number;
+  barrierStyle?: BarrierStyle;
+  elevationScale?: number;
+}
+/** One control point of the closed cubic Bezier circuit spline. */
+export interface SplineNode {
+  x: number;
+  z: number;
+  /** Incoming handle offset from the node, in metres. */
+  hIn?: Pt;
+  /** Outgoing handle offset from the node, in metres. */
+  hOut?: Pt;
+  /** When true the two handles are not kept collinear. */
+  broken?: boolean;
+}
+
+export type ObjectType =
+  | 'grandstand'
+  | 'building'
+  | 'hotel'
+  | 'tree'
+  | 'adboard'
+  | 'bridge'
+  | 'tunnel'
+  | 'water'
+  | 'marshal';
+
+export interface ObjectSpan {
+  /** Start distance from the start/finish line, in metres along the lap. */
+  from: number;
+  /** End distance from the start/finish line, in metres along the lap. */
+  to: number;
+  /** Lateral offset from the centreline, in metres (positive = right). */
+  lateral: number;
+}
+
+/** A placed scenery object. Span objects follow the track between from and to. */
+export interface TrackObject {
+  id: string;
+  type: ObjectType;
+  x: number;
+  z: number;
+  y?: number;
+  rotY: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  width: number;
+  length: number;
+  height: number;
+  span?: ObjectSpan;
+}
+
+export type KerbSide = 'left' | 'right' | 'both';
+
+export interface KerbSection {
+  id: string;
+  /** Start of the section as a fraction of the lap, 0..1. */
+  from: number;
+  /** End of the section as a fraction of the lap, 0..1 (may wrap). */
+  to: number;
+  sides: KerbSide;
+  style: KerbStyle;
+  /** Kerb width in metres. */
+  width: number;
+}
+
+export interface PitConfig {
+  /** Pit lane opening, in metres from the start/finish line along the lap. */
+  entry: number;
+  /** Pit lane exit / rejoin, in metres from the start/finish line along the lap. */
+  exit: number;
+  /** Outer edge lateral offset from the centreline, in metres. */
+  outer: number;
+  /** Optional inner edge offset; defaults to half track width + 2.2 m. */
+  inner?: number;
+}
+
 export type Difficulty = 'rookie' | 'pro' | 'ace';
 export type ResId = '640x360' | '800x450' | '960x540' | '1280x720';
 
@@ -15,9 +113,11 @@ export interface GraphicsSettings {
   crt: boolean;
   /** steering response multiplier, 0.4 = soft / 1.6 = sharp */
   steer: number;
+  /** optional path-following steering correction; never applies automatic braking */
+  steerAssist: 'off' | 'light' | 'high';
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1 };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { res: '640x360', crt: true, steer: 1, steerAssist: 'light' };
 
 
 export interface RaceRules {
@@ -35,6 +135,8 @@ export interface TrackDef {
   name: string;
   points: Pt[];
   elevation: number;
+  /** Optional lap elevation profile in metres, sampled evenly around the lap. */
+  elevationProfile?: number[];
   builtin?: boolean;
   /** banking in degrees per auto-detected corner, in corner order */
   banking?: number[];
@@ -42,6 +144,19 @@ export interface TrackDef {
   width?: number;
   /** per-track kerb override; falls back to global settings */
   kerb?: KerbStyle;
+  environment?: TrackEnvironment;
+  /** Authoritative editable spline control points. */
+  nodes?: SplineNode[];
+  /** Distance along the raw spline where the start/finish line sits, in metres. */
+  startOffset?: number;
+  /** Authored kerb sections. When absent kerbs are placed automatically. */
+  kerbs?: KerbSection[];
+  /** Authored pit lane geometry relative to the start/finish line. */
+  pit?: PitConfig;
+  /** Authored scenery objects. */
+  objects?: TrackObject[];
+  /** Editor data format version. */
+  version?: number;
 }
 
 export interface TrackSettings {
@@ -52,6 +167,9 @@ export interface TrackSettings {
   tyre: TyreCompound;
   /** player starting grid slot, 1 (pole) to 10 (last); ignored in time trial */
   grid?: number;
+  weatherMode?: WeatherMode;
+  barrierStyle?: BarrierStyle;
+  runoffWidth?: number;
 }
 
 export interface LiveryConfig {
@@ -73,7 +191,16 @@ export interface SavedTrack {
   updated: number;
   banking?: number[];
   elevation?: number;
+  elevationProfile?: number[];
   theme?: ThemeId;
+  environment?: TrackEnvironment;
+  /** Track Studio spline data and authored features. */
+  nodes?: SplineNode[];
+  startOffset?: number;
+  kerbs?: KerbSection[];
+  pit?: PitConfig;
+  objects?: TrackObject[];
+  version?: number;
 }
 
 export interface AudioSettings {
@@ -143,6 +270,9 @@ export const DEFAULT_SETTINGS: TrackSettings = {
   theme: 'daylight',
   tyre: 'medium',
   grid: 10,
+  weatherMode: 'dynamic',
+  barrierStyle: 'armco',
+  runoffWidth: 6,
 };
 
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {

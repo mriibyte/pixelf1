@@ -1,0 +1,47 @@
+
+
+@media (max-width:900px) {
+  .home-panel {width:min(760px,100%);height:92vh;min-height:0;grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) auto;gap:18px;padding:22px}
+  .home-panel::after {display:none}
+  .brand {grid-column:1;grid-row:1;padding:0}
+  .brand::after {font-size:clamp(40px,8vw,66px);margin:18px 0 0}
+  .brand::before {display:none}
+  .home-menu {grid-column:1;grid-row:2;grid-template-rows:24px minmax(78px,1.1fr) repeat(4,minmax(54px,1fr));gap:7px}
+  .home-foot {grid-column:1;grid-row:3;flex-wrap:wrap}
+  .home-menu .btn {min-height:56px;padding:9px 10px}
+  .home-menu .btn.primary.feature {min-height:76px}
+  .hud-camera {top:94px}
+}
+
+@media (max-width:620px) {
+  .home-screen {padding:8px}
+  .home-panel {width:100%;height:94vh;padding:16px;gap:14px}
+  .brand h1 {font-size:38px}
+  .brand::after {font-size:40px;margin:12px 0 0}
+  .home-menu {grid-template-columns:1fr;grid-template-rows:24px 76px repeat(8,58px);overflow:visible}
+  .home-menu .btn.primary.feature {grid-column:1}
+  .home-menu .btn {min-height:50px}
+  .home-menu .btn small {font-size:7px}
+  .home-foot-brand {width:100%;margin-right:0}
+  .home-foot .chip {font-size:8px}
+  .corner-legend {display:none}
+  .hud-top {gap:4px;flex-wrap:wrap}
+  .hud-root .panel {padding:6px 8px}
+  .hud-times {min-width:145px}
+  .hud-track {min-width:120px}
+  .hud-bottom {gap:4px}
+  .hud-ers,.hud-tyre {min-width:78px}
+  .minimap-panel canvas {width:124px;height:82px}
+  .hud-camera {top:112px;font-size:7px}
+}
+
+
+.home-menu .btn.primary.feature {background:linear-gradient(135deg,#d3f887,#a8d84d);border:1px solid #d3f887;color:#11150f;box-shadow:0 10px 32px rgba(170,220,82,.17)}
+
+.home-menu .btn.primary.feature span {color:#11150f}
+
+.home-menu .btn.primary.feature small {color:rgba(18,25,13,.72)}
+
+.home-menu .btn.primary.feature:hover {background:linear-gradient(135deg,#e2ffa0,#b7e75e);border-color:#e2ffa0;box-shadow:0 14px 38px rgba(170,220,82,.26)}
+
+.home-menu .btn.feature:not(.primary) {grid-column:auto}
