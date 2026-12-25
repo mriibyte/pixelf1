@@ -558,6 +558,27 @@ export class UI {
         push();
       });
     });
+    this.root.querySelectorAll<HTMLElement>('[data-weather]').forEach((el) => {
+      el.addEventListener('click', () => {
+        settings.weatherMode = el.dataset.weather as WeatherMode;
+        this.root.querySelectorAll('[data-weather]').forEach((n) => n.classList.toggle('active', n === el));
+        push();
+      });
+    });
+    this.root.querySelectorAll<HTMLElement>('[data-barrier]').forEach((el) => {
+      el.addEventListener('click', () => {
+        settings.barrierStyle = el.dataset.barrier as BarrierStyle;
+        this.root.querySelectorAll('[data-barrier]').forEach((n) => n.classList.toggle('active', n === el));
+        push();
+      });
+    });
+    this.root.querySelector<HTMLInputElement>('[data-runoff]')?.addEventListener('input', (event) => {
+      const el = event.currentTarget as HTMLInputElement;
+      settings.runoffWidth = Number(el.value);
+      const label = this.root.querySelector('#val-runoff');
+      if (label) label.textContent = `${settings.runoffWidth} M`;
+      push();
+    });
     this.root.querySelectorAll<HTMLInputElement>('[data-range]').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.dataset.range === 'width') {

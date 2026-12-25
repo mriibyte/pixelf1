@@ -34,6 +34,7 @@ import {
   type EditorDoc,
 } from './editor/document';
 import {
+  applyCustomSetup,
   effectiveSettings,
   savedToTrackDef,
 } from './track/custom';
@@ -411,19 +412,17 @@ class App {
         if (track.builtin) {
           this.settings = { ...s };
         } else {
-          // custom track width and kerb belong to that circuit, not the global defaults
+          // custom track width, kerb, barrier and runoff belong to that
+          // circuit, not the global defaults for built-in circuits
           this.settings = {
             ...this.settings,
             grid: s.grid ?? 10,
             laps: s.laps,
             theme: s.theme,
             tyre: s.tyre,
+            weatherMode: s.weatherMode,
           };
-          track.width = s.width;
-          track.kerb = s.kerb;
-          this.savedTracks = this.savedTracks.map((t) =>
-            t.id === track.id ? { ...t, width: s.width, kerb: s.kerb, updated: Date.now() } : t,
-          );
+          this.savedTracks = applyCustomSetup(track, this.savedTracks, s);
           saveSavedTracks(this.savedTracks);
         }
         saveSettings(this.settings);

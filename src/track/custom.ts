@@ -93,3 +93,40 @@ export function effectiveSettings(track: TrackDef, global: TrackSettings): Track
     runoffWidth: track.environment?.runoffWidth ?? global.runoffWidth,
   };
 }
+
+/** Apply the setup screen's custom-track values to the live track and saved library. */
+export function applyCustomSetup(
+  track: TrackDef,
+  savedTracks: SavedTrack[],
+  s: TrackSettings,
+  now = Date.now(),
+): SavedTrack[] {
+  track.width = s.width;
+  track.kerb = s.kerb;
+  if (s.barrierStyle !== undefined || s.runoffWidth !== undefined) {
+    track.environment = {
+      ...track.environment,
+      ...(s.barrierStyle !== undefined ? { barrierStyle: s.barrierStyle } : {}),
+      ...(s.runoffWidth !== undefined ? { runoffWidth: s.runoffWidth } : {}),
+    };
+  }
+  return savedTracks.map((t) =>
+    t.id !== track.id
+      ? t
+      : {
+          ...t,
+          width: s.width,
+          kerb: s.kerb,
+          ...(s.barrierStyle !== undefined || s.runoffWidth !== undefined
+            ? {
+                environment: {
+                  ...t.environment,
+                  ...(s.barrierStyle !== undefined ? { barrierStyle: s.barrierStyle } : {}),
+                  ...(s.runoffWidth !== undefined ? { runoffWidth: s.runoffWidth } : {}),
+                },
+              }
+            : {}),
+          updated: now,
+        },
+  );
+}
