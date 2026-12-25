@@ -2249,6 +2249,9 @@ export class Race {
           const apart = Math.abs(a.lateral - b.lateral) > 2.2;
           if (apart || a.pitService > 0 || b.pitService > 0) continue;
         }
+        // Cars on different bridge decks share the same X/Z footprint but
+        // are on separate roads: only collide when the road heights agree.
+        if (Math.abs(a.phys.pos.y - b.phys.pos.y) > 2) continue;
         const dx = b.phys.pos.x - a.phys.pos.x;
         const dz = b.phys.pos.z - a.phys.pos.z;
         if (dx * dx + dz * dz > 7.2 * 7.2) continue;
