@@ -40,6 +40,7 @@ import type { TyreCompound } from '../car/tyres';
 
 const KEYS = {
   tracks: 'apexf1.tracks.v1',
+  tracksInvalid: 'apexf1.tracks.invalid.v1',
   livery: 'apexf1.livery.v1',
   bests: 'apexf1.bests.v1',
   ghosts: 'apexf1.ghosts.v1',
@@ -409,11 +410,22 @@ export function loadSavedTracks(): SavedTrack[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: SavedTrack[] = [];
+  const invalid: unknown[] = [];
   for (const item of raw) {
     const t = validateSavedTrack(item);
-    if (!t || seen.has(t.id)) continue;
+    if (!t) {
+      invalid.push(item);
+      continue;
+    }
+    if (seen.has(t.id)) continue;
     seen.add(t.id);
     out.push(t);
+  }
+  if (invalid.length) {
+    // Keep invalid entries recoverable instead of letting the next save erase them.
+    const previous = readRaw<unknown>(KEYS.tracksInvalid, []);
+    const archive = Array.isArray(previous) ? previous : [];
+    if (write(KEYS.tracksInvalid, [...archive, ...invalid])) write(KEYS.tracks, out);
   }
   return out;
 }
