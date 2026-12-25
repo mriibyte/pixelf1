@@ -586,6 +586,99 @@ export function saveBest(trackId: string, ms: number): boolean {
   return saveBests(bests);
 }
 
+export interface RecordTrack {
+  id: string;
+  points: Array<{ x: number; z: number }>;
+  elevation?: number;
+  elevationProfile?: number[];
+  banking?: number[];
+  width?: number;
+}
+
+/** Stable hash of the parts of a circuit that change a lap time. */
+export function geometryHash(track: RecordTrack): string {
+  const r = (v: number, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+  const geometry = {
+    points: track.points.map((p) => [r(p.x), r(p.z)]),
+    elevation: r(track.elevation ?? 0.55, 4),
+    elevationProfile: track.elevationProfile?.map((v) => r(v)) ?? null,
+    banking: track.banking?.map((v) => r(v)) ?? null,
+    width: track.width == null ? null : r(track.width),
+  };
+  const text = JSON.stringify(geometry);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/** Records are keyed by circuit id + geometry so reshaping detaches old times. */
+export function trackRecordKey(track: RecordTrack): string {
+  return `${track.id}#${geometryHash(track)}`;
+}
+
+export function loadBestForTrack(track: RecordTrack): number | null {
+  const bests = loadBests();
+  const key = trackRecordKey(track);
+  const v = validLapMs(bests[key]) ? bests[key] : bests[track.id];
+  return validLapMs(v) ? v : null;
+}
+
+export function saveBestForTrack(track: RecordTrack, ms: number): boolean {
+  if (!track.id || !validLapMs(ms)) return false;
+  const bests = loadBests();
+  const key = trackRecordKey(track);
+  const prev = validLapMs(bests[key]) ? bests[key] : bests[track.id];
+  if (prev && prev <= ms) return false;
+  bests[key] = ms;
+  return saveBests(bests);
+}
+
+export function saveGhostForTrack(track: RecordTrack, frames: GhostFrame[]): boolean {
+  return saveGhost(trackRecordKey(track), frames);
+}
+
+export function loadGhostForTrack(track: RecordTrack): GhostFrame[] | null {
+  const ghosts = loadGhosts();
+  const key = trackRecordKey(track);
+  return ghosts[key]?.length ? ghosts[key] : ghosts[track.id]?.length ? ghosts[track.id] : null;
+}
+
+/** Move pre-hash records for the current track geometry onto their hashed keys. */
+export function migrateTrackRecordKeys(tracks: RecordTrack[]): {
+  bestsMigrated: number;
+  ghostsMigrated: number;
+} {
+  let bestsMigrated = 0;
+  const bests = loadBests();
+  let bestsChanged = false;
+  for (const track of tracks) {
+    if (!(track.id in bests)) continue;
+    const key = trackRecordKey(track);
+    if (!(key in bests) || bests[track.id] < bests[key]) bests[key] = bests[track.id];
+    delete bests[track.id];
+    bestsChanged = true;
+    bestsMigrated++;
+  }
+  if (bestsChanged) saveBests(bests);
+
+  let ghostsMigrated = 0;
+  const ghosts = loadGhosts();
+  let ghostsChanged = false;
+  for (const track of tracks) {
+    if (!(track.id in ghosts)) continue;
+    const key = trackRecordKey(track);
+    if (!(key in ghosts)) ghosts[key] = ghosts[track.id];
+    delete ghosts[track.id];
+    ghostsChanged = true;
+    ghostsMigrated++;
+  }
+  if (ghostsChanged) saveGhosts(ghosts);
+  return { bestsMigrated, ghostsMigrated };
+}
+
 export interface GhostFrame {
   t: number;
   x: number;

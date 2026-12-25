@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings, type WeatherMode } from '../types';
 import type { GhostFrame } from '../core/storage';
-import { saveBest, saveGhost } from '../core/storage';
+import { saveBestForTrack, saveGhostForTrack, trackRecordKey, type RecordTrack } from '../core/storage';
 import { createReferenceGhostFrames } from './ghost';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
 import { WeatherDirector, type WeatherSnapshot } from './weather';
@@ -287,6 +287,8 @@ export class Race {
   private weatherSnapshot: WeatherSnapshot;
   private lastWetnessApplied = -1;
   private steerAssist: SteerAssistLevel = 'light';
+  private readonly recordTrack: RecordTrack;
+  private readonly recordKey: string;
   private qualifyingTimeLeft = 300;
   private qualifyingExpired = false;
   /** seconds left to complete an in-progress lap after qualifying expires */
@@ -315,6 +317,8 @@ export class Race {
   constructor(opts: RaceOptions) {
     this.trackId = opts.trackDef.id;
     this.trackName = opts.trackDef.name;
+    this.recordTrack = opts.trackDef;
+    this.recordKey = trackRecordKey(opts.trackDef);
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
     this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
@@ -2352,7 +2356,7 @@ export class Race {
       const storedMs = this.ghostTimeMs;
       if (!storedMs || lapTime * 1000 < storedMs) {
         if (car.lapTrace.length > 8) {
-          saveGhost(this.trackId, car.lapTrace);
+          saveGhostForTrack(this.recordTrack, car.lapTrace);
           this.ghostTimeMs = lapTime * 1000;
           this.storedGhostFrames = car.lapTrace;
           this.referenceGhost = false;
@@ -2692,7 +2696,7 @@ export class Race {
       }
     }
     const p = this.player;
-    if (final && p.bestLap) saveBest(this.trackId, p.bestLap * 1000);
+    if (final && p.bestLap) saveBestForTrack(this.recordTrack, p.bestLap * 1000);
     return {
       trackId: this.trackId,
       trackName: this.trackName,

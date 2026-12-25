@@ -41,10 +41,10 @@ import {
 } from './track/custom';
 import {
   loadAudioSettings,
-  loadBest,
+  loadBestForTrack,
   loadControllerSettings,
   loadDifficulty,
-  loadGhost,
+  loadGhostForTrack,
   loadGraphics,
   loadKeybinds,
   loadLivery,
@@ -52,6 +52,7 @@ import {
   loadSavedTracks,
   loadSettings,
   migrateLegacyRecords,
+  migrateTrackRecordKeys,
   saveControllerSettings,
   saveDifficulty,
   saveGraphics,
@@ -154,6 +155,7 @@ class App {
     this.hud.setControls(this.keybinds);
     this.savedTracks = loadSavedTracks();
     migrateLegacyRecords(this.savedTracks);
+    migrateTrackRecordKeys([...PRESETS, ...this.customDefs()]);
     this.champ = loadChampionship();
     if (this.champ) {
       const synced = syncPlayerIdentity(this.champ, this.livery);
@@ -408,7 +410,7 @@ class App {
       settings: effectiveSettings(track, this.settings),
       difficulty: this.difficulty,
       livery: this.livery,
-      bestLap: loadBest(track.id),
+      bestLap: loadBestForTrack(track),
       onChange: (s, d) => {
         this.difficulty = d;
         if (track.builtin) {
@@ -468,7 +470,7 @@ class App {
       mode === 'championship' && this.champ && opts?.scoring !== false ? this.champ.round : null;
     const raceSettings = effectiveSettings(track, this.settings);
 
-    const ghost = mode === 'time' ? loadGhost(track.id) : null;
+    const ghost = mode === 'time' ? loadGhostForTrack(track) : null;
     this.race = new Race({
       trackDef: track,
       settings: raceSettings,
@@ -476,7 +478,7 @@ class App {
       mode,
       difficulty: this.difficulty,
       ghostFrames: ghost,
-      ghostTimeMs: loadBest(track.id),
+      ghostTimeMs: loadBestForTrack(track),
       penalties: this.raceRules.penalties,
       collisions: this.raceRules.collisions,
       gridOrder,
