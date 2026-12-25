@@ -231,6 +231,8 @@ const RED_STOPPAGE = 8;
 const PLAYER_FINISH_GRACE = 2;
 /** longest wait for the last car before the results open on their own */
 const FIELD_WAIT_LIMIT = 120;
+/** hard stop for a qualifying lap already in progress after the clock expires */
+const QUALIFYING_HARD_LIMIT = 120;
 
 export class Race {
   readonly scene = new THREE.Scene();
@@ -287,6 +289,8 @@ export class Race {
   private steerAssist: SteerAssistLevel = 'light';
   private qualifyingTimeLeft = 300;
   private qualifyingExpired = false;
+  /** seconds left to complete an in-progress lap after qualifying expires */
+  private qualifyingHardLeft = 0;
   private originalPlayerSlot: GridSlot | null = null;
   /** race control owns flags, the safety car decision and suspensions */
   private control = new RaceControl();
@@ -942,9 +946,18 @@ export class Race {
       if (this.qualifyingTimeLeft <= 0 && !this.qualifyingExpired) {
         // End the session clock, but let drivers already on a flying lap finish it.
         this.qualifyingExpired = true;
+        this.qualifyingHardLeft = QUALIFYING_HARD_LIMIT;
         this.message = 'CHEQUERED FLAG · COMPLETE CURRENT LAP';
         this.messageTimer = 8;
       }
+    }
+    if (this.mode === 'qualifying' && this.qualifyingExpired && this.phase !== 'suspended') {
+      // Stopped cars, cars in the pit lane and cars that never started a
+      // timed lap cannot improve: finish them at the flag. A car already on
+      // a flying lap may complete it, but only up to the hard limit.
+      this.finishExpiredQualifyingCars(false);
+      this.qualifyingHardLeft = Math.max(0, this.qualifyingHardLeft - dt);
+      if (this.qualifyingHardLeft <= 0) this.finishExpiredQualifyingCars(true);
     }
     this.messageTimer = Math.max(0, this.messageTimer - dt);
     if (this.messageTimer <= 0) this.message = '';
@@ -2086,6 +2099,49 @@ export class Race {
     if (this.mode !== 'qualifying' || this.phase !== 'racing') return;
     this.qualifyingTimeLeft = Math.max(1, Math.min(60, seconds));
     this.qualifyingExpired = false;
+    this.qualifyingHardLeft = 0;
+  }
+
+  /** True when a car is on a timed flying lap (not stopped, in the pits or yet to start one). */
+  private qualifyingOnFlyingLap(car: Car): boolean {
+    if (car.phys.speed < 0.5) return false;
+    if (car.crossings < 1) return false;
+    if (this.carInPit(car)) return false;
+    return true;
+  }
+
+  /** True only on the pit concrete, not on the circuit inside the pit window. */
+  private carInPit(car: Car): boolean {
+    if (car.isPlayer && this.playerInPit) return true;
+    const pit = this.circuit.pitLane;
+    if (!inPitWindow(pit, car.index, this.path.count)) return false;
+    const laneInner = inPitWall(pit, car.index, this.path.count)
+      ? pit.inner
+      : this.path.halfWidth + 0.3;
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    return near.lateral > laneInner;
+  }
+
+  private finishQualifyingAtFlag(car: Car): void {
+    if (car.finished || car.retired) return;
+    car.finished = true;
+    car.finishTime = this.time + car.penalty;
+    if (!car.isPlayer) return;
+    this.phase = 'finished';
+    this.finishTimer = 0;
+    car.visual.group.visible = true;
+    this.control.finish();
+    this.scActive = false;
+    if (this.scVisual) this.scVisual.group.visible = false;
+    this.message = 'CHEQUERED FLAG · SESSION COMPLETE';
+    this.messageTimer = 6;
+  }
+
+  private finishExpiredQualifyingCars(force: boolean): void {
+    for (const car of this.cars) {
+      if (car.finished || car.retired) continue;
+      if (force || !this.qualifyingOnFlyingLap(car)) this.finishQualifyingAtFlag(car);
+    }
   }
 
   getAutopilotTelemetry(): {
@@ -2226,7 +2282,9 @@ export class Race {
         car.lapStart = this.time;
         const raceDistanceComplete = this.mode !== 'qualifying' && isFinishComplete(car.crossings, this.totalLaps);
         const qualifyingLapComplete = this.mode === 'qualifying' && this.qualifyingExpired;
-        if (raceDistanceComplete || qualifyingLapComplete) {
+        if (qualifyingLapComplete) {
+          this.finishQualifyingAtFlag(car);
+        } else if (raceDistanceComplete) {
           car.finished = true;
           car.finishTime = this.time + car.penalty;
           if (car.isPlayer) {
@@ -2236,7 +2294,7 @@ export class Race {
             this.control.finish();
             this.scActive = false;
             if (this.scVisual) this.scVisual.group.visible = false;
-            this.message = this.mode === 'qualifying' ? 'CHEQUERED FLAG · SESSION COMPLETE' : 'CHEQUERED FLAG';
+            this.message = 'CHEQUERED FLAG';
             this.messageTimer = 6;
           }
         }
