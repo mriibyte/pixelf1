@@ -950,7 +950,7 @@ export class Race {
         this.messageTimer = 8;
       }
     }
-    if (this.mode === 'qualifying' && this.qualifyingExpired && this.phase !== 'suspended') {
+    if (this.mode === 'qualifying' && this.qualifyingExpired) {
       // Stopped cars, cars in the pit lane and cars that never started a
       // timed lap cannot improve: finish them at the flag. A car already on
       // a flying lap may complete it, but only up to the hard limit.
