@@ -448,7 +448,9 @@ export function loadSettings(): TrackSettings {
   const raw = readRaw<unknown>(KEYS.settings, {});
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
   return {
-    width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
+    // The setup screen offers 14-24 m. Earlier builds could leak a custom
+    // circuit width (8-40 m) into this global value, so repair it on load.
+    width: num(raw.width, DEFAULT_SETTINGS.width, 14, 24),
     kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
     laps: Math.round(num(raw.laps, DEFAULT_SETTINGS.laps, 1, 10)),
     theme: oneOf(raw.theme === 'wet' ? 'daylight' : raw.theme, THEMES, DEFAULT_SETTINGS.theme),

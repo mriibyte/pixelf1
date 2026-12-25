@@ -786,11 +786,6 @@ class App {
         }
         const def = savedToDef(savedTrack, this.settings.width);
         this.selectedTrack = def;
-        this.settings = {
-          ...this.settings,
-          width: Math.max(8, Math.min(40, savedTrack.width)),
-        };
-        saveSettings(this.settings);
         if (thenRace) {
           this.showSetup(def, 'quick');
         } else {
