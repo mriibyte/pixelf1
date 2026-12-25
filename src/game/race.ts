@@ -2072,6 +2072,13 @@ export class Race {
       this.control.finish();
       this.scActive = false;
       if (this.scVisual) this.scVisual.group.visible = false;
+      if (this.mode === 'qualifying') {
+        // A retired player ends the session: other cars cannot improve and
+        // the classification is ready without waiting for the clock.
+        this.qualifyingExpired = true;
+        this.qualifyingHardLeft = 0;
+        this.finishExpiredQualifyingCars(true);
+      }
     }
   }
 
@@ -2228,6 +2235,13 @@ export class Race {
       for (let j = i + 1; j < this.cars.length; j++) {
         const b = this.cars[j];
         if (b.finished) continue;
+        if (this.mode === 'qualifying') {
+          // Parked cars and cars in the pit lane are not physical obstacles
+          // in solo qualifying, so an idle player is never wrecked by AI traffic.
+          const aParked = a.phys.speed < 0.5 || this.carInPit(a);
+          const bParked = b.phys.speed < 0.5 || this.carInPit(b);
+          if (aParked || bParked) continue;
+        }
         const bInPit = inPitWindow(this.circuit.pitLane, b.index, this.path.count);
         if (aInPit || bInPit) {
           const apart = Math.abs(a.lateral - b.lateral) > 2.2;

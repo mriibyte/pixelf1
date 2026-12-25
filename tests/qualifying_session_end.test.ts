@@ -41,7 +41,9 @@ const noInput = {
   handbrake: false,
 } as unknown as Input;
 
-function makeQualifying(): Race {
+function makeQualifying(
+  extra: Partial<ConstructorParameters<typeof Race>[0]> = {},
+): Race {
   const race = new Race({
     trackDef: PRESETS[0],
     settings: { ...DEFAULT_SETTINGS, laps: 1 },
@@ -51,6 +53,7 @@ function makeQualifying(): Race {
     ghostFrames: null,
     ghostTimeMs: null,
     onPlayerFinished: () => {},
+    ...extra,
   });
   race.setBriefing(false);
   return race;
@@ -122,6 +125,43 @@ describe('qualifying session clock expiry', () => {
       advance(race, 0.4);
       expect(car.finished).toBe(true);
       expect(car.lastLap).not.toBeNull();
+    } finally {
+      race.dispose();
+    }
+  });
+});
+
+describe('qualifying parked car safety', () => {
+  it('keeps an idle player undamaged for the whole session', () => {
+    const race = makeQualifying({ settings: { ...DEFAULT_SETTINGS, laps: 1, grid: 1 } });
+    try {
+      advance(race, 4.3);
+      expect(race.phase).toBe('racing');
+      race.setTestQualifyingDuration(8);
+      for (let i = 0; i < 200; i++) {
+        race.update(0.05, noInput);
+        expect(race.player.damage).toBe(0);
+      }
+      expect(race.player.finished).toBe(true);
+      expect(race.player.damage).toBe(0);
+      expect(race.player.retired).toBe(false);
+    } finally {
+      race.dispose();
+    }
+  });
+
+  it('resolves the session promptly when the player retires', () => {
+    let finishedResult: string | null = null;
+    const race = makeQualifying({
+      onPlayerFinished: (r) => {
+        finishedResult = r.mode;
+      },
+    });
+    try {
+      advance(race, 4.3);
+      (race as unknown as { retire: (car: typeof race.player) => void }).retire(race.player);
+      advance(race, 2.2);
+      expect(finishedResult).toBe('qualifying');
     } finally {
       race.dispose();
     }
