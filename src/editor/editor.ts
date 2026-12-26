@@ -22,6 +22,7 @@ import {
 } from '../track/spline';
 import { KERB_LABEL, type KerbSide, type KerbStyle, type ObjectType, type TrackObject } from '../types';
 import { OBJECT_LIBRARY, librarySpec } from '../track/objects';
+import { isTestMode } from '../core/testMode';
 import { History } from './history';
 import { View2D, type Tool2D } from './view2d';
 import { View3D } from './view3d';
@@ -33,7 +34,48 @@ export interface TrackEditorOptions {
   root: HTMLElement;
   initial: EditorDoc;
   onBack: () => void;
-  onSave: (doc: EditorDoc, thenRace: boolean) => void;
+  /** Return false when the save failed, so the draft stays dirty. */
+  onSave: (doc: EditorDoc, thenRace: boolean) => boolean | void;
+}
+
+export const EDITOR_DRAFT_KEY = 'apexf1.editorDraft.v1';
+
+/** Autosaved draft of an unsaved Track Studio document. */
+export function saveEditorDraft(doc: EditorDoc): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), doc }));
+  } catch {
+    /* storage full or disabled: editing still works */
+  }
+}
+
+export function loadEditorDraft(): EditorDoc | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(EDITOR_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { doc?: unknown };
+    const doc = parsed?.doc as EditorDoc | undefined;
+    if (!doc || !Array.isArray(doc.nodes) || doc.nodes.length < 3) return null;
+    if (!Array.isArray(doc.kerbs) || !Array.isArray(doc.objects)) return null;
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+export function clearEditorDraft(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(EDITOR_DRAFT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function isEditorDirty(doc: EditorDoc, savedSnapshot: string): boolean {
+  return JSON.stringify(doc) !== savedSnapshot;
 }
 
 function esc(s: string): string {
@@ -83,12 +125,16 @@ export class TrackEditor {
   private fieldEditOpen = false;
   private fieldEditKey = '';
   private keyHandler: (e: KeyboardEvent) => void;
+  private beforeUnloadHandler: (e: BeforeUnloadEvent) => void;
+  private savedSnapshot: string;
+  private draftTimer: number | null = null;
   private disposed = false;
 
   constructor(opts: TrackEditorOptions) {
     this.opts = opts;
     this.root = opts.root;
     this.doc = cloneDoc(opts.initial);
+    this.savedSnapshot = JSON.stringify(this.doc);
     this.stats = docStats(this.doc);
     this.el = document.createElement('div');
     this.el.className = 'editor-root';
@@ -134,13 +180,25 @@ export class TrackEditor {
     this.bindProps();
     this.keyHandler = (e) => this.onKey(e);
     window.addEventListener('keydown', this.keyHandler);
+    this.beforeUnloadHandler = (e) => {
+      if (!this.isDirty()) return;
+      // Flush the draft, then let the browser ask before leaving the page.
+      if (this.draftTimer !== null) {
+        window.clearTimeout(this.draftTimer);
+        this.draftTimer = null;
+      }
+      saveEditorDraft(this.doc);
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', this.beforeUnloadHandler);
     this.view2d.setTool('select');
     this.view3d.setTransformMode(this.transformMode);
     this.view3d.setSpace(this.space);
     this.view3d.setSnap(this.snapEnabled, this.snapSize);
     this.refreshAll();
     this.setStatus('Draw or edit the circuit, then switch to 3D to place scenery.');
-    (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor = this;
+    if (isTestMode()) (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor = this;
   }
 
   // ------------------------------------------------------------------ HTML
@@ -332,6 +390,8 @@ export class TrackEditor {
       return;
     }
     if (action === 'back') {
+      if (this.isDirty() && !window.confirm('Discard unsaved changes to this circuit?')) return;
+      clearEditorDraft();
       this.opts.onBack();
       return;
     }
@@ -342,7 +402,8 @@ export class TrackEditor {
         this.renderValidation(check);
         return;
       }
-      this.opts.onSave(this.doc, action === 'save-race');
+      const result = this.opts.onSave(this.doc, action === 'save-race');
+      if (result !== false) this.markSaved();
       return;
     }
     if (action === 'reset-handles') {
@@ -430,6 +491,7 @@ export class TrackEditor {
     }
     if (this.history.commit(this.doc, this.selected)) {
       this.setStatus('Edited.');
+      this.queueDraft();
     }
     this.refreshAll();
   }
@@ -439,6 +501,7 @@ export class TrackEditor {
     mutate();
     this.stats = docStats(this.doc);
     this.history.commit(this.doc, this.selected);
+    this.queueDraft();
     this.refreshAll();
     this.view2d.requestRender();
     if (this.mode === '3d') {
@@ -453,6 +516,28 @@ export class TrackEditor {
     const check = validateDoc(this.doc, this.stats);
     this.renderValidation(check);
     this.view2d.requestRender();
+    if (this.isDirty()) this.queueDraft();
+  }
+
+  private isDirty(): boolean {
+    return isEditorDirty(this.doc, this.savedSnapshot);
+  }
+
+  private queueDraft(): void {
+    if (this.draftTimer !== null) window.clearTimeout(this.draftTimer);
+    this.draftTimer = window.setTimeout(() => {
+      this.draftTimer = null;
+      if (!this.disposed && this.isDirty()) saveEditorDraft(this.doc);
+    }, 250);
+  }
+
+  private markSaved(): void {
+    this.savedSnapshot = JSON.stringify(this.doc);
+    if (this.draftTimer !== null) {
+      window.clearTimeout(this.draftTimer);
+      this.draftTimer = null;
+    }
+    clearEditorDraft();
   }
 
   select(key: string | null): void {
@@ -471,11 +556,15 @@ export class TrackEditor {
 
   dispose(): void {
     this.disposed = true;
-    window.removeEventListener('keydown', this.keyHandler);
-    this.view3d.dispose();
-    if ((window as unknown as { __trackEditor?: TrackEditor }).__trackEditor === this) {
-      delete (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor;
+    if (this.draftTimer !== null) {
+      window.clearTimeout(this.draftTimer);
+      this.draftTimer = null;
     }
+    window.removeEventListener('keydown', this.keyHandler);
+    window.removeEventListener('beforeunload', this.beforeUnloadHandler);
+    this.view3d.dispose();
+    const hook = window as unknown as { __trackEditor?: TrackEditor };
+    if (hook.__trackEditor === this) delete hook.__trackEditor;
     this.el.remove();
   }
 

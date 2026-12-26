@@ -40,6 +40,7 @@ import type { TyreCompound } from '../car/tyres';
 
 const KEYS = {
   tracks: 'apexf1.tracks.v1',
+  tracksInvalid: 'apexf1.tracks.invalid.v1',
   livery: 'apexf1.livery.v1',
   bests: 'apexf1.bests.v1',
   ghosts: 'apexf1.ghosts.v1',
@@ -141,22 +142,52 @@ function validPoints(raw: unknown, min = 3): Array<{ x: number; z: number }> | n
 }
 
 // --------------------------------------------------------------- saved tracks
-export function validateSavedTrack(raw: unknown): SavedTrack | null {
+export interface ValidatedTrackData {
+  id: string;
+  name: string;
+  points: Array<{ x: number; z: number }>;
+  elevation: number;
+  builtin?: boolean;
+  width?: number;
+  kerb?: KerbStyle;
+  theme?: ThemeId;
+  banking?: number[];
+  elevationProfile?: number[];
+  environment?: TrackEnvironment;
+  nodes?: SplineNode[];
+  startOffset?: number;
+  kerbs?: KerbSection[];
+  pit?: PitConfig;
+  objects?: TrackObject[];
+  version?: number;
+}
+
+/** One shared validator for saved custom circuits and championship rounds. */
+export function validateTrackData(
+  raw: unknown,
+  fallback: { id: string; name: string },
+): ValidatedTrackData | null {
   if (!isRecord(raw)) return null;
   const points = validPoints(raw.points, 3);
   if (!points) return null;
-  const id =
-    typeof raw.id === 'string' && raw.id.trim()
-      ? raw.id.trim().slice(0, 80)
-      : `custom-${Date.now().toString(36)}`;
-  const out: SavedTrack = {
-    id,
-    name: clampText(raw.name, 'Custom Circuit', 28),
+  const out: ValidatedTrackData = {
+    id:
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim().slice(0, 80)
+        : fallback.id,
+    name: clampText(raw.name, fallback.name, 28),
     points,
-    width: num(raw.width, DEFAULT_SETTINGS.width, 8, 40),
-    kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
-    updated: num(raw.updated, Date.now(), 0, Number.MAX_SAFE_INTEGER),
+    elevation:
+      typeof raw.elevation === 'number' && Number.isFinite(raw.elevation)
+        ? Math.min(4, Math.max(0, raw.elevation))
+        : 0.55,
   };
+  if (typeof raw.builtin === 'boolean') out.builtin = raw.builtin;
+  if (typeof raw.width === 'number' && Number.isFinite(raw.width)) {
+    out.width = num(raw.width, DEFAULT_SETTINGS.width, 8, 40);
+  }
+  if (KERBS.includes(raw.kerb as KerbStyle)) out.kerb = raw.kerb as KerbStyle;
+  if (THEMES.includes(raw.theme as ThemeId)) out.theme = raw.theme as ThemeId;
   if (Array.isArray(raw.banking)) {
     const banking = raw.banking
       .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
@@ -164,10 +195,6 @@ export function validateSavedTrack(raw: unknown): SavedTrack | null {
       .map((v) => Math.min(12, Math.max(0, v)));
     if (banking.length) out.banking = banking;
   }
-  if (typeof raw.elevation === 'number' && Number.isFinite(raw.elevation)) {
-    out.elevation = Math.min(4, Math.max(0, raw.elevation));
-  }
-  if (THEMES.includes(raw.theme as ThemeId)) out.theme = raw.theme as ThemeId;
   if (Array.isArray(raw.elevationProfile)) {
     const profile = raw.elevationProfile
       .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
@@ -191,6 +218,36 @@ export function validateSavedTrack(raw: unknown): SavedTrack | null {
   if (typeof raw.version === 'number' && Number.isFinite(raw.version)) {
     out.version = Math.max(0, Math.min(999, Math.round(raw.version)));
   }
+  return out;
+}
+
+export function validateSavedTrack(raw: unknown): SavedTrack | null {
+  const base = validateTrackData(raw, {
+    id: `custom-${Date.now().toString(36)}`,
+    name: 'Custom Circuit',
+  });
+  if (!base) return null;
+  const out: SavedTrack = {
+    id: base.id,
+    name: base.name,
+    points: base.points,
+    width: base.width ?? num((raw as Record<string, unknown>).width, DEFAULT_SETTINGS.width, 8, 40),
+    kerb: base.kerb ?? oneOf((raw as Record<string, unknown>).kerb, KERBS, DEFAULT_SETTINGS.kerb),
+    updated: num((raw as Record<string, unknown>).updated, Date.now(), 0, Number.MAX_SAFE_INTEGER),
+  };
+  if (base.banking) out.banking = base.banking;
+  if (typeof (raw as Record<string, unknown>).elevation === 'number') {
+    out.elevation = base.elevation;
+  }
+  if (base.theme) out.theme = base.theme;
+  if (base.elevationProfile) out.elevationProfile = base.elevationProfile;
+  if (base.environment) out.environment = base.environment;
+  if (base.nodes) out.nodes = base.nodes;
+  if (base.startOffset !== undefined) out.startOffset = base.startOffset;
+  if (base.kerbs) out.kerbs = base.kerbs;
+  if (base.pit) out.pit = base.pit;
+  if (base.objects) out.objects = base.objects;
+  if (base.version !== undefined) out.version = base.version;
   return out;
 }
 
@@ -280,10 +337,11 @@ function validKerbs(raw: unknown): KerbSection[] | undefined {
     if (!isRecord(item)) continue;
     if (typeof item.from !== 'number' || typeof item.to !== 'number') continue;
     if (!Number.isFinite(item.from) || !Number.isFinite(item.to)) continue;
+    const fraction = (v: number) => (v >= 0 && v <= 1 ? v : ((v % 1) + 1) % 1);
     kerbs.push({
       id: typeof item.id === 'string' && item.id ? item.id.slice(0, 80) : `kerb-${kerbs.length}`,
-      from: ((item.from % 1) + 1) % 1,
-      to: ((item.to % 1) + 1) % 1,
+      from: fraction(item.from),
+      to: fraction(item.to),
       sides: oneOf(item.sides, KERB_SIDES, 'both'),
       style: oneOf(item.style, KERBS, 'redwhite'),
       width: num(item.width, 1.5, 0.4, 4),
@@ -352,11 +410,22 @@ export function loadSavedTracks(): SavedTrack[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: SavedTrack[] = [];
+  const invalid: unknown[] = [];
   for (const item of raw) {
     const t = validateSavedTrack(item);
-    if (!t || seen.has(t.id)) continue;
+    if (!t) {
+      invalid.push(item);
+      continue;
+    }
+    if (seen.has(t.id)) continue;
     seen.add(t.id);
     out.push(t);
+  }
+  if (invalid.length) {
+    // Keep invalid entries recoverable instead of letting the next save erase them.
+    const previous = readRaw<unknown>(KEYS.tracksInvalid, []);
+    const archive = Array.isArray(previous) ? previous : [];
+    if (write(KEYS.tracksInvalid, [...archive, ...invalid])) write(KEYS.tracks, out);
   }
   return out;
 }
@@ -391,7 +460,9 @@ export function loadSettings(): TrackSettings {
   const raw = readRaw<unknown>(KEYS.settings, {});
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
   return {
-    width: num(raw.width, DEFAULT_SETTINGS.width, 10, 30),
+    // The setup screen offers 14-24 m. Earlier builds could leak a custom
+    // circuit width (8-40 m) into this global value, so repair it on load.
+    width: num(raw.width, DEFAULT_SETTINGS.width, 14, 24),
     kerb: oneOf(raw.kerb, KERBS, DEFAULT_SETTINGS.kerb),
     laps: Math.round(num(raw.laps, DEFAULT_SETTINGS.laps, 1, 10)),
     theme: oneOf(raw.theme === 'wet' ? 'daylight' : raw.theme, THEMES, DEFAULT_SETTINGS.theme),
@@ -525,6 +596,99 @@ export function saveBest(trackId: string, ms: number): boolean {
   if (prev && prev <= ms) return false;
   bests[trackId] = ms;
   return saveBests(bests);
+}
+
+export interface RecordTrack {
+  id: string;
+  points: Array<{ x: number; z: number }>;
+  elevation?: number;
+  elevationProfile?: number[];
+  banking?: number[];
+  width?: number;
+}
+
+/** Stable hash of the parts of a circuit that change a lap time. */
+export function geometryHash(track: RecordTrack): string {
+  const r = (v: number, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+  const geometry = {
+    points: track.points.map((p) => [r(p.x), r(p.z)]),
+    elevation: r(track.elevation ?? 0.55, 4),
+    elevationProfile: track.elevationProfile?.map((v) => r(v)) ?? null,
+    banking: track.banking?.map((v) => r(v)) ?? null,
+    width: track.width == null ? null : r(track.width),
+  };
+  const text = JSON.stringify(geometry);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/** Records are keyed by circuit id + geometry so reshaping detaches old times. */
+export function trackRecordKey(track: RecordTrack): string {
+  return `${track.id}#${geometryHash(track)}`;
+}
+
+export function loadBestForTrack(track: RecordTrack): number | null {
+  const bests = loadBests();
+  const key = trackRecordKey(track);
+  const v = validLapMs(bests[key]) ? bests[key] : bests[track.id];
+  return validLapMs(v) ? v : null;
+}
+
+export function saveBestForTrack(track: RecordTrack, ms: number): boolean {
+  if (!track.id || !validLapMs(ms)) return false;
+  const bests = loadBests();
+  const key = trackRecordKey(track);
+  const prev = validLapMs(bests[key]) ? bests[key] : bests[track.id];
+  if (prev && prev <= ms) return false;
+  bests[key] = ms;
+  return saveBests(bests);
+}
+
+export function saveGhostForTrack(track: RecordTrack, frames: GhostFrame[]): boolean {
+  return saveGhost(trackRecordKey(track), frames);
+}
+
+export function loadGhostForTrack(track: RecordTrack): GhostFrame[] | null {
+  const ghosts = loadGhosts();
+  const key = trackRecordKey(track);
+  return ghosts[key]?.length ? ghosts[key] : ghosts[track.id]?.length ? ghosts[track.id] : null;
+}
+
+/** Move pre-hash records for the current track geometry onto their hashed keys. */
+export function migrateTrackRecordKeys(tracks: RecordTrack[]): {
+  bestsMigrated: number;
+  ghostsMigrated: number;
+} {
+  let bestsMigrated = 0;
+  const bests = loadBests();
+  let bestsChanged = false;
+  for (const track of tracks) {
+    if (!(track.id in bests)) continue;
+    const key = trackRecordKey(track);
+    if (!(key in bests) || bests[track.id] < bests[key]) bests[key] = bests[track.id];
+    delete bests[track.id];
+    bestsChanged = true;
+    bestsMigrated++;
+  }
+  if (bestsChanged) saveBests(bests);
+
+  let ghostsMigrated = 0;
+  const ghosts = loadGhosts();
+  let ghostsChanged = false;
+  for (const track of tracks) {
+    if (!(track.id in ghosts)) continue;
+    const key = trackRecordKey(track);
+    if (!(key in ghosts)) ghosts[key] = ghosts[track.id];
+    delete ghosts[track.id];
+    ghostsChanged = true;
+    ghostsMigrated++;
+  }
+  if (ghostsChanged) saveGhosts(ghosts);
+  return { bestsMigrated, ghostsMigrated };
 }
 
 export interface GhostFrame {

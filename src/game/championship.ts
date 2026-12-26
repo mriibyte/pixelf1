@@ -1,7 +1,14 @@
 import type { LiveryConfig, Pt, TrackDef } from '../types';
 import { PRESETS } from '../track/presets';
 import { ROSTER } from './roster';
-import { STORAGE_KEYS, readRawJson, writeRaw } from '../core/storage';
+import {
+  STORAGE_KEYS,
+  loadSavedTracks,
+  readRawJson,
+  validateTrackData,
+  writeRaw,
+} from '../core/storage';
+import { savedToTrackDef } from '../track/custom';
 
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 
@@ -109,9 +116,25 @@ export function rebuildConstructors(drivers: ChampDriver[]): Record<string, numb
 }
 
 function eligible(s: RaceStandingLite): boolean {
+  // Projected finishers on an official early-finalized / timed-out result
+  // still score; only retirements and disqualifications score nothing.
   if (s.retired || s.disqualified) return false;
-  if (s.finished === false) return false;
   return s.position >= 1 && s.position <= POINTS_TABLE.length;
+}
+
+/** True when this result should score once for the scheduled championship round. */
+export function shouldScoreChampionship(
+  result: { mode: string; provisional: boolean },
+  raceChampRound: number | null,
+  state: ChampionshipState | null,
+): boolean {
+  return (
+    result.mode === 'championship' &&
+    !result.provisional &&
+    raceChampRound !== null &&
+    !!state &&
+    state.round === raceChampRound
+  );
 }
 
 export function applyRaceResult(
@@ -190,41 +213,39 @@ export function sortedConstructors(state: ChampionshipState): Array<{ team: stri
 }
 
 // ------------------------------------------------------------- persistence
-function validPoints(raw: unknown): Pt[] | null {
-  if (!Array.isArray(raw)) return null;
-  const pts: Pt[] = [];
-  for (const p of raw) {
-    if (!p || typeof p !== 'object') continue;
-    const x = (p as { x?: unknown }).x;
-    const z = (p as { z?: unknown }).z;
-    if (typeof x === 'number' && typeof z === 'number' && Number.isFinite(x) && Number.isFinite(z)) {
-      pts.push({ x, z });
-    }
-  }
-  return pts.length >= 3 ? pts : null;
+function validateSeasonTrack(raw: unknown, index: number): TrackDef | null {
+  const base = validateTrackData(raw, {
+    id: `season-round-${index + 1}`,
+    name: `Round ${index + 1}`,
+  });
+  if (!base) return null;
+  const def: TrackDef = {
+    id: base.id,
+    name: base.name,
+    points: base.points as Pt[],
+    elevation: base.elevation,
+    builtin: base.builtin === true,
+  };
+  if (base.width !== undefined) def.width = base.width;
+  if (base.kerb !== undefined) def.kerb = base.kerb;
+  if (base.banking) def.banking = base.banking;
+  if (base.elevationProfile) def.elevationProfile = base.elevationProfile;
+  if (base.environment) def.environment = base.environment;
+  if (base.nodes) def.nodes = base.nodes;
+  if (base.startOffset !== undefined) def.startOffset = base.startOffset;
+  if (base.kerbs) def.kerbs = base.kerbs;
+  if (base.pit) def.pit = base.pit;
+  if (base.objects) def.objects = base.objects;
+  if (base.version !== undefined) def.version = base.version;
+  return def;
 }
 
-function validateSeasonTrack(raw: unknown, index: number): TrackDef | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  const points = validPoints(r.points);
-  if (!points) return null;
-  const def: TrackDef = {
-    id: typeof r.id === 'string' && r.id ? r.id : `season-round-${index + 1}`,
-    name: typeof r.name === 'string' && r.name ? r.name.slice(0, 28) : `Round ${index + 1}`,
-    points,
-    elevation:
-      typeof r.elevation === 'number' && Number.isFinite(r.elevation) ? r.elevation : 0.55,
-    builtin: r.builtin === true,
-  };
-  if (Array.isArray(r.banking)) {
-    def.banking = r.banking
-      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-      .slice(0, 64);
+function sameGeometry(a: TrackDef, b: TrackDef): boolean {
+  if (a.points.length !== b.points.length) return false;
+  for (let i = 0; i < a.points.length; i++) {
+    if (a.points[i].x !== b.points[i].x || a.points[i].z !== b.points[i].z) return false;
   }
-  if (typeof r.width === 'number' && Number.isFinite(r.width)) def.width = r.width;
-  if (r.kerb === 'redwhite' || r.kerb === 'bluewhite' || r.kerb === 'yellowblack') def.kerb = r.kerb;
-  return def;
+  return true;
 }
 
 /** Load and repair a saved season; old or damaged records are migrated safely. */
@@ -232,10 +253,20 @@ export function validateChampionship(raw: unknown): ChampionshipState | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!Array.isArray(r.season) || !Array.isArray(r.drivers)) return null;
+  const saved = loadSavedTracks();
   const season: TrackDef[] = [];
   r.season.forEach((t, i) => {
-    const def = validateSeasonTrack(t, i);
-    if (def) season.push(def);
+    let def = validateSeasonTrack(t, i);
+    if (!def) return;
+    // Earlier builds stripped custom geometry from saved seasons. If the
+    // circuit still exists in the library with the same shape, restore the
+    // full authored track by id.
+    const library = saved.find((s) => s.id === def!.id);
+    if (library) {
+      const full = savedToTrackDef(library);
+      if (sameGeometry(def, full)) def = { ...full, builtin: false };
+    }
+    season.push(def);
   });
   if (!season.length) return null;
   const drivers: ChampDriver[] = [];

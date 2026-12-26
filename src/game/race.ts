@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DEFAULT_LIVERY, type Difficulty, type GameMode, type LiveryConfig, type TrackDef, type TrackSettings, type WeatherMode } from '../types';
 import type { GhostFrame } from '../core/storage';
-import { saveBest, saveGhost } from '../core/storage';
+import { saveBestForTrack, saveGhostForTrack, trackRecordKey, type RecordTrack } from '../core/storage';
 import { createReferenceGhostFrames } from './ghost';
 import { THEMES, createRain, skyGradient, type RainSystem, type ThemeConfig } from '../core/environment';
 import { WeatherDirector, type WeatherSnapshot } from './weather';
@@ -130,6 +130,8 @@ interface Car {
   damage: number;
   /** the next line crossing only restarts timing, it does not complete a lap */
   restartPending: boolean;
+  /** solo time trial / qualifying lap invalidated by off-track or reset */
+  lapInvalid: boolean;
   /** progress and position when the car left the circuit, for track limits */
   offProgress: { progress: number; place: number } | null;
   /** seconds spent speeding inside a yellow zone (player enforcement) */
@@ -231,6 +233,8 @@ const RED_STOPPAGE = 8;
 const PLAYER_FINISH_GRACE = 2;
 /** longest wait for the last car before the results open on their own */
 const FIELD_WAIT_LIMIT = 120;
+/** hard stop for a qualifying lap already in progress after the clock expires */
+const QUALIFYING_HARD_LIMIT = 120;
 
 export class Race {
   readonly scene = new THREE.Scene();
@@ -285,8 +289,12 @@ export class Race {
   private weatherSnapshot: WeatherSnapshot;
   private lastWetnessApplied = -1;
   private steerAssist: SteerAssistLevel = 'light';
+  private readonly recordTrack: RecordTrack;
+  private readonly recordKey: string;
   private qualifyingTimeLeft = 300;
   private qualifyingExpired = false;
+  /** seconds left to complete an in-progress lap after qualifying expires */
+  private qualifyingHardLeft = 0;
   private originalPlayerSlot: GridSlot | null = null;
   /** race control owns flags, the safety car decision and suspensions */
   private control = new RaceControl();
@@ -311,6 +319,8 @@ export class Race {
   constructor(opts: RaceOptions) {
     this.trackId = opts.trackDef.id;
     this.trackName = opts.trackDef.name;
+    this.recordTrack = opts.trackDef;
+    this.recordKey = trackRecordKey(opts.trackDef);
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
     this.totalLaps = Math.max(1, Math.min(10, opts.settings.laps));
@@ -525,6 +535,25 @@ export class Race {
     return this.spectateTarget?.id ?? null;
   }
 
+  /** Cycle the chase/broadcast camera (touch control mirror of C). */
+  cycleCamera(): void {
+    this.cameraRig.cycle();
+  }
+
+  /** Recover the player's car to the track (touch control mirror of R). */
+  resetPlayerCar(): void {
+    if (this.phase === 'racing') this.resetPlayer();
+  }
+
+  /** Cycle the next pit tyre compound (touch control mirror of 1-5). */
+  cyclePitTyre(): TyreCompound {
+    const order: TyreCompound[] = ['soft', 'medium', 'hard', 'inter', 'wet'];
+    const i = order.indexOf(this.player.nextTyre);
+    const next = order[(i + 1) % order.length];
+    this.player.nextTyre = next;
+    return next;
+  }
+
   /** Change the broadcast camera to a specific non-retired driver. */
   selectSpectateDriver(id: number): boolean {
     if (!this.spectating) return false;
@@ -588,12 +617,11 @@ export class Race {
     this.spectating = false;
     const hadRunning = this.cars.some((c) => !c.finished && !c.retired);
     // Early finalisation freezes the live order and projects finish times for
-    // the cars still running. It must not convert every unfinished car into a
-    // retirement; only genuine mechanical/crash retirements are DNFs.
-    // Any classification made while cars are still running must remain
-    // provisional, including the automatic maximum-spectate-timeout path.
-    // Explicit finalisation is tracked separately for the results label.
-    const final = !hadRunning;
+    // the cars still running. A confirmed early finalize and the automatic
+    // 120 s field window are official classifications; only retired cars are
+    // DNFs and score nothing.
+    const timedOut = hadRunning && this.finishTimer > FIELD_WAIT_LIMIT;
+    const final = !hadRunning || finalizeEarly || timedOut;
     return this.buildResult(final, finalizeEarly && hadRunning);
   }
 
@@ -666,6 +694,7 @@ export class Race {
     visual.group.rotation.set(-this.roadPitch(o.slot.index, o.slot.yaw), o.slot.yaw, 0);
     this.scene.add(visual.group);
     const phys = new CarPhysics(o.maxSpeed, o.power);
+    phys.allowReverse = o.isPlayer;
     phys.reset(o.slot.pos, o.slot.yaw);
     const startLateral = this.path.nearest(o.slot.pos, o.slot.index).lateral;
     const car: Car = {
@@ -732,6 +761,7 @@ export class Race {
       retired: false,
       damage: 0,
       restartPending: false,
+      lapInvalid: false,
       offProgress: null,
       yellowTime: 0,
       yellowPenalised: false,
@@ -942,9 +972,18 @@ export class Race {
       if (this.qualifyingTimeLeft <= 0 && !this.qualifyingExpired) {
         // End the session clock, but let drivers already on a flying lap finish it.
         this.qualifyingExpired = true;
+        this.qualifyingHardLeft = QUALIFYING_HARD_LIMIT;
         this.message = 'CHEQUERED FLAG · COMPLETE CURRENT LAP';
         this.messageTimer = 8;
       }
+    }
+    if (this.mode === 'qualifying' && this.qualifyingExpired) {
+      // Stopped cars, cars in the pit lane and cars that never started a
+      // timed lap cannot improve: finish them at the flag. A car already on
+      // a flying lap may complete it, but only up to the hard limit.
+      this.finishExpiredQualifyingCars(false);
+      this.qualifyingHardLeft = Math.max(0, this.qualifyingHardLeft - dt);
+      if (this.qualifyingHardLeft <= 0) this.finishExpiredQualifyingCars(true);
     }
     this.messageTimer = Math.max(0, this.messageTimer - dt);
     if (this.messageTimer <= 0) this.message = '';
@@ -1176,6 +1215,14 @@ export class Race {
         this.handleWalls(car, dt);
         this.trackCar(car, surface.index, ev);
         car.offTrack = ev.offTrack;
+        if (
+          (this.mode === 'time' || this.mode === 'qualifying') &&
+          ev.offTrack &&
+          !surface.onPitLane &&
+          !this.carInPit(car)
+        ) {
+          this.invalidateSoloLap(car);
+        }
         if (car.isPlayer) this.applyTrackLimits(car, dt);
         car.shake = Math.max(
           car.shake,
@@ -1488,9 +1535,14 @@ export class Race {
         const hit = Math.abs(vn);
         if (hit > 6) {
           car.phys.addDamage(Math.max(0, hit - 6) / 240);
-          const dirSign = s.right.x + s.right.z >= 0 ? 1 : -1;
+          // Turn the nose away from the wall: use the wall side (+1 right,
+          // -1 left) and the direction the car is travelling along the lap.
+          const side = sign;
+          const travel =
+            Math.sign(car.phys.vel.x * s.tangent.x + car.phys.vel.z * s.tangent.z) || 1;
+          const kick = side * travel * Math.min(0.5, hit * 0.02);
           car.phys.yawRate = THREE.MathUtils.clamp(
-            car.phys.yawRate + dirSign * Math.min(0.5, hit * 0.02),
+            car.phys.yawRate + kick,
             -2.4,
             2.4,
           );
@@ -1974,8 +2026,10 @@ export class Race {
       car.lapStart = this.time;
       car.sectors = [null, null, null];
       car.lapTrace = [];
-      // progress is carried over untouched: the grid order is the standing
-      // order and the restart must not shuffle the classification
+      // Rebase progress onto the new grid slot: completed laps keep lapped
+      // cars a lap down, while the slot index restores the captured order.
+      // This matches trackCar's progress = completed laps + index / count.
+      car.progress = car.crossings - 1 + slot.index / this.path.count;
       car.history = [{ t: this.time, progress: car.progress }];
       car.pitService = 0;
       car.pitExit = false;
@@ -2059,6 +2113,13 @@ export class Race {
       this.control.finish();
       this.scActive = false;
       if (this.scVisual) this.scVisual.group.visible = false;
+      if (this.mode === 'qualifying') {
+        // A retired player ends the session: other cars cannot improve and
+        // the classification is ready without waiting for the clock.
+        this.qualifyingExpired = true;
+        this.qualifyingHardLeft = 0;
+        this.finishExpiredQualifyingCars(true);
+      }
     }
   }
 
@@ -2086,6 +2147,49 @@ export class Race {
     if (this.mode !== 'qualifying' || this.phase !== 'racing') return;
     this.qualifyingTimeLeft = Math.max(1, Math.min(60, seconds));
     this.qualifyingExpired = false;
+    this.qualifyingHardLeft = 0;
+  }
+
+  /** True when a car is on a timed flying lap (not stopped, in the pits or yet to start one). */
+  private qualifyingOnFlyingLap(car: Car): boolean {
+    if (car.phys.speed < 0.5) return false;
+    if (car.crossings < 1) return false;
+    if (this.carInPit(car)) return false;
+    return true;
+  }
+
+  /** True only on the pit concrete, not on the circuit inside the pit window. */
+  private carInPit(car: Car): boolean {
+    if (car.isPlayer && this.playerInPit) return true;
+    const pit = this.circuit.pitLane;
+    if (!inPitWindow(pit, car.index, this.path.count)) return false;
+    const laneInner = inPitWall(pit, car.index, this.path.count)
+      ? pit.inner
+      : this.path.halfWidth + 0.3;
+    const near = this.path.nearest(car.phys.pos, car.hint);
+    return near.lateral > laneInner;
+  }
+
+  private finishQualifyingAtFlag(car: Car): void {
+    if (car.finished || car.retired) return;
+    car.finished = true;
+    car.finishTime = this.time + car.penalty;
+    if (!car.isPlayer) return;
+    this.phase = 'finished';
+    this.finishTimer = 0;
+    car.visual.group.visible = true;
+    this.control.finish();
+    this.scActive = false;
+    if (this.scVisual) this.scVisual.group.visible = false;
+    this.message = 'CHEQUERED FLAG · SESSION COMPLETE';
+    this.messageTimer = 6;
+  }
+
+  private finishExpiredQualifyingCars(force: boolean): void {
+    for (const car of this.cars) {
+      if (car.finished || car.retired) continue;
+      if (force || !this.qualifyingOnFlyingLap(car)) this.finishQualifyingAtFlag(car);
+    }
   }
 
   getAutopilotTelemetry(): {
@@ -2157,6 +2261,7 @@ export class Race {
     car.sectors = [null, null, null];
     car.sectorBest = [null, null, null];
     car.sectorWorst = [null, null, null];
+    car.lapInvalid = false;
     this.updatePositions();
     this.refreshTiming();
     this.refreshCamPos();
@@ -2172,11 +2277,21 @@ export class Race {
       for (let j = i + 1; j < this.cars.length; j++) {
         const b = this.cars[j];
         if (b.finished) continue;
+        if (this.mode === 'qualifying') {
+          // Parked cars and cars in the pit lane are not physical obstacles
+          // in solo qualifying, so an idle player is never wrecked by AI traffic.
+          const aParked = a.phys.speed < 0.5 || this.carInPit(a);
+          const bParked = b.phys.speed < 0.5 || this.carInPit(b);
+          if (aParked || bParked) continue;
+        }
         const bInPit = inPitWindow(this.circuit.pitLane, b.index, this.path.count);
         if (aInPit || bInPit) {
           const apart = Math.abs(a.lateral - b.lateral) > 2.2;
           if (apart || a.pitService > 0 || b.pitService > 0) continue;
         }
+        // Cars on different bridge decks share the same X/Z footprint but
+        // are on separate roads: only collide when the road heights agree.
+        if (Math.abs(a.phys.pos.y - b.phys.pos.y) > 2) continue;
         const dx = b.phys.pos.x - a.phys.pos.x;
         const dz = b.phys.pos.z - a.phys.pos.z;
         if (dx * dx + dz * dz > 7.2 * 7.2) continue;
@@ -2216,17 +2331,24 @@ export class Race {
         car.crossings++;
         if (car.crossings > 1) {
           const lapTime = this.time - car.lapStart;
-          car.lastLap = lapTime;
-          car.lapTimes.push(lapTime);
-          if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
-          const s3 = car.sectors[1] != null ? Math.max(0, lapTime - car.sectors[1]) : lapTime;
-          this.recordSector(car, 2, s3);
-          if (car.isPlayer) this.onPlayerLap(lapTime, car);
+          if (!car.lapInvalid) {
+            car.lastLap = lapTime;
+            car.lapTimes.push(lapTime);
+            if (!car.bestLap || lapTime < car.bestLap) car.bestLap = lapTime;
+            const s3 = car.sectors[1] != null ? Math.max(0, lapTime - car.sectors[1]) : lapTime;
+            this.recordSector(car, 2, s3);
+            if (car.isPlayer) this.onPlayerLap(lapTime, car);
+          } else if (car.isPlayer) {
+            this.message = 'LAP INVALID';
+            this.messageTimer = 4;
+          }
         }
         car.lapStart = this.time;
         const raceDistanceComplete = this.mode !== 'qualifying' && isFinishComplete(car.crossings, this.totalLaps);
         const qualifyingLapComplete = this.mode === 'qualifying' && this.qualifyingExpired;
-        if (raceDistanceComplete || qualifyingLapComplete) {
+        if (qualifyingLapComplete) {
+          this.finishQualifyingAtFlag(car);
+        } else if (raceDistanceComplete) {
           car.finished = true;
           car.finishTime = this.time + car.penalty;
           if (car.isPlayer) {
@@ -2236,11 +2358,12 @@ export class Race {
             this.control.finish();
             this.scActive = false;
             if (this.scVisual) this.scVisual.group.visible = false;
-            this.message = this.mode === 'qualifying' ? 'CHEQUERED FLAG · SESSION COMPLETE' : 'CHEQUERED FLAG';
+            this.message = 'CHEQUERED FLAG';
             this.messageTimer = 6;
           }
         }
       }
+      car.lapInvalid = false;
       car.sectors = [null, null, null];
       car.lapTrace = [];
       car.traceClock = 0;
@@ -2273,10 +2396,12 @@ export class Race {
 
   private onPlayerLap(lapTime: number, car: Car): void {
     if (this.mode === 'time') {
-      const storedMs = this.ghostTimeMs;
+      // The generated reference ghost is a target, not a personal best.
+      const storedMs = this.referenceGhost ? null : this.ghostTimeMs;
       if (!storedMs || lapTime * 1000 < storedMs) {
         if (car.lapTrace.length > 8) {
-          saveGhost(this.trackId, car.lapTrace);
+          saveGhostForTrack(this.recordTrack, car.lapTrace);
+          saveBestForTrack(this.recordTrack, lapTime * 1000);
           this.ghostTimeMs = lapTime * 1000;
           this.storedGhostFrames = car.lapTrace;
           this.referenceGhost = false;
@@ -2364,8 +2489,20 @@ export class Race {
     });
   }
 
+  private invalidateSoloLap(car: Car): void {
+    if (car.lapInvalid) return;
+    car.lapInvalid = true;
+    if (car.isPlayer) {
+      this.message = 'LAP INVALID';
+      this.messageTimer = 4;
+    }
+  }
+
   private resetPlayer(): void {
     const car = this.player;
+    if ((this.mode === 'time' || this.mode === 'qualifying') && !this.carInPit(car) && !this.playerInPit) {
+      this.invalidateSoloLap(car);
+    }
     const near = this.path.nearest(car.phys.pos, car.hint);
     const s = this.path.sample(near.index);
     const lat = THREE.MathUtils.clamp(
@@ -2616,7 +2753,7 @@ export class Race {
       }
     }
     const p = this.player;
-    if (final && p.bestLap) saveBest(this.trackId, p.bestLap * 1000);
+    if (final && p.bestLap) saveBestForTrack(this.recordTrack, p.bestLap * 1000);
     return {
       trackId: this.trackId,
       trackName: this.trackName,

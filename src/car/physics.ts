@@ -51,6 +51,10 @@ export class CarPhysics {
   gear = 1;
   wheelDistance = 0;
   wallImpact = 0;
+  /** Player cars may reverse; AI cars never do. */
+  allowReverse = true;
+  /** Set when braking brought a forward car to rest; release brake to reverse. */
+  private reverseReady = true;
   boostActive = false;
   draft = 0;
   dirtyAir = 0;
@@ -89,6 +93,7 @@ export class CarPhysics {
     this.steerSmooth = 0;
     this.gear = 1;
     this.wallImpact = 0;
+    this.reverseReady = true;
     this.draft = 0;
     this.dirtyAir = 0;
     this.lateralLoad = 0;
@@ -173,7 +178,8 @@ export class CarPhysics {
     let driveForce = Math.min(rawDriveForce, tractionCap);
 
     let brakeForce = 0;
-    if (input.brake > 0) {
+    const braking = input.brake > 0;
+    if (braking) {
       const maxBrake = maxBrakingDeceleration(grip);
       const demand = input.brake * BRAKE_DECEL;
       this.locking =
@@ -184,11 +190,16 @@ export class CarPhysics {
     } else {
       this.locking = 0;
     }
-    // reverse
-    if (input.throttle < 0.05 && input.brake > 0.5 && speed < 2) {
-      driveForce = 0;
-      brakeForce = -input.brake * MASS * 6;
-    }
+    // Reverse is a separate, gentle gear (~6 m/s²) that only engages from
+    // standstill with a fresh brake press, or continues while already reversing.
+    const wantsReverse = input.throttle < 0.05 && input.brake > 0.5;
+    if (!braking || input.throttle >= 0.05) this.reverseReady = true;
+    else if (this.vLong > 0.05) this.reverseReady = false;
+    const reversing =
+      this.allowReverse &&
+      wantsReverse &&
+      (this.vLong < -0.05 || (Math.abs(this.vLong) <= 0.05 && this.reverseReady));
+    if (reversing) brakeForce = 0;
 
     const dir = Math.abs(this.vLong) < 0.15 ? 0 : Math.sign(this.vLong);
     const drag = 0.4 * this.vLong * Math.abs(this.vLong) + 2.0 * this.vLong;
@@ -196,14 +207,15 @@ export class CarPhysics {
     const surfaceDrag = offTrack ? dir * MASS * (surface.onGravel ? 1.6 : 1.0) : 0;
 
     const fx = driveForce - Math.sign(this.vLong || 1) * Math.abs(brakeForce) - drag - rolling - surfaceDrag;
-    // ensure brake opposes motion
+    // Ordinary braking opposes motion and stops at zero; it never flips into reverse.
     let ax = fx / MASS;
-    if (input.brake > 0 && speed > 0.5) {
-      ax = Math.min(ax, -maxBrakingDeceleration(grip) * input.brake);
+    if (input.brake > 0 && !reversing) {
+      const maxBrake = maxBrakingDeceleration(grip) * input.brake;
+      if (this.vLong > 0) ax = Math.min(ax, -maxBrake);
+      else if (this.vLong < 0) ax = Math.max(ax, maxBrake);
+      else ax = 0;
     }
-    if (input.brake > 0 && speed < 0.5 && input.throttle < 0.05) {
-      ax = brakeForce / MASS; // reverse
-    }
+    if (reversing) ax = -input.brake * 6;
 
     // handbrake
     if (input.handbrake && speed > 3) {
@@ -226,7 +238,12 @@ export class CarPhysics {
     this.yawRate = THREE.MathUtils.clamp(this.yawRate, -2.6, 2.6);
 
     // integrate longitudinal
+    const prevLong = this.vLong;
     this.vLong += ax * dt;
+    if (!reversing) {
+      if (prevLong > 0 && this.vLong < 0) this.vLong = 0;
+      else if (prevLong < 0 && this.vLong > 0) this.vLong = 0;
+    }
     this.vLong = THREE.MathUtils.clamp(this.vLong, -REVERSE_MAX, top);
     // damp side velocity
     this.vLat *= Math.max(0, 1 - 1.8 * dt);

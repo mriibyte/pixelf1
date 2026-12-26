@@ -19,13 +19,15 @@ import { DEFAULT_SETTINGS, DIFFICULTY_LABEL, THEME_LABEL } from './types';
 import { PixelRenderer } from './core/renderer';
 import { getAudio } from './core/audio';
 import { Input } from './core/input';
+import { isTestMode } from './core/testMode';
 import { UI } from './ui/ui';
 import { Hud } from './ui/hud';
 import { GarageScene } from './game/garage';
 import { Race, type RaceResult } from './game/race';
+import { restartOptions } from './game/restart';
 import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
-import { TrackEditor } from './editor/editor';
+import { TrackEditor, loadEditorDraft } from './editor/editor';
 import {
   blankDoc,
   docFromTrack,
@@ -34,15 +36,16 @@ import {
   type EditorDoc,
 } from './editor/document';
 import {
+  applyCustomSetup,
   effectiveSettings,
   savedToTrackDef,
 } from './track/custom';
 import {
   loadAudioSettings,
-  loadBest,
+  loadBestForTrack,
   loadControllerSettings,
   loadDifficulty,
-  loadGhost,
+  loadGhostForTrack,
   loadGraphics,
   loadKeybinds,
   loadLivery,
@@ -50,6 +53,7 @@ import {
   loadSavedTracks,
   loadSettings,
   migrateLegacyRecords,
+  migrateTrackRecordKeys,
   saveControllerSettings,
   saveDifficulty,
   saveGraphics,
@@ -69,6 +73,7 @@ import {
   loadChampionship,
   PLAYER_KEY,
   saveChampionship,
+  shouldScoreChampionship,
   sortedConstructors,
   sortedDrivers,
   syncPlayerIdentity,
@@ -151,6 +156,7 @@ class App {
     this.hud.setControls(this.keybinds);
     this.savedTracks = loadSavedTracks();
     migrateLegacyRecords(this.savedTracks);
+    migrateTrackRecordKeys([...PRESETS, ...this.customDefs()]);
     this.champ = loadChampionship();
     if (this.champ) {
       const synced = syncPlayerIdentity(this.champ, this.livery);
@@ -275,12 +281,19 @@ class App {
       (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
       (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
     if (!coarse) return;
+    document.documentElement.classList.add('touch-ui');
     const wrap = document.createElement('div');
     wrap.className = 'touch-controls';
     wrap.innerHTML = `
       <div class="touch-left">
         <button data-touch="left">◀</button>
         <button data-touch="right">▶</button>
+      </div>
+      <div class="touch-actions">
+        <button data-touch-act="pause" aria-label="Pause">II</button>
+        <button data-touch-act="camera" aria-label="Camera">CAM</button>
+        <button data-touch-act="reset" aria-label="Reset car">RST</button>
+        <button data-touch-act="tyre" aria-label="Next pit tyre">TYRE</button>
       </div>
       <div class="touch-right">
         <button data-touch="ers">ERS</button>
@@ -290,6 +303,17 @@ class App {
       </div>
     `;
     hudRoot.appendChild(wrap);
+    wrap.querySelectorAll<HTMLButtonElement>('[data-touch-act]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        btn.blur();
+        const act = btn.dataset.touchAct;
+        if (act === 'pause') this.togglePause();
+        else if (act === 'camera') this.race?.cycleCamera();
+        else if (act === 'reset') this.race?.resetPlayerCar();
+        else if (act === 'tyre') this.race?.cyclePitTyre();
+      });
+    });
     wrap.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
       const key = btn.dataset.touch as
         | 'left'
@@ -405,25 +429,23 @@ class App {
       settings: effectiveSettings(track, this.settings),
       difficulty: this.difficulty,
       livery: this.livery,
-      bestLap: loadBest(track.id),
+      bestLap: loadBestForTrack(track),
       onChange: (s, d) => {
         this.difficulty = d;
         if (track.builtin) {
           this.settings = { ...s };
         } else {
-          // custom track width and kerb belong to that circuit, not the global defaults
+          // custom track width, kerb, barrier and runoff belong to that
+          // circuit, not the global defaults for built-in circuits
           this.settings = {
             ...this.settings,
             grid: s.grid ?? 10,
             laps: s.laps,
             theme: s.theme,
             tyre: s.tyre,
+            weatherMode: s.weatherMode,
           };
-          track.width = s.width;
-          track.kerb = s.kerb;
-          this.savedTracks = this.savedTracks.map((t) =>
-            t.id === track.id ? { ...t, width: s.width, kerb: s.kerb, updated: Date.now() } : t,
-          );
+          this.savedTracks = applyCustomSetup(track, this.savedTracks, s);
           saveSavedTracks(this.savedTracks);
         }
         saveSettings(this.settings);
@@ -467,7 +489,7 @@ class App {
       mode === 'championship' && this.champ && opts?.scoring !== false ? this.champ.round : null;
     const raceSettings = effectiveSettings(track, this.settings);
 
-    const ghost = mode === 'time' ? loadGhost(track.id) : null;
+    const ghost = mode === 'time' ? loadGhostForTrack(track) : null;
     this.race = new Race({
       trackDef: track,
       settings: raceSettings,
@@ -475,7 +497,7 @@ class App {
       mode,
       difficulty: this.difficulty,
       ghostFrames: ghost,
-      ghostTimeMs: loadBest(track.id),
+      ghostTimeMs: loadBestForTrack(track),
       penalties: this.raceRules.penalties,
       collisions: this.raceRules.collisions,
       gridOrder,
@@ -597,18 +619,12 @@ class App {
     this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
-    // Championship points are only applied to an official (non-provisional)
-    // classification, and only once for the scheduled round (restarts do not
-    // score again). Eligible finishers only: DNF and DSQ score nothing.
+    // Championship points apply to every official classification, including
+    // projected early-finalize / field-timeout results, and only once for the
+    // scheduled round. Retired cars and DSQ score nothing.
     let saveFailed = false;
     let applied = false;
-    if (
-      result.mode === 'championship' &&
-      !result.provisional &&
-      this.raceChampRound !== null &&
-      this.champ &&
-      this.champ.round === this.raceChampRound
-    ) {
+    if (shouldScoreChampionship(result, this.raceChampRound, this.champ) && this.champ) {
       this.champ = syncPlayerIdentity(this.champ, this.livery);
       this.champ = applyRaceResult(
         this.champ,
@@ -706,7 +722,17 @@ class App {
       },
       onResume: () => this.togglePause(),
       onControls: () => this.showControls('pause'),
-      onRestart: () => this.startRace(this.setupTrack, this.setupMode),
+      onRestart: () =>
+        this.startRace(
+          this.setupTrack,
+          this.setupMode,
+          restartOptions({
+            mode: this.setupMode,
+            targetMode: this.qualiTargetMode,
+            gridOrder: this.lastGridOrder,
+            scoringRound: this.raceChampRound,
+          }),
+        ),
       onQuit: () => this.showHome(),
     });
   }
@@ -762,7 +788,13 @@ class App {
   private openEditor(saved: SavedTrack | null): void {
     this.disposeRace();
     this.ui.clear();
-    const initial: EditorDoc = saved ? docFromTrack(saved, this.settings.width) : blankDoc();
+    const draft = loadEditorDraft();
+    const restored = draft && (saved ? draft.id === saved.id : true) ? draft : null;
+    const initial: EditorDoc = restored
+      ? restored
+      : saved
+        ? docFromTrack(saved, this.settings.width)
+        : blankDoc();
     const previous = saved ?? null;
     this.editor = new TrackEditor({
       root: document.body,
@@ -782,22 +814,19 @@ class App {
         const ok = saveSavedTracks(this.savedTracks);
         if (!ok) {
           this.editor?.notify('SAVE FAILED · CIRCUIT NOT STORED');
-          return;
+          return false;
         }
         const def = savedToDef(savedTrack, this.settings.width);
         this.selectedTrack = def;
-        this.settings = {
-          ...this.settings,
-          width: Math.max(8, Math.min(40, savedTrack.width)),
-        };
-        saveSettings(this.settings);
         if (thenRace) {
           this.showSetup(def, 'quick');
         } else {
           this.editor?.notify(`Saved "${savedTrack.name}"`);
         }
+        return true;
       },
     });
+    if (restored) this.editor?.notify('Restored unsaved draft');
   }
 
   private exportTracks(): void {
@@ -903,4 +932,4 @@ class App {
 }
 
 const app = new App();
-(window as unknown as { __app?: unknown }).__app = app;
+if (isTestMode()) (window as unknown as { __app?: unknown }).__app = app;

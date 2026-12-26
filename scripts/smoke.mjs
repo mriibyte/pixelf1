@@ -668,9 +668,21 @@ async function main() {
     assert(champRow.includes('YOU'), `championship classification includes the player (got "${champRow}")`);
     assert(!/DNF|DSQ/i.test(champRow), `championship player was classified (got "${champRow}")`);
     assert(/\d+:\d+\.\d{3}/.test(champRow), `championship row has a total time (got "${champRow}")`);
-    const pointsMatch = champRow.match(/\+(\d+)/);
-    assert(pointsMatch && Number(pointsMatch[1]) > 0, `championship result awards points (got "${champRow}")`);
-    const awardedPoints = Number(pointsMatch[1]);
+    // Read the points cell directly: a +5S time penalty in the total cell
+    // must never be mistaken for championship points.
+    const pointsCell = (await text('.results-panel .standings tr.me td.pts')).trim();
+    assert(/^\+?\d+$/.test(pointsCell), `points cell holds only the awarded points (got "${pointsCell}")`);
+    const awardedPoints = Number(pointsCell.replace(/^\+/, ''));
+    assert(Number.isFinite(awardedPoints) && awardedPoints > 0, `championship result awards points (got "${champRow}")`);
+    const penaltyCell = await js(`
+      const row = document.querySelector('.results-panel .standings tr.me');
+      const pen = row?.querySelector('td.total .pen');
+      return pen ? pen.textContent.trim() : '';
+    `);
+    if (penaltyCell) {
+      assert(/^\+\d+S$/.test(penaltyCell), `time penalty is shown separately from points (got "${penaltyCell}")`);
+      assert(penaltyCell !== `+${awardedPoints}`, 'a time penalty never replaces the points value');
+    }
     await shot('18-championship-result');
     ok(`championship race finishes, classified with a time and awards +${awardedPoints} points`);
 
