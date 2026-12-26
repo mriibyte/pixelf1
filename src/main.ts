@@ -562,6 +562,10 @@ class App {
     const running = result.standings.filter((s) => !s.finished && !s.retired).length;
     this.finishOpen = true;
     this.liveClock = 0;
+    const leaveBeforeScore = () => {
+      if (this.raceChampRound !== null && !window.confirm('Leave this championship race before it is scored? This round will not count.')) return;
+      this.showHome();
+    };
     this.ui.finishChoice({
       position: player?.position ?? 1,
       total: result.standings.length,
@@ -582,11 +586,12 @@ class App {
           onNextDriver: () => this.race?.cycleSpectateDriver(1),
           onResults: () => this.endRace(false),
           onFinalizeEarly: () => this.endRace(true),
+          onMenu: leaveBeforeScore,
         });
       },
       onResults: () => this.endRace(false),
       onFinalizeEarly: () => this.endRace(true),
-      onMenu: () => this.showHome(),
+      onMenu: leaveBeforeScore,
     });
   }
 
