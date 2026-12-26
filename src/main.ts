@@ -282,9 +282,7 @@ class App {
 
   /** On-screen driving buttons for touch devices only; desktop is untouched. */
   private setupTouchControls(hudRoot: HTMLElement): void {
-    const coarse =
-      (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     if (!coarse) return;
     document.documentElement.classList.add('touch-ui');
     const wrap = document.createElement('div');

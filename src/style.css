@@ -3274,16 +3274,12 @@ input[type="range"].range::-moz-range-thumb {
 .garage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .touch-controls {
   position: absolute;
-  left: 0; right: 0; bottom: 0;
+  inset: 0;
   display: none;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 8px;
   pointer-events: none;
   z-index: 6;
 }
-.hud-root:not(.hidden) .touch-controls { display: flex; }
+.hud-root:not(.hidden) .touch-controls { display: block; }
 .touch-controls button {
   pointer-events: auto;
   touch-action: none;
@@ -3300,20 +3296,64 @@ input[type="range"].range::-moz-range-thumb {
   font-weight: bold;
 }
 .touch-controls button.active { background: rgba(53, 231, 255, 0.35); }
-.touch-left, .touch-actions, .touch-right {
+.touch-left, .touch-right {
+  position: absolute;
+  bottom: 5px;
   display: grid;
   grid-template-columns: repeat(2, 52px);
+  grid-template-rows: repeat(2, 52px);
   gap: 6px;
 }
-.touch-left, .touch-actions, .touch-right {
-  grid-template-rows: repeat(2, 52px);
-}
-.touch-left { grid-template-rows: 110px; }
+.touch-left { left: 8px; grid-template-rows: 110px; }
 .touch-left button { height: 110px; }
+.touch-right { right: 8px; }
+.touch-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  z-index: 7;
+}
+.touch-actions button {
+  width: 38px;
+  height: 30px;
+  border-radius: 7px;
+  font-size: 9px;
+}
 /* Touch devices: keep driving controls clear of the HUD at phone landscape sizes. */
-html.touch-ui .hud-weather,
-html.touch-ui .hud-air,
 html.touch-ui .hud-help { display: none; }
+html.touch-ui .hud-weather {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  width: 92px;
+  padding: 3px 6px;
+}
+html.touch-ui .hud-weather .lbl { display: none; }
+html.touch-ui .hud-weather .weather-state { font-size: 11px; line-height: 1.1; }
+html.touch-ui .hud-weather .sub {
+  max-width: 82px;
+  font-size: 6px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.touch-ui .hud-air {
+  display: block;
+  left: 50%;
+  bottom: 8px;
+  width: 150px;
+  padding: 3px 6px 4px;
+  border-width: 1px;
+  opacity: 0.78;
+}
+html.touch-ui .hud-air .air-lbl { margin-bottom: 2px; font-size: 6px; letter-spacing: 0.12em; }
+html.touch-ui .hud-air .airbar { height: 6px; border-width: 1px; }
+html.touch-ui .startlights { top: 82px; }
 html.touch-ui .hud-top {
   top: 4px; bottom: auto; left: 6px; right: 6px; gap: 4px;
   flex-wrap: nowrap;
