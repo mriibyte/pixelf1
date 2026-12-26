@@ -27,7 +27,12 @@ import { Race, type RaceResult } from './game/race';
 import { restartOptions } from './game/restart';
 import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
-import { TrackEditor, loadEditorDraft } from './editor/editor';
+import {
+  TrackEditor,
+  loadEditorDraft,
+  NEW_TRACK_DRAFT_KEY,
+  trackDraftKey,
+} from './editor/editor';
 import {
   blankDoc,
   docFromTrack,
@@ -277,9 +282,7 @@ class App {
 
   /** On-screen driving buttons for touch devices only; desktop is untouched. */
   private setupTouchControls(hudRoot: HTMLElement): void {
-    const coarse =
-      (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     if (!coarse) return;
     document.documentElement.classList.add('touch-ui');
     const wrap = document.createElement('div');
@@ -559,6 +562,10 @@ class App {
     const running = result.standings.filter((s) => !s.finished && !s.retired).length;
     this.finishOpen = true;
     this.liveClock = 0;
+    const leaveBeforeScore = () => {
+      if (this.raceChampRound !== null && !window.confirm('Leave this championship race before it is scored? This round will not count.')) return;
+      this.showHome();
+    };
     this.ui.finishChoice({
       position: player?.position ?? 1,
       total: result.standings.length,
@@ -579,11 +586,12 @@ class App {
           onNextDriver: () => this.race?.cycleSpectateDriver(1),
           onResults: () => this.endRace(false),
           onFinalizeEarly: () => this.endRace(true),
+          onMenu: leaveBeforeScore,
         });
       },
       onResults: () => this.endRace(false),
       onFinalizeEarly: () => this.endRace(true),
-      onMenu: () => this.showHome(),
+      onMenu: leaveBeforeScore,
     });
   }
 
@@ -788,17 +796,17 @@ class App {
   private openEditor(saved: SavedTrack | null): void {
     this.disposeRace();
     this.ui.clear();
-    const draft = loadEditorDraft();
-    const restored = draft && (saved ? draft.id === saved.id : true) ? draft : null;
-    const initial: EditorDoc = restored
-      ? restored
-      : saved
-        ? docFromTrack(saved, this.settings.width)
-        : blankDoc();
+    const draftKey = saved ? trackDraftKey(saved.id) : NEW_TRACK_DRAFT_KEY;
+    const draft = loadEditorDraft(draftKey, this.savedTracks.map((t) => t.id));
+    const initial: EditorDoc = saved
+      ? docFromTrack(saved, this.settings.width)
+      : blankDoc();
     const previous = saved ?? null;
     this.editor = new TrackEditor({
       root: document.body,
       initial,
+      draft,
+      draftKey,
       onBack: () => {
         this.disposeEditor();
         this.showTracks('quick');
@@ -826,7 +834,6 @@ class App {
         return true;
       },
     });
-    if (restored) this.editor?.notify('Restored unsaved draft');
   }
 
   private exportTracks(): void {

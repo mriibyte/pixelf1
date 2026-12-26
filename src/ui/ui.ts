@@ -931,6 +931,7 @@ export class UI {
     onNextDriver: () => void;
     onResults: () => void;
     onFinalizeEarly: () => void;
+    onMenu: () => void;
   }): void {
     this.finishRunning = o.running;
     this.mount(`
@@ -945,6 +946,7 @@ export class UI {
         </div>
         <span class="spectate-live" id="finish-live">${o.running} STILL RUNNING</span>
         <button class="btn small" data-act="results">RESULTS (ESC)</button>
+        <button class="btn small" data-act="menu">MENU</button>
         <span class="spectate-confirm hidden" id="spectate-confirm">
           <span>FINALIZE EARLY? RUNNING CARS GET PROJECTED TIMES · POINTS AWARDED</span>
           <button class="btn small" data-act="wait">WAIT</button>
@@ -974,6 +976,7 @@ export class UI {
       resultsBtn?.classList.remove('hidden');
     });
     this.root.querySelector<HTMLElement>('[data-act="confirm-early"]')?.addEventListener('click', o.onFinalizeEarly);
+    this.root.querySelector<HTMLElement>('[data-act="menu"]')?.addEventListener('click', o.onMenu);
   }
 
   setSpectateDrivers(
