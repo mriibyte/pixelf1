@@ -252,3 +252,48 @@ test('kerbs, start/finish, pit lane placement and validation', async ({ page }) 
   expect(saved[0].pit).toBeTruthy();
   expect(errors).toEqual([]);
 });
+
+test('draft offer is separate, restored drafts stay dirty, and undo clears the draft', async ({ page }) => {
+  await openEditor(page);
+  const name = page.locator('#ed-name');
+  await name.fill('DRAFT BAY');
+  await name.blur();
+  await page.waitForTimeout(350);
+
+  // Close the tab with unsaved changes, then open a NEW track.
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('[data-act="draw"]').click();
+  await page.locator('.editor-root').waitFor();
+
+  // The new track must start clean, with the old draft offered separately.
+  await expect(page.locator('#ed-draft')).toBeVisible();
+  let s = await state(page);
+  expect(s.doc.name).not.toBe('DRAFT BAY');
+
+  await page.locator('[data-action="restore-draft"]').click();
+  s = await state(page);
+  expect(s.doc.name).toBe('DRAFT BAY');
+  await expect(page.locator('#ed-draft')).toBeHidden();
+
+  // Back must warn because the restored draft differs from the clean new track.
+  let warning = '';
+  page.once('dialog', async (d) => {
+    warning = d.message();
+    await d.dismiss();
+  });
+  await page.locator('[data-action="back"]').click();
+  expect(warning).toMatch(/Discard unsaved changes/i);
+  await expect(page.locator('.editor-root')).toBeVisible();
+
+  // Undo returns to the saved base and removes the draft from storage.
+  await page.locator('[data-action="undo"]').click();
+  s = await state(page);
+  expect(s.doc.name).not.toBe('DRAFT BAY');
+  const drafts = await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2'));
+  expect(drafts ?? '').not.toContain('DRAFT BAY');
+
+  // Back no longer warns once the circuit is clean.
+  await page.locator('[data-action="back"]').click();
+  await expect(page.locator('.editor-root')).toHaveCount(0);
+});

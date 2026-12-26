@@ -27,7 +27,12 @@ import { Race, type RaceResult } from './game/race';
 import { restartOptions } from './game/restart';
 import { autopilotGuidance } from './game/autopilotGuidance';
 import { PRESETS } from './track/presets';
-import { TrackEditor, loadEditorDraft } from './editor/editor';
+import {
+  TrackEditor,
+  loadEditorDraft,
+  NEW_TRACK_DRAFT_KEY,
+  trackDraftKey,
+} from './editor/editor';
 import {
   blankDoc,
   docFromTrack,
@@ -788,17 +793,17 @@ class App {
   private openEditor(saved: SavedTrack | null): void {
     this.disposeRace();
     this.ui.clear();
-    const draft = loadEditorDraft();
-    const restored = draft && (saved ? draft.id === saved.id : true) ? draft : null;
-    const initial: EditorDoc = restored
-      ? restored
-      : saved
-        ? docFromTrack(saved, this.settings.width)
-        : blankDoc();
+    const draftKey = saved ? trackDraftKey(saved.id) : NEW_TRACK_DRAFT_KEY;
+    const draft = loadEditorDraft(draftKey, this.savedTracks.map((t) => t.id));
+    const initial: EditorDoc = saved
+      ? docFromTrack(saved, this.settings.width)
+      : blankDoc();
     const previous = saved ?? null;
     this.editor = new TrackEditor({
       root: document.body,
       initial,
+      draft,
+      draftKey,
       onBack: () => {
         this.disposeEditor();
         this.showTracks('quick');
@@ -826,7 +831,6 @@ class App {
         return true;
       },
     });
-    if (restored) this.editor?.notify('Restored unsaved draft');
   }
 
   private exportTracks(): void {
