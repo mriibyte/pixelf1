@@ -95,9 +95,11 @@ Count: 8 neutrals + 5 day + 5 sunset + 4 night + 4 wet + 6 earth = **32**.
   chequered = PAPER + CHARCOAL, safety car = LAMP_YELLOW.
 - UI uses one accent: KERB_YELLOW for primary selection/action, KERB_RED for alert/destructive,
   SKY_MID for info, GRASS_LIGHT for positive. No other accents.
-- Livery colours are user data. Saved hex values stay unchanged in storage. The Garage
-  offers swatches from the master palette; older or imported hex values snap to the nearest
-  palette colour when the livery texture and UI preview are built.
+- **Livery colours are not limited by the palette.** Players' chosen primary, secondary
+  and accent colours render exactly as saved in the car texture and the UI preview. The
+  32-colour lock applies to world art, effects and UI chrome only. Livery shading and
+  highlight bands are derived from the chosen colours, and numbers use PAPER or CHARCOAL
+  for contrast.
 - Transparency/alpha and flat shadows may use palette RGB values only. No `filter: blur`
   glows, no neon box-shadows, no CSS gradients.
 
@@ -135,16 +137,18 @@ All baked vertex shading, shadows and specular highlights use one direction per 
 `sunDir` points from the world to the sun and is unit length. Shadow direction on the
 ground is `-sunDir.xz`.
 
-| Theme | sunDir (x, y, z) | Elevation | Look | Car shadow offset at 1.2 m |
+| Theme | sunDir (x, y, z) | Elevation | Look | Car shadow |
 | --- | --- | --- | --- | --- |
-| Day | (0.52, 0.78, 0.34) | ~51 deg | warm key from front-right, crisp short shadows | ~0.8 m left-rear |
-| Sunset | (-0.90, 0.30, -0.32) | ~17 deg | low gold key from left-behind, long shadows | ~3.6 m right/forward |
-| Night | (-0.42, 0.85, 0.32) | ~58 deg | cool moon key, low intensity, lit pools from lamps | ~0.6 m right-rear |
-| Wet | (0.18, 0.94, 0.28) | ~70 deg | flat cool overcast key, soft short shadows | ~0.3 m left-rear |
+| Day | (0.52, 0.78, 0.34) | ~51 deg | warm key from front-right, crisp short shadows | under car, slight right-rear bias <= 0.3 m |
+| Sunset | (-0.90, 0.30, -0.32) | ~17 deg | low gold key from left-behind, long shadows | under car, stretched 1.25x toward the far side, <= 0.3 m centre offset |
+| Night | (-0.42, 0.85, 0.32) | ~58 deg | cool moon key, low intensity, lit pools from lamps | under car, slight right-rear bias <= 0.2 m |
+| Wet | (0.18, 0.94, 0.28) | ~70 deg | flat cool overcast key, soft short shadows | centred under car |
 
 Static props get a flat projected shadow shape (a plan silhouette, not a circle) offset
-along `-sunDir.xz`. Cars use the existing blob shadow plane, repositioned to face the
-sun offset. No real-time shadow maps in the base target.
+along `-sunDir.xz`. **Car shadow stays under the car** in every theme: a soft blob
+attached to the car footprint, never a detached blob metres away. Long sunset shadows
+are shown by stretching the blob toward the shadow side, not by moving it away.
+No real-time shadow maps in the base target.
 
 ## 3. Texel density and UV rules
 
@@ -240,18 +244,25 @@ the safety car and the garage; performance parts are not added or removed.
 ## 6. Road and runoff
 
 - **Asphalt:** TARMAC base with authored patches, tar seams and 3-5 value clusters on the
-  8 tx/m grid. No 1-px noise. A darker racing line (RUBBER/TARMAC dark band, 1.4-2.0 m wide)
-  follows the driven line through corners. Dark rubber streaks sit in braking zones.
+  8 tx/m grid. No 1-px noise. A darker racing line (CHARCOAL at 25-35% alpha over TARMAC,
+  1.4-2.0 m wide) follows the driven line through corners. Dark rubber streaks (CHARCOAL)
+  sit in braking zones.
 - **Edge lines:** crisp PAPER lines 0.15-0.25 m wide (1-2 texels). They break only at pit
   entry/exit and runoff openings.
 - **Kerbs:** raised 3D profile with a chamfered inner face, not a flat painted stripe.
   Alternating blocks (2 m each) with a 1-texel highlight and shadow. Use KERB_RED/PAPER,
   SKY_MID/PAPER or KERB_YELLOW/CHARCOAL per track. Glow at night only as a flat lift of the
   kerb colour, never as a halo.
-- **Runoff:** grass, gravel and asphalt each have their own authored tile and a clean
-  transition strip (a 1-2 m edge band, not a blend gradient). Gravel has a 1.5-2 m gravel
-  trap with tyre barriers at the end. Grass runoff follows terrain height; no floating
-  planes.
+- **Runoff matches physics.** `src/car/surface.ts` defines the only surface zones:
+  asphalt up to `hw`, kerb `hw..hw+1.7`, then off-track with `onGravel` true from
+  `hw+1.7..hw+7` and extra drag, then off-track to the barrier. Draw one continuous
+  gravel/sand runoff band in the `hw+1.7..hw+7` zone where that flag applies, and grass
+  or sand terrain on the rest (theme-dependent), with a clean 1-2 m edge strip instead of
+  a blend gradient. **Do not add gravel traps, raised kerb walls or tyre barriers that
+  physics does not have.** Tyre walls are only cosmetic barriers placed where the game
+  already places a barrier, never an extra obstacle at the end of a runoff. Runoff width
+  is the distance to the existing barrier, not a new trap. Grass/sand runoff follows
+  terrain height; no floating planes.
 - **Grid boxes:** PAPER outline with a BONE fill strip at 10-20% alpha; 2.5 m wide, 6 m long;
   small position number in the box if it stays readable at 640 x 360. No giant white slabs.
 - **Finish line:** 2 m checker squares in PAPER/CHARCOAL across the full track width, with
@@ -353,9 +364,9 @@ overexposed light sheet first).
 | Effect | Look | Trigger / note |
 | --- | --- | --- |
 | Tyre smoke | 6-10 flat puffs, FOG -> BONE -> PAPER ramp, 0.8-1.4 s | wheel slip / lock-up |
-| Skid marks | RUBBER/CHARCOAL ribbons, 0.22 m wide, fade 6-10 s, capped pool | locked wheels / slides |
-| Dust | SAND_HAZE/BONE puffs off paved surface | off-track on dry ground |
-| Gravel spray | small BONE/SAND_HAZE specks from rear wheels | off-track on gravel |
+| Skid marks | CHARCOAL/INK ribbons, 0.22 m wide, fade 6-10 s, capped pool | locked wheels / slides |
+| Dust | SAND_HAZE/BONE puffs off paved surface | off-track on dry ground, outside the onGravel band |
+| Gravel spray | small BONE/SAND_HAZE specks from rear wheels | off-track where physics sets `onGravel` |
 | Sparks | 3-6 SUNSET_GOLD/LAMP_YELLOW streaks | plank/floor contact or kerb strike |
 | Kerb feedback | short camera tick and/or wheel dust, no gameplay change | crossing a raised kerb |
 | Off-track feedback | dust/grass puffs, screen-edge vignette in INK at low alpha | four wheels off track |
