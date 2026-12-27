@@ -354,6 +354,14 @@
 
 .ed-draft.hidden { display: none; }
 
+/* While a draft offer is open, the workspace cannot change the document. */
+.editor-root.draft-pending #ed-2d-wrap,
+.editor-root.draft-pending #ed-3d-view,
+.editor-root.draft-pending .ed-left,
+.editor-root.draft-pending .ed-right {
+  pointer-events: none;
+}
+
 .ed-placement {
   position: absolute;
   left: 50%;

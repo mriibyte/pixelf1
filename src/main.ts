@@ -801,7 +801,7 @@ class App {
     const initial: EditorDoc = saved
       ? docFromTrack(saved, this.settings.width)
       : blankDoc();
-    const previous = saved ?? null;
+    let previous = saved ?? null;
     this.editor = new TrackEditor({
       root: document.body,
       initial,
@@ -824,6 +824,8 @@ class App {
           this.editor?.notify('SAVE FAILED · CIRCUIT NOT STORED');
           return false;
         }
+        // After the first save of a new track, later saves update that same track.
+        previous = savedTrack;
         const def = savedToDef(savedTrack, this.settings.width);
         this.selectedTrack = def;
         if (thenRace) {

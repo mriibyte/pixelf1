@@ -263,11 +263,12 @@ export class TrackEditor {
     this.beforeUnloadHandler = (e) => {
       if (!this.isDirty()) return;
       // Flush the draft, then let the browser ask before leaving the page.
+      // A pending draft offer must not be overwritten.
       if (this.draftTimer !== null) {
         window.clearTimeout(this.draftTimer);
         this.draftTimer = null;
       }
-      saveEditorDraft(this.doc, this.draftKey);
+      if (!this.pendingDraft) saveEditorDraft(this.doc, this.draftKey);
       e.preventDefault();
       e.returnValue = '';
     };
@@ -439,14 +440,23 @@ export class TrackEditor {
     });
     const nameInput = this.el.querySelector<HTMLInputElement>('#ed-name')!;
     nameInput.addEventListener('focus', () => {
+      if (this.blockDraftPending()) return;
       this.beginEdit();
       this.fieldEditOpen = true;
       this.fieldEditKey = 'name';
     });
     nameInput.addEventListener('input', () => {
+      if (this.blockDraftPending()) {
+        nameInput.value = this.doc.name;
+        return;
+      }
       this.doc.name = nameInput.value.slice(0, 28);
     });
     nameInput.addEventListener('change', () => {
+      if (this.blockDraftPending()) {
+        nameInput.value = this.doc.name;
+        return;
+      }
       this.doc.name = nameInput.value.trim().slice(0, 28) || 'MY CIRCUIT';
       nameInput.value = this.doc.name;
       this.commitEdit();
@@ -494,6 +504,7 @@ export class TrackEditor {
       return;
     }
     if (action === 'save' || action === 'save-race') {
+      if (this.blockDraftPending()) return;
       const check = validateDoc(this.doc, this.stats);
       if (!check.ok) {
         this.setStatus('Fix validation errors before saving.');
@@ -577,12 +588,27 @@ export class TrackEditor {
   }
 
   // --------------------------------------------------------------- editing
+  private blockDraftPending(): boolean {
+    if (!this.pendingDraft) return false;
+    this.setStatus('Restore or discard the unsaved draft first.');
+    return true;
+  }
+
   beginEdit(): void {
+    if (this.blockDraftPending()) return;
     if (this.fieldEditOpen) return;
     this.history.begin(this.doc, this.selected);
   }
 
   commitEdit(): void {
+    if (this.pendingDraft) {
+      if (this.fieldEditOpen) {
+        this.fieldEditOpen = false;
+        this.fieldEditKey = '';
+      }
+      this.refreshAll();
+      return;
+    }
     if (this.fieldEditOpen) {
       this.fieldEditOpen = false;
       this.fieldEditKey = '';
@@ -595,6 +621,7 @@ export class TrackEditor {
   }
 
   private applyDocChange(mutate: () => void, live3dRebuild = false): void {
+    if (this.blockDraftPending()) return;
     this.history.begin(this.doc, this.selected);
     mutate();
     this.stats = docStats(this.doc);
@@ -622,6 +649,7 @@ export class TrackEditor {
   }
 
   private queueDraft(): void {
+    if (this.pendingDraft) return;
     if (this.draftTimer !== null) window.clearTimeout(this.draftTimer);
     this.draftTimer = window.setTimeout(() => {
       this.draftTimer = null;
@@ -631,12 +659,17 @@ export class TrackEditor {
   }
 
   private syncDraft(): void {
+    if (this.pendingDraft) return;
     if (this.isDirty()) saveEditorDraft(this.doc, this.draftKey);
     else clearEditorDraft(this.draftKey);
   }
 
   private renderDraftBanner(): void {
     const banner = this.el.querySelector<HTMLElement>('#ed-draft');
+    const locked = !!this.pendingDraft;
+    this.el.classList.toggle('draft-pending', locked);
+    const nameInput = this.el.querySelector<HTMLInputElement>('#ed-name');
+    if (nameInput) nameInput.disabled = locked;
     if (!banner) return;
     banner.classList.toggle('hidden', !this.pendingDraft);
   }
@@ -665,10 +698,18 @@ export class TrackEditor {
   }
 
   private markSaved(): void {
+    const wasNewTrack = this.draftKey === NEW_TRACK_DRAFT_KEY;
     this.savedSnapshot = JSON.stringify(this.doc);
     if (this.draftTimer !== null) {
       window.clearTimeout(this.draftTimer);
       this.draftTimer = null;
+    }
+    // Never clear a pending draft offer on save.
+    if (this.pendingDraft) return;
+    if (wasNewTrack) {
+      // The track now has an id: move later drafts off the shared New Track slot.
+      clearEditorDraft(this.draftKey);
+      this.draftKey = trackDraftKey(this.doc.id);
     }
     clearEditorDraft(this.draftKey);
   }
@@ -702,6 +743,7 @@ export class TrackEditor {
   }
 
   private deleteSelected(): void {
+    if (this.blockDraftPending()) return;
     if (this.mode === '2d' && this.selected?.startsWith('node:')) {
       if (this.view2d.deleteSelected()) this.refreshAll();
       return;
@@ -736,6 +778,7 @@ export class TrackEditor {
   }
 
   undo(): void {
+    if (this.blockDraftPending()) return;
     const snap = this.history.undo(this.doc, this.selected);
     if (!snap) {
       this.setStatus('Nothing to undo.');
@@ -752,6 +795,7 @@ export class TrackEditor {
   }
 
   redo(): void {
+    if (this.blockDraftPending()) return;
     const snap = this.history.redo(this.doc, this.selected);
     if (!snap) {
       this.setStatus('Nothing to redo.');
@@ -768,6 +812,7 @@ export class TrackEditor {
   }
 
   private placeObjectAt(type: ObjectType, x: number, z: number): void {
+    if (this.blockDraftPending()) return;
     const spec = librarySpec(type);
     const hit = nearestOnSamples(this.stats.samples, x, z);
     const hw = this.doc.width / 2;
@@ -1089,6 +1134,11 @@ export class TrackEditor {
       const input = ev.target as HTMLInputElement | HTMLSelectElement;
       const prop = input.dataset.prop;
       if (!prop || prop.startsWith('readonly')) return;
+      if (this.pendingDraft) {
+        this.blockDraftPending();
+        this.refreshAll();
+        return;
+      }
       begin(prop);
       const needs3d = this.applyProp(prop, input.value);
       this.stats = docStats(this.doc);
@@ -1118,6 +1168,12 @@ export class TrackEditor {
 
   private commitFieldEdit(): void {
     if (!this.fieldEditOpen) return;
+    if (this.pendingDraft) {
+      this.fieldEditOpen = false;
+      this.fieldEditKey = '';
+      this.refreshAll();
+      return;
+    }
     this.fieldEditOpen = false;
     this.fieldEditKey = '';
     if (this.history.commit(this.doc, this.selected)) this.setStatus('Edited.');
