@@ -186,10 +186,10 @@ async function readRenderMetrics(page) {
 }
 
 async function record(page, name, shot) {
-  await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+  await page.screenshot({ path: path.join(OUT, `${name}.jpg`), type: 'jpeg', quality: 84 });
   const render = await readRenderMetrics(page);
   metrics.push({ name, ...render });
-  console.log(`  shot ${name}.png  fps=${render.fps.toFixed(1)} calls=${render.scene?.drawCalls ?? '?'} tris=${render.scene?.triangles ?? '?'}`);
+  console.log(`  shot ${name}.jpg  fps=${render.fps.toFixed(1)} calls=${render.scene?.drawCalls ?? '?'} tris=${render.scene?.triangles ?? '?'}`);
 }
 
 async function waitHud(page) {

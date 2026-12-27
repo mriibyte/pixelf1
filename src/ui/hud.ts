@@ -329,8 +329,7 @@ export class Hud {
       const percent = Math.round(charge * 100);
       const bar = ers.parentElement;
       bar?.setAttribute('aria-valuenow', String(percent));
-      if (bar) bar.style.background = `linear-gradient(90deg, var(--lime) 0%, var(--lime) ${percent}%, #28332d ${percent}%, #28332d 100%)`;
-      ers.style.width = '0%';
+      ers.style.width = `${percent}%`;
       set('h-boost', `${s.boostActive ? 'DEPLOY' : 'CHARGE'} · ${percent}%`);
       ers.classList.toggle('active', s.boostActive);
       ers.classList.toggle('low', s.ers < 0.2);
@@ -346,8 +345,8 @@ export class Hud {
       const percent = Math.round(tyreLife * 100);
       const bar = wearEl.parentElement;
       bar?.setAttribute('aria-valuenow', String(percent));
-      if (bar) bar.style.background = `linear-gradient(90deg, ${s.tyre.color} 0%, ${s.tyre.color} ${percent}%, #28332d ${percent}%, #28332d 100%)`;
-      wearEl.style.width = '0%';
+      if (bar) bar.style.setProperty('--tyre-fill', s.tyre.color);
+      wearEl.style.width = `${percent}%`;
       wearEl.classList.toggle('worn', s.tyreWear > 0.72);
     }
     set(

@@ -49,6 +49,8 @@ for (const [width, height] of [[844, 390], [667, 375]]) {
           tyre: read('.hud-tyre'),
           lights: read('#h-lights'),
           times: read('.hud-times'),
+          tower: read('.tower'),
+          lap: read('.hud-lap'),
           buttons,
         };
       });
@@ -72,6 +74,21 @@ for (const [width, height] of [[844, 390], [667, 375]]) {
       expect(overlaps(boxes.actions!, boxes.weather!)).toBe(false);
       expect(boxes.lights).not.toBeNull();
       expect(overlaps(boxes.lights!, boxes.times!)).toBe(false);
+
+      // The timing tower must sit below the top strip: it must not cover the
+      // lap/sector times, position, track, weather or touch action row.
+      expect(boxes.tower).not.toBeNull();
+      for (const panel of boxes.topPanels) {
+        expect(overlaps(boxes.tower!, panel)).toBe(false);
+      }
+      expect(overlaps(boxes.tower!, boxes.times!)).toBe(false);
+      expect(overlaps(boxes.tower!, boxes.lap!)).toBe(false);
+      expect(overlaps(boxes.tower!, boxes.weather!)).toBe(false);
+      expect(overlaps(boxes.tower!, boxes.actions!)).toBe(false);
+      expect(boxes.tower!.x).toBeGreaterThanOrEqual(0);
+      expect(boxes.tower!.y).toBeGreaterThanOrEqual(0);
+      expect(boxes.tower!.x + boxes.tower!.width).toBeLessThanOrEqual(width);
+      expect(boxes.tower!.y + boxes.tower!.height).toBeLessThanOrEqual(height);
 
       // The bottom HUD, tyre panel and driving controls stay apart.
       expect(boxes.bottom).not.toBeNull();

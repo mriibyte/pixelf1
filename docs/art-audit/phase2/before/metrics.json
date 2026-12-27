@@ -1,0 +1,178 @@
+{
+  "generatedAt": "2026-12-27T16:52:48.239Z",
+  "browser": "firefox headless (Playwright)",
+  "note": "Headless Firefox software WebGL. Draw calls and triangles count the 3D scene pass only; the final full-screen blit is subtracted.",
+  "shots": [
+    {
+      "name": "harbor-day-chase",
+      "scene": {
+        "drawCalls": 305,
+        "triangles": 106330,
+        "points": 0,
+        "geometries": 637,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "harbor-day-corner",
+      "scene": {
+        "drawCalls": 447,
+        "triangles": 103426,
+        "points": 0,
+        "geometries": 730,
+        "textures": 54
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "harbor-day-landscape",
+      "scene": {
+        "drawCalls": 389,
+        "triangles": 103186,
+        "points": 0,
+        "geometries": 850,
+        "textures": 55
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "harbor-wet",
+      "scene": {
+        "drawCalls": 307,
+        "triangles": 106330,
+        "points": 2800,
+        "geometries": 638,
+        "textures": 53
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "car-front",
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "car-side",
+      "scene": {
+        "drawCalls": 99,
+        "triangles": 2286,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "car-rear",
+      "scene": {
+        "drawCalls": 99,
+        "triangles": 2286,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "car-garage",
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "phone-race",
+      "scene": {
+        "drawCalls": 331,
+        "triangles": 106622,
+        "points": 0,
+        "geometries": 640,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 844,
+        "height": 390
+      }
+    }
+  ]
+}

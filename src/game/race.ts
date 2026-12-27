@@ -689,6 +689,7 @@ export class Race {
     personality?: DriverPersonality;
   }): Car {
     const visual = createCarVisual(o.livery);
+    visual.setTyre(o.tyre);
     visual.group.position.set(o.slot.pos.x, o.slot.pos.y, o.slot.pos.z);
     visual.group.rotation.order = 'YXZ';
     visual.group.rotation.set(-this.roadPitch(o.slot.index, o.slot.yaw), o.slot.yaw, 0);
@@ -1286,6 +1287,8 @@ export class Race {
       const spin = car.phys.wheelDistance / 0.37;
       for (const w of car.visual.wheelSpins) w.rotation.x = spin;
       for (const f of car.visual.frontSteer) f.rotation.y = car.phys.steerSmooth * 0.42;
+      car.visual.setTyre(car.tyre);
+      car.visual.setBrake(car.lastBrake > 0.05 && !car.finished && car.phys.speed > 0.5);
     }
     this.timingClock += dt;
     if (this.timingClock >= (this.mode === 'qualifying' ? 0.5 : 2)) {
@@ -1485,6 +1488,7 @@ export class Race {
     const to = car.nextTyre;
     const lap = Math.min(this.totalLaps, Math.max(1, car.crossings));
     car.tyre = to;
+    car.visual.setTyre(to);
     car.tyreWear = 0;
     car.tyreTemp = 0.64;
     car.stops++;
@@ -2050,6 +2054,7 @@ export class Race {
       // free tyre change under the red flag: the player's pick, the team's
       // call for everyone else; a fresh set also cancels any planned stop
       car.tyre = car.isPlayer ? car.nextTyre : this.aiNextTyre(car);
+      car.visual.setTyre(car.tyre);
       car.tyreWear = 0;
       car.tyreTemp = 0.64;
       if (!car.isPlayer) {
@@ -2789,6 +2794,7 @@ export class Race {
   setStartTyre(compound: TyreCompound): void {
     if (this.phase !== 'countdown') return;
     this.player.tyre = compound;
+    this.player.visual.setTyre(compound);
     this.player.tyreWear = 0;
     this.player.tyreTemp = 0.64;
     if (this.player.stints.length) this.player.stints[0].tyre = compound;

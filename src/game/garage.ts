@@ -1,123 +1,141 @@
 import * as THREE from 'three';
 import type { LiveryConfig } from '../types';
 import { createCarVisual, type CarVisual } from '../car/model';
-import { makeCanvas, toTexture } from '../core/textures';
+import { concreteTexture, makeCanvas, toTexture, drawPixelText } from '../core/textures';
+import { PAL } from '../art/palette';
+
+const hex = (s: string): number => parseInt(s.slice(1), 16);
 
 export class GarageScene {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
+  readonly turntable = new THREE.Group();
   private car: CarVisual;
-  private turntable = new THREE.Group();
   private time = 0;
   private autoRotate = true;
   private zoom = 1;
   private dragging = false;
   private lastPointerX = 0;
   private readonly basePos = new THREE.Vector3(4.6, 2.9, 7.6);
-  private readonly lookTarget = new THREE.Vector3(0, 0.85, 0);
+  private readonly lookTarget = new THREE.Vector3(0, 0.95, 0);
 
   constructor(livery: LiveryConfig) {
-    this.scene.background = new THREE.Color(0x070b14);
-    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 120);
+    // Bright daylight showroom: the car must read in good light for close-ups.
+    this.scene.background = new THREE.Color(hex(PAL.SKY_LOW));
+    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 140);
     this.camera.position.copy(this.basePos);
     this.camera.lookAt(this.lookTarget);
 
-    const hemi = new THREE.HemisphereLight(0x7ea8ff, 0x0a0e18, 1.1);
-    this.scene.add(hemi);
-    this.scene.add(new THREE.AmbientLight(0x334466, 0.9));
-    const key = new THREE.DirectionalLight(0xffe6c8, 2.2);
-    key.position.set(6, 9, 5);
+    this.scene.add(new THREE.HemisphereLight(hex(PAL.SKY_LOW), hex(PAL.SAND_HAZE), 1.15));
+    this.scene.add(new THREE.AmbientLight(hex(PAL.FOG), 0.45));
+    const key = new THREE.DirectionalLight(hex(PAL.SUN_CREAM), 2.5);
+    key.position.set(7, 11, 7);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x35e7ff, 1.6);
-    rim.position.set(-7, 4, -6);
+    const fill = new THREE.DirectionalLight(hex(PAL.SKY_LOW), 1.0);
+    fill.position.set(-8, 5, 4);
+    this.scene.add(fill);
+    const rim = new THREE.DirectionalLight(hex(PAL.PAPER), 0.9);
+    rim.position.set(-3, 5, -9);
     this.scene.add(rim);
-    const rim2 = new THREE.DirectionalLight(0xff3d81, 1.2);
-    rim2.position.set(3, 2, -8);
-    this.scene.add(rim2);
 
-    // floor grid texture
-    const canvas = makeCanvas(64);
-    const g = canvas.getContext('2d')!;
-    g.fillStyle = '#0b1220';
-    g.fillRect(0, 0, 64, 64);
-    g.strokeStyle = 'rgba(53,231,255,0.35)';
-    g.lineWidth = 1;
-    g.strokeRect(0.5, 0.5, 63, 63);
-    g.strokeStyle = 'rgba(53,231,255,0.1)';
-    for (let i = 16; i < 64; i += 16) {
-      g.beginPath();
-      g.moveTo(i, 0);
-      g.lineTo(i, 64);
-      g.stroke();
-      g.beginPath();
-      g.moveTo(0, i);
-      g.lineTo(64, i);
-      g.stroke();
-    }
-    const gridTex = toTexture(canvas);
-    gridTex.repeat.set(24, 24);
+    // Concrete showroom floor with 8 m panel joints on a 16 m tile.
+    const floorTex = concreteTexture();
+    floorTex.repeat.set(6, 6);
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 60),
-      new THREE.MeshPhongMaterial({ map: gridTex, color: 0x7fa8c8 }),
+      new THREE.PlaneGeometry(90, 90),
+      new THREE.MeshPhongMaterial({
+        map: floorTex,
+        color: 0xffffff,
+        shininess: 8,
+        specular: new THREE.Color(hex(PAL.SLATE)),
+      }),
     );
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.02;
+    floor.position.y = 0;
     this.scene.add(floor);
 
+    // Low octagonal turntable with a yellow ring and a paper inner line.
     const platform = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.6, 5.0, 0.36, 24),
-      new THREE.MeshPhongMaterial({ color: 0x131c2c, flatShading: true, shininess: 60 }),
+      new THREE.CylinderGeometry(4.9, 5.15, 0.38, 16),
+      new THREE.MeshPhongMaterial({ color: hex(PAL.CHARCOAL), flatShading: true, shininess: 12 }),
     );
-    platform.position.y = 0.05;
+    platform.position.y = 0.02;
     this.scene.add(platform);
     const rimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(4.7, 0.07, 4, 28),
-      new THREE.MeshBasicMaterial({ color: 0x35e7ff }),
+      new THREE.RingGeometry(4.45, 4.75, 16),
+      new THREE.MeshBasicMaterial({ color: hex(PAL.KERB_YELLOW), side: THREE.DoubleSide }),
     );
     rimRing.rotation.x = -Math.PI / 2;
-    rimRing.position.y = 0.25;
+    rimRing.position.y = 0.225;
     this.scene.add(rimRing);
+    const innerLine = new THREE.Mesh(
+      new THREE.RingGeometry(2.15, 2.25, 24),
+      new THREE.MeshBasicMaterial({ color: hex(PAL.BONE), side: THREE.DoubleSide }),
+    );
+    innerLine.rotation.x = -Math.PI / 2;
+    innerLine.position.y = 0.225;
+    this.scene.add(innerLine);
 
-    // neon pylons in the background
-    const colors = [0x35e7ff, 0xff3d81, 0x9dff5c];
-    colors.forEach((c, i) => {
-      const pylon = new THREE.Mesh(
-        new THREE.BoxGeometry(0.16, 9, 0.16),
-        new THREE.MeshBasicMaterial({ color: c }),
+    // Back wall: neutral panels with a red ribbon and dark floor band.
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(46, 13, 0.6),
+      new THREE.MeshPhongMaterial({ color: hex(PAL.BONE), flatShading: true }),
+    );
+    wall.position.set(0, 6.4, -13);
+    this.scene.add(wall);
+    const ribbon = new THREE.Mesh(
+      new THREE.BoxGeometry(46, 0.8, 0.66),
+      new THREE.MeshPhongMaterial({ color: hex(PAL.KERB_RED), flatShading: true }),
+    );
+    ribbon.position.set(0, 7.4, -12.7);
+    this.scene.add(ribbon);
+    const band = new THREE.Mesh(
+      new THREE.BoxGeometry(46, 1.4, 0.66),
+      new THREE.MeshPhongMaterial({ color: hex(PAL.CHARCOAL), flatShading: true }),
+    );
+    band.position.set(0, 0.7, -12.7);
+    this.scene.add(band);
+    for (const x of [-15, 15]) {
+      const pillar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 13, 1.2),
+        new THREE.MeshPhongMaterial({ color: hex(PAL.SLATE), flatShading: true }),
       );
-      pylon.position.set(-9 + i * 9, 4.2, -10);
-      this.scene.add(pylon);
-    });
+      pillar.position.set(x, 6.4, -12.5);
+      this.scene.add(pillar);
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(1.18, 1.0, 1.26),
+        new THREE.MeshPhongMaterial({ color: hex(PAL.KERB_YELLOW), flatShading: true }),
+      );
+      stripe.position.set(x, 4.2, -12.5);
+      this.scene.add(stripe);
+    }
+
+    // Pixel wordmark on the back wall.
+    const titleCanvas = makeCanvas(384, 96);
+    const tg = titleCanvas.getContext('2d')!;
+    tg.imageSmoothingEnabled = false;
+    tg.fillStyle = PAL.CHARCOAL;
+    tg.fillRect(0, 0, 384, 96);
+    tg.fillStyle = PAL.KERB_RED;
+    tg.fillRect(0, 0, 384, 6);
+    tg.fillRect(0, 90, 384, 6);
+    drawPixelText(tg, 'APEX', 22, 20, 8, PAL.PAPER, 'left', 1);
+    drawPixelText(tg, 'PIXELS', 232, 20, 5, PAL.KERB_YELLOW, 'left', 1);
+    drawPixelText(tg, 'FORMULA 1', 232, 62, 3, PAL.SKY_LOW, 'left', 1);
+    const titleTex = toTexture(titleCanvas, false, false);
+    const title = new THREE.Mesh(
+      new THREE.PlaneGeometry(15, 3.75),
+      new THREE.MeshBasicMaterial({ map: titleTex, transparent: false }),
+    );
+    title.position.set(0, 5.2, -12.62);
+    this.scene.add(title);
 
     this.car = createCarVisual(livery);
-    this.car.group.scale.setScalar(1.75);
-    this.car.group.position.y = 0.15;
+    this.car.group.scale.setScalar(1.45);
+    this.car.group.position.y = 0.21;
     this.turntable.add(this.car.group);
     this.scene.add(this.turntable);
     this.turntable.rotation.y = -0.6;
-
-    // title plinth
-    const label = document.createElement('canvas');
-    label.width = 256;
-    label.height = 64;
-    const lg = label.getContext('2d')!;
-    lg.fillStyle = '#070b14';
-    lg.fillRect(0, 0, 256, 64);
-    lg.fillStyle = '#35e7ff';
-    lg.font = 'bold 30px monospace';
-    lg.textAlign = 'center';
-    lg.textBaseline = 'middle';
-    lg.fillText('APEX PIXELS F1', 128, 34);
-    const labTex = new THREE.CanvasTexture(label);
-    labTex.magFilter = THREE.NearestFilter;
-    labTex.minFilter = THREE.NearestFilter;
-    labTex.generateMipmaps = false;
-    const plinth = new THREE.Mesh(
-      new THREE.PlaneGeometry(11, 2.75),
-      new THREE.MeshBasicMaterial({ map: labTex }),
-    );
-    plinth.position.set(0, 3.3, -11);
-    this.scene.add(plinth);
   }
 
   setLivery(l: LiveryConfig): void {

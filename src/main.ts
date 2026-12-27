@@ -2,6 +2,7 @@ import './style.css';
 // Load APEX visual overrides after the base stylesheet so they control the layout.
 import './ui/apex-overhaul';
 import './editor/editor.css';
+import './ui/hud-apex.css';
 import type {
   AudioSettings,
   ControllerSettings,
