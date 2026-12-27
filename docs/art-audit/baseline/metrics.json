@@ -1,0 +1,672 @@
+{
+  "generatedAt": "2026-12-27T15:10:06.296Z",
+  "browser": "firefox headless (Playwright)",
+  "note": "FPS and GPU counters are from headless Firefox on this machine; software WebGL may be slower than a real browser or phone.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "bundle": {
+    "files": [
+      {
+        "file": "dist/assets/index-Cqluul4D.js",
+        "bytes": 930738,
+        "gzipBytes": 261251
+      },
+      {
+        "file": "dist/assets/index-B878Ic28.css",
+        "bytes": 92957,
+        "gzipBytes": 19418
+      },
+      {
+        "file": "dist/index.html",
+        "bytes": 588,
+        "gzipBytes": 352
+      }
+    ],
+    "totalBytes": 1024283,
+    "gzipBytes": 281021
+  },
+  "shots": [
+    {
+      "name": "01-menu",
+      "fps": 6.477019534690916,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "02-circuits",
+      "fps": 5.884198964380981,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "03-season-builder",
+      "fps": 6.65734638173224,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "04-garage",
+      "fps": 7.252300957303726,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "05-settings",
+      "fps": 6.524434005350037,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "06-track-studio",
+      "fps": 19.865173147412396,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "07-setup",
+      "fps": 6.3609994402320496,
+      "scene": {
+        "drawCalls": 1269,
+        "triangles": 125130,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "08-briefing",
+      "fps": 6.165760299902579,
+      "scene": {
+        "drawCalls": 1265,
+        "triangles": 125102,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "race-theme-daylight",
+      "fps": 10.54032332441798,
+      "scene": {
+        "drawCalls": 1241,
+        "triangles": 124722,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "09-hud-race",
+      "fps": 11.765782489901031,
+      "scene": {
+        "drawCalls": 1218,
+        "triangles": 124534,
+        "points": 0,
+        "geometries": 622,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "10-pause",
+      "fps": 6.154603643525359,
+      "scene": {
+        "drawCalls": 1177,
+        "triangles": 124110,
+        "points": 0,
+        "geometries": 623,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "race-theme-sunset",
+      "fps": 11.866149829918532,
+      "scene": {
+        "drawCalls": 1255,
+        "triangles": 124898,
+        "points": 0,
+        "geometries": 622,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "race-theme-night",
+      "fps": 11.6250532814942,
+      "scene": {
+        "drawCalls": 1229,
+        "triangles": 124602,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "race-theme-wet",
+      "fps": 12.383013112959144,
+      "scene": {
+        "drawCalls": 1227,
+        "triangles": 124578,
+        "points": 2800,
+        "geometries": 621,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "race-theme-night-wet",
+      "fps": 10.858040698491372,
+      "scene": {
+        "drawCalls": 1232,
+        "triangles": 124598,
+        "points": 2800,
+        "geometries": 621,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-harbor-point",
+      "fps": 12.25759002877307,
+      "scene": {
+        "drawCalls": 1237,
+        "triangles": 124714,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-dune-ridge",
+      "fps": 12.364478804680282,
+      "scene": {
+        "drawCalls": 1225,
+        "triangles": 134734,
+        "points": 0,
+        "geometries": 609,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-neon-street",
+      "fps": 11.984021304926765,
+      "scene": {
+        "drawCalls": 1236,
+        "triangles": 125380,
+        "points": 0,
+        "geometries": 620,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-monza",
+      "fps": 11.724093011137894,
+      "scene": {
+        "drawCalls": 1245,
+        "triangles": 261310,
+        "points": 0,
+        "geometries": 632,
+        "textures": 55
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-silverstone",
+      "fps": 12.527362396814091,
+      "scene": {
+        "drawCalls": 1107,
+        "triangles": 255178,
+        "points": 0,
+        "geometries": 572,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-spa",
+      "fps": 11.943826299048276,
+      "scene": {
+        "drawCalls": 1167,
+        "triangles": 346926,
+        "points": 0,
+        "geometries": 612,
+        "textures": 53
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-suzuka",
+      "fps": 11.639185257032008,
+      "scene": {
+        "drawCalls": 1962,
+        "triangles": 279310,
+        "points": 0,
+        "geometries": 873,
+        "textures": 68
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-monaco",
+      "fps": 11.390386513782376,
+      "scene": {
+        "drawCalls": 1258,
+        "triangles": 205870,
+        "points": 0,
+        "geometries": 715,
+        "textures": 53
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-bahrain",
+      "fps": 12.56098689690736,
+      "scene": {
+        "drawCalls": 1126,
+        "triangles": 229442,
+        "points": 0,
+        "geometries": 621,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-interlagos",
+      "fps": 11.83867827734078,
+      "scene": {
+        "drawCalls": 1426,
+        "triangles": 216416,
+        "points": 0,
+        "geometries": 693,
+        "textures": 53
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "env-singapore",
+      "fps": 12.311759674451142,
+      "scene": {
+        "drawCalls": 1123,
+        "triangles": 246824,
+        "points": 0,
+        "geometries": 572,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "11-pit-lane",
+      "fps": 9.852346172035103,
+      "scene": {
+        "drawCalls": 325,
+        "triangles": 105270,
+        "points": 0,
+        "geometries": 649,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "11b-pit-lane-out",
+      "fps": 10.323912762937159,
+      "scene": {
+        "drawCalls": 323,
+        "triangles": 103974,
+        "points": 0,
+        "geometries": 649,
+        "textures": 52
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "12-results",
+      "fps": 5.363911602736789,
+      "scene": {
+        "drawCalls": 1275,
+        "triangles": 125218,
+        "points": 0,
+        "geometries": 620,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "13-phone-menu",
+      "fps": 19.282684149633628,
+      "scene": {
+        "drawCalls": 101,
+        "triangles": 2310,
+        "points": 0,
+        "geometries": 50,
+        "textures": 6
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 844,
+        "height": 390
+      }
+    },
+    {
+      "name": "14-phone-briefing",
+      "fps": 17.424525988357836,
+      "scene": {
+        "drawCalls": 1264,
+        "triangles": 125084,
+        "points": 0,
+        "geometries": 619,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 844,
+        "height": 390
+      }
+    },
+    {
+      "name": "15-phone-race",
+      "fps": 22.96497513221265,
+      "scene": {
+        "drawCalls": 1222,
+        "triangles": 124566,
+        "points": 0,
+        "geometries": 620,
+        "textures": 51
+      },
+      "resolution": "640x360",
+      "canvas": {
+        "width": 640,
+        "height": 360
+      },
+      "viewport": {
+        "width": 844,
+        "height": 390
+      }
+    }
+  ]
+}
