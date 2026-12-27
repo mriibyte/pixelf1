@@ -88,4 +88,65 @@ describe('red-flag grid restart progress', () => {
       race.dispose();
     }
   });
+
+  it('rebases progress for the skipped restart crossing and projects remaining laps', () => {
+    const race = new Race({
+      trackDef: PRESETS[0],
+      settings: { ...DEFAULT_SETTINGS, laps: 3 },
+      livery: DEFAULT_LIVERY,
+      mode: 'quick',
+      difficulty: 'pro',
+      ghostFrames: null,
+      ghostTimeMs: null,
+      onPlayerFinished: () => {},
+    });
+    try {
+      const cars = race.cars;
+      const N = race.path.count;
+      cars[0].crossings = 3;
+      cars[0].progress = 2.4;
+      cars[0].lastLap = 60;
+      cars[1].crossings = 2;
+      cars[1].progress = 1.2;
+      cars[1].lastLap = 60;
+      cars[2].crossings = 0;
+      cars[2].progress = -0.4;
+      cars[2].lastLap = 60;
+      for (let i = 3; i < cars.length; i++) {
+        cars[i].crossings = 0;
+        cars[i].progress = -0.6 - i * 0.01;
+      }
+      const internal = race as unknown as {
+        gridRestart: () => void;
+        trackCar: (car: (typeof cars)[number], index: number, ev: unknown) => void;
+        projectFinish: (car: (typeof cars)[number]) => number;
+      };
+      const ev = { wall: false, kerb: false, offTrack: false, boostActive: false, slide: 0 };
+      internal.gridRestart();
+
+      // After the re-grid the first crossing skips crossings++, so the base
+      // must be crossings - 2, including for a car with 0 crossings.
+      for (const car of cars.slice(0, 3)) {
+        expect(car.progress).toBeCloseTo(car.crossings - 2 + car.index / N, 8);
+      }
+
+      for (const car of cars.slice(0, 2)) {
+        internal.trackCar(car, 0, ev);
+        expect(car.restartPending).toBe(false);
+        for (let k = 1; k <= 4; k++) {
+          internal.trackCar(car, Math.round((k / 4) * 0.64 * N), ev);
+        }
+        expect(car.progress).toBeCloseTo(car.crossings - 1 + (0.64 * N) / N, 1);
+      }
+
+      // The leader has 0.36 laps left, not zero. Old progress was one lap high
+      // and gave the leader a finish time of "now".
+      expect(cars[0].progress).toBeCloseTo(2.64, 1);
+      expect(cars[1].progress).toBeCloseTo(1.64, 1);
+      expect(internal.projectFinish(cars[0])).toBeGreaterThan(race.time + 5);
+      expect(internal.projectFinish(cars[1])).toBeGreaterThan(internal.projectFinish(cars[0]));
+    } finally {
+      race.dispose();
+    }
+  });
 });

@@ -18,10 +18,28 @@ describe('touch controls', () => {
     expect(race).toContain('cyclePitTyre(): TyreCompound');
   });
 
-  it('keeps the HUD clear of the touch controls', () => {
+  it('uses coarse pointer detection only, not maxTouchPoints', () => {
+    expect(main).toContain("matchMedia('(pointer: coarse)').matches");
+    expect(main).not.toContain('maxTouchPoints');
+  });
+
+  it('moves the action cluster to a small top row and keeps compact overlays', () => {
+    const actions = css.match(/\.touch-actions\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(actions).toMatch(/position:\s*absolute/);
+    expect(actions).toMatch(/top:\s*6px/);
+    expect(actions).toMatch(/right:\s*6px/);
+    expect(actions).toMatch(/display:\s*flex/);
+
+    const weather = css.match(/html\.touch-ui \.hud-weather\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(weather).toMatch(/display:\s*flex/);
+    const air = css.match(/html\.touch-ui \.hud-air\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(air).toMatch(/display:\s*block/);
+    expect(css).toMatch(/html\.touch-ui \.startlights\s*\{[^}]*top:\s*82px/);
+  });
+
+  it('keeps the touch HUD clear of the driving controls', () => {
     expect(css).toContain('html.touch-ui .hud-bottom');
     expect(css).toContain('bottom: 124px');
-    expect(css).toContain('html.touch-ui .hud-air');
     expect(css).toContain('html.touch-ui .hud-help');
     expect(css).toContain('html.touch-ui .tower');
   });

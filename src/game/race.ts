@@ -2028,8 +2028,9 @@ export class Race {
       car.lapTrace = [];
       // Rebase progress onto the new grid slot: completed laps keep lapped
       // cars a lap down, while the slot index restores the captured order.
-      // This matches trackCar's progress = completed laps + index / count.
-      car.progress = car.crossings - 1 + slot.index / this.path.count;
+      // The first crossing after a restart skips crossings++, so start one
+      // lap lower: trackCar then lands on crossings - 1 + index / count.
+      car.progress = car.crossings - 2 + slot.index / this.path.count;
       car.history = [{ t: this.time, progress: car.progress }];
       car.pitService = 0;
       car.pitExit = false;

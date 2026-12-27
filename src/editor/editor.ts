@@ -33,42 +33,118 @@ export type TransformMode = 'translate' | 'rotate' | 'scale';
 export interface TrackEditorOptions {
   root: HTMLElement;
   initial: EditorDoc;
+  /** Unsaved draft offered for restore or discard, kept separate from the saved base. */
+  draft?: EditorDoc | null;
+  draftKey?: string;
   onBack: () => void;
   /** Return false when the save failed, so the draft stays dirty. */
   onSave: (doc: EditorDoc, thenRace: boolean) => boolean | void;
 }
 
-export const EDITOR_DRAFT_KEY = 'apexf1.editorDraft.v1';
+export const EDITOR_DRAFT_KEY = 'apexf1.editorDrafts.v2';
+export const LEGACY_EDITOR_DRAFT_KEY = 'apexf1.editorDraft.v1';
+export const NEW_TRACK_DRAFT_KEY = 'new';
 
-/** Autosaved draft of an unsaved Track Studio document. */
-export function saveEditorDraft(doc: EditorDoc): void {
+export function trackDraftKey(trackId: string): string {
+  return `track:${trackId}`;
+}
+
+interface DraftEntry {
+  savedAt: number;
+  doc: EditorDoc;
+}
+
+function validDraftDoc(doc: unknown): doc is EditorDoc {
+  if (!doc || typeof doc !== 'object') return false;
+  const d = doc as Partial<EditorDoc>;
+  return (
+    Array.isArray(d.nodes) &&
+    d.nodes.length >= 3 &&
+    Array.isArray(d.kerbs) &&
+    Array.isArray(d.objects)
+  );
+}
+
+function readDraftMap(): Record<string, DraftEntry> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(EDITOR_DRAFT_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, DraftEntry> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const entry = value as { savedAt?: unknown; doc?: unknown };
+      if (!validDraftDoc(entry.doc)) continue;
+      out[key] = {
+        savedAt: typeof entry.savedAt === 'number' ? entry.savedAt : 0,
+        doc: entry.doc,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeDraftMap(map: Record<string, DraftEntry>): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), doc }));
+    if (Object.keys(map).length) localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify(map));
+    else localStorage.removeItem(EDITOR_DRAFT_KEY);
   } catch {
     /* storage full or disabled: editing still works */
   }
 }
 
-export function loadEditorDraft(): EditorDoc | null {
+function loadLegacyDraft(key: string, savedIds: readonly string[]): EditorDoc | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(EDITOR_DRAFT_KEY);
+    const raw = localStorage.getItem(LEGACY_EDITOR_DRAFT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { doc?: unknown };
-    const doc = parsed?.doc as EditorDoc | undefined;
-    if (!doc || !Array.isArray(doc.nodes) || doc.nodes.length < 3) return null;
-    if (!Array.isArray(doc.kerbs) || !Array.isArray(doc.objects)) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: unknown; doc?: unknown };
+    const doc = parsed?.doc;
+    if (!validDraftDoc(doc)) return null;
+    const matches = key === NEW_TRACK_DRAFT_KEY ? !savedIds.includes(doc.id) : key === trackDraftKey(doc.id);
+    if (!matches) return null;
+    const map = readDraftMap();
+    map[key] = { savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(), doc };
+    writeDraftMap(map);
+    localStorage.removeItem(LEGACY_EDITOR_DRAFT_KEY);
     return doc;
   } catch {
     return null;
   }
 }
 
-export function clearEditorDraft(): void {
+/** Autosaved draft of an unsaved Track Studio document, keyed per circuit. */
+export function saveEditorDraft(doc: EditorDoc, key = NEW_TRACK_DRAFT_KEY): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.removeItem(EDITOR_DRAFT_KEY);
+    const map = readDraftMap();
+    map[key] = { savedAt: Date.now(), doc };
+    writeDraftMap(map);
+  } catch {
+    /* storage full or disabled: editing still works */
+  }
+}
+
+export function loadEditorDraft(
+  key = NEW_TRACK_DRAFT_KEY,
+  savedIds: readonly string[] = [],
+): EditorDoc | null {
+  const entry = readDraftMap()[key];
+  if (entry) return entry.doc;
+  return loadLegacyDraft(key, savedIds);
+}
+
+export function clearEditorDraft(key = NEW_TRACK_DRAFT_KEY): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const map = readDraftMap();
+    delete map[key];
+    writeDraftMap(map);
   } catch {
     /* ignore */
   }
@@ -129,10 +205,14 @@ export class TrackEditor {
   private savedSnapshot: string;
   private draftTimer: number | null = null;
   private disposed = false;
+  private draftKey: string;
+  private pendingDraft: EditorDoc | null;
 
   constructor(opts: TrackEditorOptions) {
     this.opts = opts;
     this.root = opts.root;
+    this.draftKey = opts.draftKey ?? NEW_TRACK_DRAFT_KEY;
+    this.pendingDraft = opts.draft ? cloneDoc(opts.draft) : null;
     this.doc = cloneDoc(opts.initial);
     this.savedSnapshot = JSON.stringify(this.doc);
     this.stats = docStats(this.doc);
@@ -183,11 +263,12 @@ export class TrackEditor {
     this.beforeUnloadHandler = (e) => {
       if (!this.isDirty()) return;
       // Flush the draft, then let the browser ask before leaving the page.
+      // A pending draft offer must not be overwritten.
       if (this.draftTimer !== null) {
         window.clearTimeout(this.draftTimer);
         this.draftTimer = null;
       }
-      saveEditorDraft(this.doc);
+      if (!this.pendingDraft) saveEditorDraft(this.doc, this.draftKey);
       e.preventDefault();
       e.returnValue = '';
     };
@@ -197,7 +278,12 @@ export class TrackEditor {
     this.view3d.setSpace(this.space);
     this.view3d.setSnap(this.snapEnabled, this.snapSize);
     this.refreshAll();
-    this.setStatus('Draw or edit the circuit, then switch to 3D to place scenery.');
+    this.renderDraftBanner();
+    this.setStatus(
+      this.pendingDraft
+        ? 'Unsaved draft found for this circuit. Restore it or discard it.'
+        : 'Draw or edit the circuit, then switch to 3D to place scenery.',
+    );
     if (isTestMode()) (window as unknown as { __trackEditor?: TrackEditor }).__trackEditor = this;
   }
 
@@ -268,6 +354,11 @@ export class TrackEditor {
             <canvas id="ed-2d-canvas"></canvas>
           </div>
           <div class="ed-3d-wrap hidden" id="ed-3d-view"></div>
+          <div class="ed-draft hidden" id="ed-draft">
+            <span>UNSAVED DRAFT FOUND</span>
+            <button class="ed-btn primary" data-action="restore-draft">Restore</button>
+            <button class="ed-btn danger" data-action="discard-draft">Discard</button>
+          </div>
           <div class="ed-status" id="ed-status"></div>
           <div class="ed-placement hidden" id="ed-placement"></div>
         </main>
@@ -349,14 +440,23 @@ export class TrackEditor {
     });
     const nameInput = this.el.querySelector<HTMLInputElement>('#ed-name')!;
     nameInput.addEventListener('focus', () => {
+      if (this.blockDraftPending()) return;
       this.beginEdit();
       this.fieldEditOpen = true;
       this.fieldEditKey = 'name';
     });
     nameInput.addEventListener('input', () => {
+      if (this.blockDraftPending()) {
+        nameInput.value = this.doc.name;
+        return;
+      }
       this.doc.name = nameInput.value.slice(0, 28);
     });
     nameInput.addEventListener('change', () => {
+      if (this.blockDraftPending()) {
+        nameInput.value = this.doc.name;
+        return;
+      }
       this.doc.name = nameInput.value.trim().slice(0, 28) || 'MY CIRCUIT';
       nameInput.value = this.doc.name;
       this.commitEdit();
@@ -389,13 +489,22 @@ export class TrackEditor {
       else this.view3d.frameCircuit();
       return;
     }
+    if (action === 'restore-draft') {
+      this.restoreDraft();
+      return;
+    }
+    if (action === 'discard-draft') {
+      this.discardDraft();
+      return;
+    }
     if (action === 'back') {
       if (this.isDirty() && !window.confirm('Discard unsaved changes to this circuit?')) return;
-      clearEditorDraft();
+      if (this.isDirty()) clearEditorDraft(this.draftKey);
       this.opts.onBack();
       return;
     }
     if (action === 'save' || action === 'save-race') {
+      if (this.blockDraftPending()) return;
       const check = validateDoc(this.doc, this.stats);
       if (!check.ok) {
         this.setStatus('Fix validation errors before saving.');
@@ -479,12 +588,27 @@ export class TrackEditor {
   }
 
   // --------------------------------------------------------------- editing
+  private blockDraftPending(): boolean {
+    if (!this.pendingDraft) return false;
+    this.setStatus('Restore or discard the unsaved draft first.');
+    return true;
+  }
+
   beginEdit(): void {
+    if (this.blockDraftPending()) return;
     if (this.fieldEditOpen) return;
     this.history.begin(this.doc, this.selected);
   }
 
   commitEdit(): void {
+    if (this.pendingDraft) {
+      if (this.fieldEditOpen) {
+        this.fieldEditOpen = false;
+        this.fieldEditKey = '';
+      }
+      this.refreshAll();
+      return;
+    }
     if (this.fieldEditOpen) {
       this.fieldEditOpen = false;
       this.fieldEditKey = '';
@@ -497,6 +621,7 @@ export class TrackEditor {
   }
 
   private applyDocChange(mutate: () => void, live3dRebuild = false): void {
+    if (this.blockDraftPending()) return;
     this.history.begin(this.doc, this.selected);
     mutate();
     this.stats = docStats(this.doc);
@@ -524,20 +649,69 @@ export class TrackEditor {
   }
 
   private queueDraft(): void {
+    if (this.pendingDraft) return;
     if (this.draftTimer !== null) window.clearTimeout(this.draftTimer);
     this.draftTimer = window.setTimeout(() => {
       this.draftTimer = null;
-      if (!this.disposed && this.isDirty()) saveEditorDraft(this.doc);
+      if (this.disposed) return;
+      this.syncDraft();
     }, 250);
   }
 
+  private syncDraft(): void {
+    if (this.pendingDraft) return;
+    if (this.isDirty()) saveEditorDraft(this.doc, this.draftKey);
+    else clearEditorDraft(this.draftKey);
+  }
+
+  private renderDraftBanner(): void {
+    const banner = this.el.querySelector<HTMLElement>('#ed-draft');
+    const locked = !!this.pendingDraft;
+    this.el.classList.toggle('draft-pending', locked);
+    const nameInput = this.el.querySelector<HTMLInputElement>('#ed-name');
+    if (nameInput) nameInput.disabled = locked;
+    if (!banner) return;
+    banner.classList.toggle('hidden', !this.pendingDraft);
+  }
+
+  private restoreDraft(): void {
+    if (!this.pendingDraft) return;
+    // Keep the saved base in history so undo can return to it and clear the draft.
+    this.history.begin(this.doc, this.selected);
+    this.doc = cloneDoc(this.pendingDraft);
+    this.pendingDraft = null;
+    this.stats = docStats(this.doc);
+    this.history.commit(this.doc, this.selected);
+    this.refreshAll();
+    this.view2d.requestRender();
+    if (this.mode === '3d') this.view3d.rebuild();
+    this.renderDraftBanner();
+    this.syncDraft();
+    this.setStatus('Restored unsaved draft.');
+  }
+
+  private discardDraft(): void {
+    this.pendingDraft = null;
+    clearEditorDraft(this.draftKey);
+    this.renderDraftBanner();
+    this.setStatus('Draft discarded.');
+  }
+
   private markSaved(): void {
+    const wasNewTrack = this.draftKey === NEW_TRACK_DRAFT_KEY;
     this.savedSnapshot = JSON.stringify(this.doc);
     if (this.draftTimer !== null) {
       window.clearTimeout(this.draftTimer);
       this.draftTimer = null;
     }
-    clearEditorDraft();
+    // Never clear a pending draft offer on save.
+    if (this.pendingDraft) return;
+    if (wasNewTrack) {
+      // The track now has an id: move later drafts off the shared New Track slot.
+      clearEditorDraft(this.draftKey);
+      this.draftKey = trackDraftKey(this.doc.id);
+    }
+    clearEditorDraft(this.draftKey);
   }
 
   select(key: string | null): void {
@@ -569,6 +743,7 @@ export class TrackEditor {
   }
 
   private deleteSelected(): void {
+    if (this.blockDraftPending()) return;
     if (this.mode === '2d' && this.selected?.startsWith('node:')) {
       if (this.view2d.deleteSelected()) this.refreshAll();
       return;
@@ -603,6 +778,7 @@ export class TrackEditor {
   }
 
   undo(): void {
+    if (this.blockDraftPending()) return;
     const snap = this.history.undo(this.doc, this.selected);
     if (!snap) {
       this.setStatus('Nothing to undo.');
@@ -614,10 +790,12 @@ export class TrackEditor {
     this.refreshAll();
     this.view2d.requestRender();
     if (this.mode === '3d') this.view3d.rebuild();
+    this.syncDraft();
     this.setStatus('Undo.');
   }
 
   redo(): void {
+    if (this.blockDraftPending()) return;
     const snap = this.history.redo(this.doc, this.selected);
     if (!snap) {
       this.setStatus('Nothing to redo.');
@@ -629,10 +807,12 @@ export class TrackEditor {
     this.refreshAll();
     this.view2d.requestRender();
     if (this.mode === '3d') this.view3d.rebuild();
+    this.syncDraft();
     this.setStatus('Redo.');
   }
 
   private placeObjectAt(type: ObjectType, x: number, z: number): void {
+    if (this.blockDraftPending()) return;
     const spec = librarySpec(type);
     const hit = nearestOnSamples(this.stats.samples, x, z);
     const hw = this.doc.width / 2;
@@ -954,6 +1134,11 @@ export class TrackEditor {
       const input = ev.target as HTMLInputElement | HTMLSelectElement;
       const prop = input.dataset.prop;
       if (!prop || prop.startsWith('readonly')) return;
+      if (this.pendingDraft) {
+        this.blockDraftPending();
+        this.refreshAll();
+        return;
+      }
       begin(prop);
       const needs3d = this.applyProp(prop, input.value);
       this.stats = docStats(this.doc);
@@ -983,6 +1168,12 @@ export class TrackEditor {
 
   private commitFieldEdit(): void {
     if (!this.fieldEditOpen) return;
+    if (this.pendingDraft) {
+      this.fieldEditOpen = false;
+      this.fieldEditKey = '';
+      this.refreshAll();
+      return;
+    }
     this.fieldEditOpen = false;
     this.fieldEditKey = '';
     if (this.history.commit(this.doc, this.selected)) this.setStatus('Edited.');

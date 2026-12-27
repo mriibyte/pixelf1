@@ -252,3 +252,129 @@ test('kerbs, start/finish, pit lane placement and validation', async ({ page }) 
   expect(saved[0].pit).toBeTruthy();
   expect(errors).toEqual([]);
 });
+
+test('draft offer is separate, restored drafts stay dirty, and undo clears the draft', async ({ page }) => {
+  await openEditor(page);
+  const name = page.locator('#ed-name');
+  await name.fill('DRAFT BAY');
+  await name.blur();
+  await page.waitForTimeout(350);
+
+  // Close the tab with unsaved changes, then open a NEW track.
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('[data-act="draw"]').click();
+  await page.locator('.editor-root').waitFor();
+
+  // The new track must start clean, with the old draft offered separately.
+  await expect(page.locator('#ed-draft')).toBeVisible();
+  let s = await state(page);
+  expect(s.doc.name).not.toBe('DRAFT BAY');
+
+  await page.locator('[data-action="restore-draft"]').click();
+  s = await state(page);
+  expect(s.doc.name).toBe('DRAFT BAY');
+  await expect(page.locator('#ed-draft')).toBeHidden();
+
+  // Back must warn because the restored draft differs from the clean new track.
+  let warning = '';
+  page.once('dialog', async (d) => {
+    warning = d.message();
+    await d.dismiss();
+  });
+  await page.locator('[data-action="back"]').click();
+  expect(warning).toMatch(/Discard unsaved changes/i);
+  await expect(page.locator('.editor-root')).toBeVisible();
+
+  // Undo returns to the saved base and removes the draft from storage.
+  await page.locator('[data-action="undo"]').click();
+  s = await state(page);
+  expect(s.doc.name).not.toBe('DRAFT BAY');
+  const drafts = await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2'));
+  expect(drafts ?? '').not.toContain('DRAFT BAY');
+
+  // Back no longer warns once the circuit is clean.
+  await page.locator('[data-action="back"]').click();
+  await expect(page.locator('.editor-root')).toHaveCount(0);
+});
+
+test('pending draft blocks edits, undo and save until it is resolved', async ({ page }) => {
+  await openEditor(page);
+  const name = page.locator('#ed-name');
+  await name.fill('DRAFT BAY');
+  await name.blur();
+  await page.waitForTimeout(350);
+
+  // Keep the unsaved draft, then reopen a NEW track.
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('[data-act="draw"]').click();
+  await page.locator('.editor-root').waitFor();
+  await expect(page.locator('#ed-draft')).toBeVisible();
+  const draftBefore = await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2'));
+  expect(draftBefore).toContain('DRAFT BAY');
+
+  // Editing controls are locked while the draft offer is unresolved.
+  await expect(name).toBeDisabled();
+  const box = (await page.locator('#ed-2d-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.52);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.58, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press('Control+z');
+
+  // Saving must not silently delete the pending draft either.
+  await page.locator('[data-action="save"]').click();
+  await page.waitForTimeout(350);
+  const draftAfter = await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2'));
+  expect(draftAfter).toBe(draftBefore);
+  expect(await page.evaluate(() => localStorage.getItem('apexf1.tracks.v1'))).toBeNull();
+  const s = await state(page);
+  expect(s.doc.name).not.toBe('DRAFT BAY');
+  await expect(page.locator('#ed-draft')).toBeVisible();
+});
+
+test('first save moves a new track draft to the saved track id', async ({ page }) => {
+  await openEditor(page);
+  const name = page.locator('#ed-name');
+  await name.fill('SAVED BAY');
+  await name.blur();
+  await page.waitForTimeout(350);
+  const beforeSave = JSON.parse((await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2')))!);
+  expect(beforeSave.new?.doc?.name).toBe('SAVED BAY');
+
+  await page.locator('[data-action="save"]').click();
+  await expect(page.locator('.ed-status')).toContainText(/Saved/i);
+  const saved = JSON.parse((await page.evaluate(() => localStorage.getItem('apexf1.tracks.v1')))!);
+  expect(saved).toHaveLength(1);
+  const savedId = saved[0].id as string;
+  const afterSaveRaw = await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2'));
+  const afterSave = afterSaveRaw ? JSON.parse(afterSaveRaw) : {};
+  expect(afterSave.new).toBeUndefined();
+
+  // Later edits on the same editor must draft under the saved track id.
+  await name.fill('SAVED BAY TWO');
+  await name.blur();
+  await page.waitForTimeout(350);
+  const later = JSON.parse((await page.evaluate(() => localStorage.getItem('apexf1.editorDrafts.v2')))!);
+  expect(later.new).toBeUndefined();
+  expect(later[`track:${savedId}`]?.doc?.name).toBe('SAVED BAY TWO');
+
+  // Close the tab with unsaved changes, then reopen NEW TRACK.
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('[data-act="draw"]').click();
+  await page.locator('.editor-root').waitFor();
+  await expect(page.locator('#ed-draft')).toBeHidden();
+  let s = await state(page);
+  expect(s.doc.name).not.toBe('SAVED BAY TWO');
+
+  // Back to the tracks screen and edit the saved track: its draft must be offered.
+  await page.locator('[data-action="back"]').click();
+  await page.locator(`[data-edit="${savedId}"]`).click();
+  await page.locator('.editor-root').waitFor();
+  await expect(page.locator('#ed-draft')).toBeVisible();
+  await page.locator('[data-action="restore-draft"]').click();
+  s = await state(page);
+  expect(s.doc.name).toBe('SAVED BAY TWO');
+});
