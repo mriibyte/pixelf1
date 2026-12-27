@@ -525,8 +525,8 @@ export function buildCircuit(
       map: asphaltTex,
       flatShading: true,
       side: THREE.DoubleSide,
-      shininess: theme.wet ? 110 : 14,
-      specular: theme.wet ? 0x9fc4e8 : 0x2a2a30,
+      shininess: theme.wet ? 18 : 14,
+      specular: theme.wet ? 0x2a2c35 : 0x2a2a30,
     }),
   );
   asphaltMat.name = 'road-asphalt';
@@ -620,7 +620,7 @@ export function buildCircuit(
           flatShading: true,
           side: THREE.DoubleSide,
           emissive: new THREE.Color(0x000000).setScalar(theme.kerbGlow),
-          shininess: theme.wet ? 90 : 30,
+          shininess: theme.wet ? 24 : 30,
         }),
       );
       m.name = 'road-kerb';

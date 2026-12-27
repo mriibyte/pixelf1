@@ -797,8 +797,11 @@ export class Race {
       for (const material of materials) {
         if (material instanceof THREE.MeshPhongMaterial &&
             (material.name === 'road-asphalt' || material.name === 'road-kerb')) {
-          material.shininess = material.name === 'road-asphalt' ? 14 + wetness * 105 : 30 + wetness * 48;
-          material.specular.setHex(wetness > 0.2 ? 0x9fc4e8 : 0x2a2a30);
+          // Keep the wet road readable: a high Phong highlight turned into a
+          // white sheet under the car. A dark, low specular gives a slight
+          // sheen without hiding the asphalt.
+          material.shininess = material.name === 'road-asphalt' ? 10 + wetness * 6 : 18 + wetness * 8;
+          material.specular.setHex(wetness > 0.2 ? 0x2a2c35 : 0x2a2a30);
           material.needsUpdate = true;
         }
       }
