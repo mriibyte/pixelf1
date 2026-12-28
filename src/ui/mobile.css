@@ -1,0 +1,998 @@
+/* APEX PIXELS — mobile shell, decluttered touch HUD and short-height menus.
+   Loaded last so it wins over the desktop and earlier theme rules. */
+
+/* ------------------------------------------------------------ overlays */
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #080c0d;
+  color: #f3f0e8;
+  text-align: center;
+  touch-action: none;
+}
+.rotate-overlay.hidden {
+  display: none !important;
+}
+.rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.rotate-icon {
+  font-size: 76px;
+  line-height: 1;
+  color: #c8f36a;
+  transform: rotate(90deg);
+}
+.rotate-title {
+  font-size: 20px;
+  font-weight: 950;
+  letter-spacing: 0.12em;
+}
+.rotate-sub {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: #98a59b;
+}
+.mobile-hint {
+  position: fixed;
+  z-index: 210;
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 16px);
+  padding: 6px 10px;
+  background: rgba(9, 14, 12, 0.96);
+  border: 1px solid #c8f36a;
+  border-radius: 5px;
+  color: #f3f0e8;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+}
+.mobile-hint.hidden {
+  display: none !important;
+}
+.fullscreen-btn {
+  width: auto;
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 8px;
+}
+
+/* ------------------------------------------------------- touch HUD */
+html.touch-ui body #hud .hud-top {
+  display: contents;
+}
+html.touch-ui body #hud .hud-camera,
+html.touch-ui body #hud .hud-help,
+html.touch-ui body #hud .hud-track {
+  display: none !important;
+}
+html.touch-ui body #hud .hud-top > .panel {
+  position: absolute;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  height: 36px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  overflow: hidden;
+  min-width: 0;
+  flex: none;
+  box-sizing: border-box;
+}
+html.touch-ui body #hud .hud-pos {
+  left: calc(6px + env(safe-area-inset-left, 0px));
+  width: 46px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+}
+html.touch-ui body #hud .hud-pos .lbl {
+  display: none;
+}
+html.touch-ui body #hud .hud-pos .posbig {
+  font-size: 15px;
+}
+html.touch-ui body #hud .hud-pos .sub {
+  font-size: 7px;
+}
+html.touch-ui body #hud .hud-lap {
+  left: calc(55px + env(safe-area-inset-left, 0px));
+  width: 46px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+}
+html.touch-ui body #hud .hud-lap .lbl {
+  font-size: 6px;
+}
+html.touch-ui body #hud .hud-lap .lapbig {
+  font-size: 12px;
+}
+html.touch-ui body #hud .hud-times {
+  left: calc(104px + env(safe-area-inset-left, 0px));
+  width: 92px;
+  min-width: 0;
+}
+html.touch-ui body #hud .hud-times .trow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3px;
+  font-size: 7px;
+  line-height: 11px;
+  white-space: nowrap;
+}
+html.touch-ui body #hud .hud-times .trow > span {
+  font-family: 'Silkscreen', monospace;
+  font-size: 6px;
+  color: var(--hud-muted);
+}
+html.touch-ui body #hud .hud-times .trow b {
+  font-size: 10px;
+  line-height: 11px;
+}
+html.touch-ui body #hud .hud-times .trow:nth-child(2),
+html.touch-ui body #hud .hud-times .trow.sectors {
+  display: none;
+}
+
+/* Weather only when it matters. */
+html.touch-ui body #hud .hud-weather {
+  display: none !important;
+  left: 50%;
+  right: auto;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  width: 116px;
+  transform: translateX(-50%);
+  padding: 2px 5px;
+  text-align: center;
+}
+html.touch-ui body #hud .hud-weather.matters {
+  display: flex !important;
+}
+html.touch-ui body #hud .hud-weather .lbl,
+html.touch-ui body #hud .hud-weather .sub {
+  display: none;
+}
+html.touch-ui body #hud .hud-weather .weather-state {
+  font-size: 10px;
+  line-height: 1.1;
+}
+
+/* Timing tower: car ahead, you, car behind. */
+html.touch-ui body #hud .tower {
+  position: absolute;
+  top: calc(44px + env(safe-area-inset-top, 0px));
+  left: calc(6px + env(safe-area-inset-left, 0px));
+  right: auto;
+  bottom: auto;
+  width: 128px;
+  max-height: calc(100dvh - 150px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+html.touch-ui body #hud .tower-head {
+  flex: none;
+  padding: 2px 4px;
+  font-size: 6px;
+}
+html.touch-ui body #hud .tower-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+html.touch-ui body #hud .tower-row {
+  font-size: 7px;
+  padding: 1px 3px;
+  min-height: 15px;
+}
+html.touch-ui body #hud .tower-row:not(.quali) {
+  grid-template-columns: 15px 17px minmax(0, 1fr) 28px 8px;
+  gap: 2px;
+}
+html.touch-ui body #hud .tower-row.quali {
+  grid-template-columns: 17px 16px minmax(34px, 1fr) 42px 34px;
+  gap: 2px;
+}
+html.touch-ui body #hud .tower-pos,
+html.touch-ui body #hud .tower-num,
+html.touch-ui body #hud .tower-name,
+html.touch-ui body #hud .tower-gap,
+html.touch-ui body #hud .tower-best,
+html.touch-ui body #hud .tower-tyre {
+  font-size: 7px;
+}
+
+/* Bottom centre: speed, gear, thin ERS and tyre bars. */
+html.touch-ui body #hud .hud-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  transform: none;
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 3px;
+  width: auto;
+  padding: 0 calc(6px + env(safe-area-inset-right, 0px)) 0 calc(6px + env(safe-area-inset-left, 0px));
+}
+html.touch-ui body #hud .hud-bottom .panel {
+  height: 44px;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  margin: 0;
+  flex: none;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
+}
+html.touch-ui body #hud .hud-bottom .gearbox {
+  min-width: 0;
+  width: 40px;
+}
+html.touch-ui body #hud .hud-bottom .speedo:not(.gearbox) {
+  min-width: 0;
+  width: 64px;
+}
+html.touch-ui body #hud .hud-bottom .hud-ers {
+  min-width: 0;
+  width: 78px;
+}
+html.touch-ui body #hud .hud-bottom .hud-tyre {
+  min-width: 0;
+  width: 76px;
+}
+html.touch-ui body #hud .speedbig {
+  font-size: 23px;
+  line-height: 0.9;
+}
+html.touch-ui body #hud .gearbig {
+  font-size: 19px;
+}
+html.touch-ui body #hud .tyrebig {
+  font-size: 11px;
+  line-height: 1;
+}
+html.touch-ui body #hud .hud-bottom .lbl {
+  font-size: 6px;
+  line-height: 1;
+}
+html.touch-ui body #hud .hud-bottom .sub {
+  display: none;
+}
+html.touch-ui body #hud .hud-bottom .unit {
+  font-size: 6px;
+  padding-bottom: 0;
+}
+html.touch-ui body #hud .ersbar,
+html.touch-ui body #hud .tyrebar {
+  height: 4px;
+  min-width: 0;
+  width: 100%;
+  border-width: 1px !important;
+}
+html.touch-ui body #hud .ersbar > span,
+html.touch-ui body #hud .tyrebar > span {
+  height: 100%;
+}
+
+/* Minimap and pause in the top right. */
+html.touch-ui body #hud .hud-bottom .minimap-panel {
+  position: fixed;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  right: calc(46px + env(safe-area-inset-right, 0px));
+  left: auto;
+  bottom: auto;
+  margin: 0;
+  width: 90px;
+  height: 56px;
+  padding: 2px;
+  overflow: hidden;
+}
+html.touch-ui body #hud #h-minimap {
+  width: 84px;
+  height: 50px;
+  display: block;
+}
+html.touch-ui .touch-controls {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+  z-index: 6;
+}
+html.touch-ui .hud-root:not(.hidden) .touch-controls {
+  display: block;
+}
+html.touch-ui.race-paused .touch-controls {
+  display: none !important;
+}
+
+/* Slipstream only when it matters. */
+html.touch-ui body #hud .hud-air {
+  display: none !important;
+  left: 50%;
+  bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  width: 132px;
+  padding: 2px 5px 3px;
+  border-width: 1px;
+  opacity: 1;
+}
+html.touch-ui body #hud .hud-air.matters {
+  display: block !important;
+}
+html.touch-ui body #hud .hud-air .air-lbl {
+  margin-bottom: 1px;
+  font-size: 6px;
+  letter-spacing: 0.08em;
+}
+html.touch-ui body #hud .hud-air .airbar {
+  height: 4px;
+  border-width: 1px;
+}
+
+/* Pause button top right; CAM/RESET live in the pause menu. */
+html.touch-ui .touch-actions {
+  position: absolute;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  right: calc(6px + env(safe-area-inset-right, 0px));
+  display: flex;
+  gap: 0;
+  z-index: 7;
+}
+html.touch-ui .touch-actions button {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  font-size: 10px;
+  border: 1px solid var(--hud-line, #3D4759);
+  background: rgba(11, 13, 19, 0.88);
+  color: #F4EFDF;
+}
+
+/* Optional TYRE button: only shown while pitting is relevant. */
+html.touch-ui .touch-pit-btn {
+  display: none !important;
+}
+html.touch-ui #hud.pit-relevant .touch-pit-btn {
+  display: flex !important;
+}
+
+/* Steering and action thumbs. */
+html.touch-ui .touch-left,
+html.touch-ui .touch-right {
+  position: absolute;
+  display: grid;
+  gap: 5px;
+}
+html.touch-ui .touch-left {
+  left: calc(8px + env(safe-area-inset-left, 0px));
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  grid-template-columns: 62px 62px;
+  grid-template-rows: 96px;
+}
+html.touch-ui .touch-left button {
+  width: 62px;
+  height: 96px;
+  font-size: 16px;
+}
+html.touch-ui .touch-right {
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  grid-template-columns: 56px 64px;
+  grid-template-rows: auto 24px 38px 56px;
+  grid-template-areas:
+    'tyre hb'
+    'hb2 go'
+    'ers go'
+    'brake go';
+}
+html.touch-ui .touch-right button {
+  width: auto;
+  height: auto;
+  min-width: 0;
+  border-radius: 8px;
+  font-size: 9px;
+  border: 1px solid #3D4759;
+  background: rgba(11, 13, 19, 0.88);
+  color: #F4EFDF;
+}
+html.touch-ui .touch-right .touch-pit-btn {
+  grid-area: tyre;
+  justify-self: start;
+  width: 46px;
+  height: 22px;
+  font-size: 7px;
+  color: #E7BC3A;
+  border-color: #E7BC3A;
+}
+html.touch-ui .touch-right .touch-hb {
+  grid-area: hb;
+  justify-self: start;
+  align-self: start;
+  width: 44px;
+  height: 24px;
+  font-size: 7px;
+}
+html.touch-ui .touch-right [data-touch='ers'] {
+  grid-area: ers;
+  height: 38px;
+}
+html.touch-ui .touch-right [data-touch='brake'] {
+  grid-area: brake;
+  height: 56px;
+  font-size: 10px;
+}
+html.touch-ui .touch-right .touch-go {
+  grid-area: go;
+  height: 100%;
+  font-size: 13px;
+  font-weight: 800;
+  border-color: #c8f36a;
+  background: rgba(200, 243, 106, 0.24);
+  color: #f4f2e8;
+}
+html.touch-ui .touch-controls button.active {
+  background: rgba(200, 243, 106, 0.4);
+}
+
+html.touch-ui .hud-top .panel {
+  background: rgba(11, 13, 19, 0.88);
+  border: 1px solid #3D4759;
+  border-radius: 0;
+  box-shadow: 2px 2px 0 rgba(11, 13, 19, 0.55);
+  color: #F4EFDF;
+}
+html.touch-ui body #hud .pitbox {
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: calc(6px + env(safe-area-inset-right, 0px));
+  width: min(160px, 40vw);
+  transform: none;
+  padding: 4px 5px;
+  gap: 3px;
+}
+html.touch-ui body #hud .pitbox-hint {
+  display: none;
+}
+html.touch-ui body #hud .pitbox-tyres {
+  gap: 3px;
+}
+html.touch-ui body #hud .pchip {
+  padding: 2px 0;
+}
+html.touch-ui body #hud .pchip em {
+  display: none;
+}
+html.touch-ui body #hud .toast {
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+}
+html.touch-ui body #hud .startlights {
+  top: calc(44px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 6px;
+  gap: 5px;
+}
+html.touch-ui body #hud .startlight {
+  width: 10px;
+  height: 10px;
+}
+
+/* ---------------------------------------------------- short landscape screens */
+@media (max-height: 480px) {
+  #ui .ui-screen {
+    align-items: stretch;
+    justify-content: stretch;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) calc(4px + env(safe-area-inset-right, 0px))
+      calc(4px + env(safe-area-inset-bottom, 0px)) calc(4px + env(safe-area-inset-left, 0px));
+    overflow: hidden;
+  }
+  #ui .ui-screen > * {
+    max-height: calc(100dvh - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+  #ui .panel-wide,
+  #ui .panel-narrow,
+  #ui .home-panel,
+  #ui .garage-panel,
+  #ui .draw-panel,
+  #ui .settings-panel,
+  #ui .results-panel,
+  #ui .champ-panel,
+  #ui .season-builder,
+  #ui .finish-card,
+  #ui .briefing-panel {
+    width: 100% !important;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    margin: 0;
+    padding: 7px 9px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    align-self: stretch;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+  #ui .screen-head {
+    gap: 6px;
+    margin-bottom: 5px;
+    padding-bottom: 4px;
+  }
+  #ui .screen-head h2 {
+    font-size: 15px;
+    letter-spacing: -0.03em;
+  }
+  #ui .screen-head h2::after {
+    display: none;
+  }
+  #ui .mode-tag {
+    padding: 3px 6px;
+    font-size: 7px;
+  }
+  #ui .card-sub {
+    font-size: 7px;
+    line-height: 1.3;
+  }
+  #ui .field-label {
+    font-size: 7px;
+    line-height: 1.2;
+  }
+  #ui .kbd-hint,
+  #ui .corner-legend {
+    display: none !important;
+  }
+  #ui .btn {
+    min-height: 30px;
+    padding: 5px 8px;
+    font-size: 9px;
+    gap: 1px;
+  }
+  #ui .btn small {
+    font-size: 7px;
+    line-height: 1.2;
+  }
+  #ui .btn.small {
+    min-height: 28px;
+    padding: 4px 7px;
+    font-size: 8px;
+  }
+
+  /* Home */
+  #ui .home-screen {
+    align-items: stretch;
+  }
+  #ui .home-panel {
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: start;
+    gap: 4px 10px;
+    padding: 7px 9px;
+    overflow-y: auto;
+  }
+  #ui .home-panel::after {
+    display: none;
+  }
+  #ui .home-panel .brand {
+    grid-column: 1;
+    grid-row: 1;
+    padding: 0;
+    min-width: 0;
+  }
+  #ui .brand-kicker,
+  #ui .brand-sub,
+  #ui .brand::after {
+    display: none;
+  }
+  #ui .home-panel .brand h1 {
+    font-size: 22px;
+    line-height: 0.95;
+    letter-spacing: -0.04em;
+  }
+  #ui .home-menu {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: 12px repeat(3, 30px);
+    grid-auto-rows: 30px;
+    gap: 4px;
+    min-width: 0;
+    overflow: visible;
+  }
+  #ui .home-menu::before {
+    font-size: 7px;
+    align-self: center;
+  }
+  #ui .home-menu .btn,
+  #ui .home-menu .btn.feature,
+  #ui .home-menu .btn.primary.feature {
+    grid-column: auto;
+    min-height: 30px;
+    height: auto;
+    padding: 4px 6px;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 5px;
+    border-radius: 4px;
+  }
+  #ui .home-menu .btn span,
+  #ui .home-menu .btn.primary.feature span {
+    font-size: 0;
+    line-height: 1.15;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #ui .home-menu .btn span::after {
+    font-size: 8px;
+    line-height: 1.15;
+  }
+  #ui .home-menu .btn.primary.feature span::after {
+    font-size: 10px;
+  }
+  #ui .home-menu .btn:not(.primary)::before {
+    flex-basis: 17px;
+    font-size: 7px;
+  }
+  #ui .home-menu .btn:not(.primary)::after {
+    font-size: 10px;
+  }
+  #ui .home-menu .btn small {
+    display: none;
+  }
+  #ui .home-menu .btn.primary.feature::after {
+    display: none;
+  }
+  #ui .home-foot {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+    padding-top: 4px;
+    min-width: 0;
+  }
+  #ui .home-foot .chip {
+    padding: 3px 6px;
+    font-size: 7px;
+  }
+  #ui .home-foot .chip.version {
+    margin-left: 0;
+  }
+  #ui .fullscreen-btn {
+    min-height: 24px;
+    padding: 3px 7px;
+    font-size: 7px;
+  }
+
+  /* Setup */
+  #ui .setup-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  #ui .setup-col {
+    gap: 5px;
+    min-width: 0;
+  }
+  #ui .track-summary {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: 6px;
+    padding: 5px;
+  }
+  #ui .track-summary .small-thumb {
+    width: 68px;
+    height: 34px;
+  }
+  #ui .track-summary .card-name {
+    font-size: 9px;
+  }
+  #ui .theme-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  #ui .theme-card {
+    min-height: 26px;
+    height: 26px;
+    padding: 3px 5px;
+    font-size: 7px;
+  }
+  #ui .theme-card span {
+    padding-bottom: 0;
+  }
+  #ui .seg {
+    gap: 4px;
+  }
+  #ui .segbtn,
+  #ui .diffbtn {
+    min-height: 26px;
+    padding: 4px 6px;
+    font-size: 7px;
+    gap: 3px;
+  }
+  #ui .segbtn i {
+    width: 14px;
+    height: 6px;
+  }
+  #ui .tyredot {
+    width: 8px;
+    height: 8px;
+  }
+  #ui .setup-col .field {
+    padding: 4px 6px;
+    gap: 2px;
+  }
+  #ui .range {
+    height: 14px;
+    margin: 0;
+  }
+  #ui input[type='range'].range::-webkit-slider-thumb,
+  #ui input[type='range'].range::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+  }
+  #ui .diff-note {
+    font-size: 7px;
+    line-height: 1.25;
+  }
+  #ui .setup-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 3px;
+  }
+  #ui .setup-actions .big-start {
+    grid-column: 1 / -1;
+    min-height: 34px;
+    font-size: 10px;
+  }
+  #ui .setup-actions .btn,
+  #ui .setup-actions .btn.small {
+    min-height: 28px;
+    padding: 4px 5px;
+    font-size: 7px;
+  }
+
+  /* Briefing */
+  #ui .briefing-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #ui .briefing-head {
+    align-items: center;
+    gap: 6px;
+  }
+  #ui .briefing-head h2 {
+    font-size: 15px;
+    margin: 1px 0;
+  }
+  #ui .brief-go {
+    width: auto;
+    flex: 0 0 auto;
+    min-width: 96px;
+    min-height: 32px;
+    padding: 5px 8px;
+    font-size: 9px;
+  }
+  #ui .briefing-body {
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 6px;
+    align-items: start;
+  }
+  #ui .briefing-map {
+    width: 92px;
+    height: 54px;
+    max-height: 54px;
+    object-fit: contain;
+    border-width: 1px;
+  }
+  #ui .briefing-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+  }
+  #ui .briefing-facts .fact {
+    padding: 3px 5px;
+    font-size: 7px;
+    gap: 4px;
+  }
+  #ui .brief-tyres {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  #ui .brief-tyre {
+    min-width: 0;
+    min-height: 0;
+    padding: 3px 4px;
+    gap: 1px;
+  }
+  #ui .brief-tyre b {
+    font-size: 11px;
+  }
+  #ui .brief-tyre span {
+    font-size: 6px;
+    letter-spacing: 0.04em;
+  }
+  #ui .brief-tyre em {
+    display: none;
+  }
+  #ui .briefing-foot {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  #ui .briefing-foot .card-sub {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  #ui .quali-start-picker {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  /* Pause */
+  #ui .pause-panel .screen-head {
+    margin-bottom: 3px;
+    padding-bottom: 3px;
+  }
+  #ui .pause-panel .set-section {
+    margin-bottom: 3px;
+    padding: 4px 6px;
+    gap: 2px;
+  }
+  #ui .pause-panel .set-head {
+    margin-bottom: 1px;
+  }
+  #ui .pause-panel .set-value {
+    font-size: 11px;
+  }
+  #ui .pause-panel .set-scale {
+    display: none;
+  }
+  #ui .pause-panel .field-label {
+    margin: 1px 0;
+  }
+  #ui .pause-opts {
+    gap: 3px;
+  }
+  #ui .optbtn {
+    min-height: 24px;
+    padding: 3px 6px;
+    font-size: 8px;
+  }
+  #ui .pause-menu {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 2px;
+  }
+  #ui .pause-menu .btn {
+    min-height: 28px;
+    padding: 4px 5px;
+    font-size: 8px;
+  }
+  #ui .pause-menu .btn.primary {
+    min-height: 32px;
+    font-size: 10px;
+  }
+  #ui .pause-menu .btn small {
+    display: none;
+  }
+
+  /* Results */
+  #ui .result-hero,
+  #ui .champ-next {
+    gap: 10px;
+    padding: 6px 9px;
+    margin-bottom: 5px;
+  }
+  #ui .hero-pos {
+    font-size: 30px;
+    letter-spacing: -0.06em;
+  }
+  #ui .hero-title {
+    font-size: 10px;
+  }
+  #ui .hero-sub {
+    font-size: 7px;
+    margin-top: 2px;
+  }
+  #ui .table-wrap {
+    max-height: 104px;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  #ui .standings th {
+    padding: 3px 5px;
+    font-size: 7px;
+  }
+  #ui .standings td {
+    padding: 3px 5px;
+    font-size: 8px;
+  }
+  #ui .screen-actions {
+    gap: 4px;
+    margin-top: 5px;
+    padding-top: 5px;
+  }
+  #ui .screen-actions .btn,
+  #ui .screen-actions .btn.small {
+    min-width: 0;
+    min-height: 28px;
+    padding: 4px 7px;
+    font-size: 8px;
+  }
+
+  /* Track list, championship, settings, garage and controls also compact. */
+  #ui .track-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  #ui .track-card .card-meta {
+    padding: 4px 5px;
+  }
+  #ui .track-card .card-name {
+    font-size: 8px;
+  }
+  #ui .track-card .card-sub {
+    font-size: 6px;
+    margin-top: 1px;
+  }
+  #ui .champ-tables {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  #ui .garage-fields,
+  #ui .ctrl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  #ui .settings-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  #ui .settings-panel .set-section {
+    padding: 5px 6px;
+  }
+  #ui .season-builder .cal-picks {
+    max-height: 90px;
+  }
+}
+
+/* Touch devices with a little more height still use safe-area padding and
+   never show keyboard-only hints. */
+html.touch-ui #ui .corner-legend,
+html.touch-ui #ui .kbd-hint {
+  display: none !important;
+}
+html.touch-ui #ui .ui-screen {
+  padding-top: max(4px, env(safe-area-inset-top, 0px));
+  padding-right: max(4px, env(safe-area-inset-right, 0px));
+  padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(4px, env(safe-area-inset-left, 0px));
+}

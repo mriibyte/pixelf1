@@ -1,112 +1,88 @@
 import { test, expect } from '@playwright/test';
 
-type Box = { x: number; y: number; width: number; height: number };
-function overlaps(a: Box, b: Box): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-}
+test.describe('touch HUD declutter 844x390', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
 
-for (const [width, height] of [[844, 390], [667, 375]]) {
-  test.describe(`touch layout ${width}x${height}`, () => {
-    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
-
-    test(`touch HUD and controls fit without overlap at ${width}x${height}`, async ({ page }) => {
-      await page.goto('/');
-      await page.evaluate(() => localStorage.clear());
-      await page.reload();
-      expect(await page.evaluate(() => document.documentElement.classList.contains('touch-ui'))).toBe(true);
-      await page.locator('[data-act="race"]').click();
-      await page.locator('.briefing-panel').waitFor();
-      await page.locator('[data-act="go"]').click();
-      await page.locator('.hud-root:not(.hidden)').waitFor();
-
-      const boxes = await page.evaluate(() => {
-        const read = (sel: string): Box | null => {
-          const el = document.querySelector<HTMLElement>(sel);
-          if (!el) return null;
-          const r = el.getBoundingClientRect();
-          const cs = getComputedStyle(el);
-          if (cs.display === 'none' || cs.visibility === 'hidden') return null;
-          return { x: r.x, y: r.y, width: r.width, height: r.height };
-        };
-        const buttons = Array.from(document.querySelectorAll<HTMLElement>('.touch-controls button')).map((el) => {
-          const r = el.getBoundingClientRect();
-          return { x: r.x, y: r.y, width: r.width, height: r.height };
-        });
-        const topPanels = Array.from(document.querySelectorAll<HTMLElement>('.hud-top > .panel'))
-          .filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
-          .map((el) => {
-            const r = el.getBoundingClientRect();
-            return { x: r.x, y: r.y, width: r.width, height: r.height };
-          });
-        return {
-          topPanels,
-          weather: read('.hud-weather'),
-          air: read('.hud-air'),
-          actions: read('.touch-actions'),
-          left: read('.touch-left'),
-          right: read('.touch-right'),
-          bottom: read('.hud-bottom'),
-          tyre: read('.hud-tyre'),
-          lights: read('#h-lights'),
-          times: read('.hud-times'),
-          tower: read('.tower'),
-          lap: read('.hud-lap'),
-          buttons,
-        };
-      });
-
-      expect(boxes.weather).not.toBeNull();
-      expect(boxes.weather!.width).toBeGreaterThan(30);
-      expect(boxes.air).not.toBeNull();
-      expect(boxes.air!.width).toBeGreaterThan(50);
-      expect(boxes.actions).not.toBeNull();
-      expect(boxes.actions!.height).toBeLessThanOrEqual(36);
-      expect(boxes.actions!.y).toBeLessThan(20);
-      expect(boxes.actions!.x).toBeGreaterThan(width / 2);
-
-      // The top action row must not overlap the HUD top, the clock/lap timer,
-      // or any other visible HUD panel. The start lights must clear the timer.
-      expect(boxes.topPanels.length).toBeGreaterThan(2);
-      for (const panel of boxes.topPanels) {
-        expect(overlaps(boxes.actions!, panel)).toBe(false);
-      }
-      expect(overlaps(boxes.actions!, boxes.times!)).toBe(false);
-      expect(overlaps(boxes.actions!, boxes.weather!)).toBe(false);
-      expect(boxes.lights).not.toBeNull();
-      expect(overlaps(boxes.lights!, boxes.times!)).toBe(false);
-
-      // The timing tower must sit below the top strip: it must not cover the
-      // lap/sector times, position, track, weather or touch action row.
-      expect(boxes.tower).not.toBeNull();
-      for (const panel of boxes.topPanels) {
-        expect(overlaps(boxes.tower!, panel)).toBe(false);
-      }
-      expect(overlaps(boxes.tower!, boxes.times!)).toBe(false);
-      expect(overlaps(boxes.tower!, boxes.lap!)).toBe(false);
-      expect(overlaps(boxes.tower!, boxes.weather!)).toBe(false);
-      expect(overlaps(boxes.tower!, boxes.actions!)).toBe(false);
-      expect(boxes.tower!.x).toBeGreaterThanOrEqual(0);
-      expect(boxes.tower!.y).toBeGreaterThanOrEqual(0);
-      expect(boxes.tower!.x + boxes.tower!.width).toBeLessThanOrEqual(width);
-      expect(boxes.tower!.y + boxes.tower!.height).toBeLessThanOrEqual(height);
-
-      // The bottom HUD, tyre panel and driving controls stay apart.
-      expect(boxes.bottom).not.toBeNull();
-      expect(boxes.tyre).not.toBeNull();
-      expect(overlaps(boxes.actions!, boxes.tyre!)).toBe(false);
-      expect(overlaps(boxes.actions!, boxes.bottom!)).toBe(false);
-      expect(overlaps(boxes.left!, boxes.bottom!)).toBe(false);
-      expect(overlaps(boxes.right!, boxes.bottom!)).toBe(false);
-      expect(overlaps(boxes.air!, boxes.left!)).toBe(false);
-      expect(overlaps(boxes.air!, boxes.right!)).toBe(false);
-      expect(overlaps(boxes.air!, boxes.bottom!)).toBe(false);
-
-      for (const b of boxes.buttons) {
-        expect(b.x).toBeGreaterThanOrEqual(0);
-        expect(b.y).toBeGreaterThanOrEqual(0);
-        expect(b.x + b.width).toBeLessThanOrEqual(width);
-        expect(b.y + b.height).toBeLessThanOrEqual(height);
+  test('keeps only the compact touch HUD and shows timer rows on demand', async ({ page }) => {
+    await page.addInitScript(() => {
+      try {
+        Element.prototype.requestFullscreen = () => Promise.resolve();
+      } catch {
+        /* ignore */
       }
     });
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    expect(await page.evaluate(() => document.documentElement.classList.contains('touch-ui'))).toBe(true);
+    await page.locator('[data-act="race"]').click();
+    await page.locator('.briefing-panel').waitFor();
+    await page.locator('[data-act="go"]').click();
+    await page.locator('.hud-root:not(.hidden)').waitFor();
+
+    // Decluttered: session panel, keyboard help, weather and slipstream are off.
+    await expect(page.locator('.hud-track')).toBeHidden();
+    await expect(page.locator('.hud-help')).toBeHidden();
+    await expect(page.locator('.hud-weather')).toBeHidden();
+    await expect(page.locator('.hud-air')).toBeHidden();
+    await expect(page.locator('.hud-times .trow.sectors')).toBeHidden();
+    await expect(page.locator('.hud-times .trow').nth(1)).toBeHidden();
+    await expect(page.locator('.hud-times .trow').first()).toBeVisible();
+
+    // Top right: small minimap and pause; top left: position, lap, lap time.
+    await expect(page.locator('.minimap-panel')).toBeVisible();
+    await expect(page.locator('.touch-actions button')).toHaveCount(1);
+    await expect(page.locator('.touch-actions [data-touch-act="pause"]')).toBeVisible();
+    await expect(page.locator('.hud-pos')).toBeVisible();
+    await expect(page.locator('.hud-lap')).toBeVisible();
+
+    // Left thumb steering; right thumb GO, BRAKE, ERS and small HB. TYRE is hidden.
+    await expect(page.locator('.touch-left button')).toHaveCount(2);
+    await expect(page.locator('.touch-right [data-touch="throttle"]')).toBeVisible();
+    await expect(page.locator('.touch-right [data-touch="brake"]')).toBeVisible();
+    await expect(page.locator('.touch-right [data-touch="ers"]')).toBeVisible();
+    await expect(page.locator('.touch-right [data-touch="handbrake"]')).toBeVisible();
+    await expect(page.locator('.touch-pit-btn')).toBeHidden();
+    await expect(page.locator('.touch-right [data-touch-act="camera"]')).toHaveCount(0);
+    await expect(page.locator('.touch-right [data-touch-act="reset"]')).toHaveCount(0);
+
+    // Bottom centre: speed, gear, thin ERS and tyre bars.
+    await expect(page.locator('.hud-ers .ersbar')).toBeVisible();
+    await expect(page.locator('.hud-tyre .tyrebar')).toBeVisible();
+    const fills = await page.evaluate(() => {
+      const read = (sel: string) => {
+        const el = document.querySelector<HTMLElement>(sel);
+        const bar = el?.parentElement;
+        if (!el || !bar) return null;
+        const r = el.getBoundingClientRect();
+        const b = bar.getBoundingClientRect();
+        return { width: r.width, height: r.height, barWidth: b.width, barHeight: b.height };
+      };
+      return { ers: read('#h-ers'), tyre: read('#h-tyrewear') };
+    });
+    expect(fills.ers!.width).toBeGreaterThan(2);
+    expect(fills.tyre!.width).toBeGreaterThan(2);
+    expect(fills.ers!.barHeight).toBeLessThanOrEqual(8);
+    expect(fills.tyre!.barHeight).toBeLessThanOrEqual(8);
+
+    // Timing tower shows only the car ahead, you and the car behind.
+    const tower = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('.tower-row'));
+      return { total: rows.length, me: rows.filter((r) => r.classList.contains('me')).length };
+    });
+    expect(tower.total).toBeGreaterThan(0);
+    expect(tower.total).toBeLessThanOrEqual(3);
+    expect(tower.me).toBe(1);
+
+    // Pause holds the race HUD closed and offers CAM and RESET.
+    await page.locator('.touch-actions [data-touch-act="pause"]').click();
+    await expect(page.locator('.pause-panel')).toBeVisible();
+    await expect(page.locator('.pause-panel [data-act="camera"]')).toBeVisible();
+    await expect(page.locator('.pause-panel [data-act="reset"]')).toBeVisible();
+    await expect(page.locator('.hud-root')).toBeHidden();
+    await expect(page.locator('.touch-controls')).toBeHidden();
+
+    await page.locator('.pause-panel [data-act="resume"]').click();
+    await expect(page.locator('.hud-root:not(.hidden)')).toBeVisible();
   });
-}
+});

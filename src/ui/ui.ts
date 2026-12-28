@@ -114,6 +114,7 @@ export class UI {
     onGarage: () => void;
     onDraw: () => void;
     onSettings: () => void;
+    onFullscreen: () => void;
   }): void {
     this.mount(`
       <div class="ui-screen home-screen">
@@ -137,6 +138,7 @@ export class UI {
           <div class="home-foot">
             <span class="chip static">${esc(o.livery.teamName)} · #${esc(o.livery.number)}</span>
             <span class="chip static">${o.savedCount} CUSTOM CIRCUIT${o.savedCount === 1 ? '' : 'S'}</span>
+            <button class="btn small fullscreen-btn" data-act="fullscreen">FULLSCREEN</button>
             <span class="chip static version">BUILD 0.9</span>
           </div>
         </div>
@@ -153,6 +155,7 @@ export class UI {
       garage: o.onGarage,
       draw: o.onDraw,
       settings: o.onSettings,
+      fullscreen: o.onFullscreen,
     };
     this.root.querySelectorAll<HTMLElement>('[data-act]').forEach((el) => {
       const act = el.dataset.act;
@@ -372,7 +375,7 @@ export class UI {
             ).join('')}
           </div>
           <div class="briefing-foot">
-            <span class="card-sub">${o.mode === 'qualifying' ? '5 MIN SESSION · BEST LAP SETS THE STARTING GRID' : 'ENTER / LIGHTS OUT TO START · 1-5 CHANGES PIT TYRES DURING THE RACE'}</span>
+            <span class="card-sub">${o.mode === 'qualifying' ? '5 MIN SESSION · BEST LAP SETS THE STARTING GRID' : 'PUMP THE THROTTLE TO LAUNCH · PIT LANE FOR NEW TYRES'}</span>
             <button class="btn small" data-act="quit">BACK TO MENU</button>
           </div>
         </div>
@@ -519,7 +522,7 @@ export class UI {
                   (c) => `<button class="segbtn${settings.tyre === c ? ' active' : ''}" data-tyre="${c}"><i class="tyredot" style="background:${TYRES[c].color}"></i>${TYRES[c].label}</button>`,
                 ).join('')}
               </div>
-              <div class="card-sub" id="tyre-note">${TYRES[settings.tyre].note} · 1-5 IN RACE PICKS THE NEXT SET</div>
+              <div class="card-sub" id="tyre-note">${TYRES[settings.tyre].note} <span class="kbd-hint">· 1-5 IN RACE PICKS THE NEXT SET</span></div>
 
               <div class="field-label">DIFFICULTY</div>
               <div class="diff-row">
@@ -603,7 +606,7 @@ export class UI {
         this.root.querySelectorAll('[data-tyre]').forEach((n) => n.classList.toggle('active', n === el));
         const note = this.root.querySelector('#tyre-note');
         if (note) {
-          note.textContent = `${TYRES[settings.tyre].note} \u00b7 1\u00b72\u00b73 IN RACE PICKS THE NEXT SET`;
+          note.innerHTML = `${esc(TYRES[settings.tyre].note)} <span class="kbd-hint">· 1-5 IN RACE PICKS THE NEXT SET</span>`;
         }
         push();
       });
@@ -1347,6 +1350,8 @@ export class UI {
     onRules: (rules: RaceRules) => void;
     onSteer: (value: number) => void;
     onResume: () => void;
+    onCamera?: () => void;
+    onReset?: () => void;
     onControls: () => void;
     onRestart: () => void;
     onQuit: () => void;
@@ -1382,6 +1387,8 @@ export class UI {
           <div class="field-label">RACE</div>
           <div class="menu pause-menu">
             <button class="btn primary" data-act="resume"><span>RESUME</span><small>BACK TO THE COCKPIT</small></button>
+            <button class="btn touch-only" data-act="camera"><span>CAMERA</span><small>CHANGE VIEW</small></button>
+            <button class="btn touch-only" data-act="reset"><span>RESET CAR</span><small>BACK ON TRACK</small></button>
             <button class="btn" data-act="controls"><span>CONTROLS</span><small>KEYBINDS</small></button>
             <button class="btn" data-act="restart"><span>RESTART RACE</span><small>NEW GRID</small></button>
             <button class="btn" data-act="quit"><span>QUIT TO MENU</span><small>LEAVE THE SESSION</small></button>
@@ -1408,6 +1415,8 @@ export class UI {
       });
     });
     this.root.querySelector<HTMLElement>('[data-act="resume"]')?.addEventListener('click', o.onResume);
+    this.root.querySelector<HTMLElement>('[data-act="camera"]')?.addEventListener('click', () => o.onCamera?.());
+    this.root.querySelector<HTMLElement>('[data-act="reset"]')?.addEventListener('click', () => o.onReset?.());
     this.root.querySelector<HTMLElement>('[data-act="controls"]')?.addEventListener('click', o.onControls);
     this.root.querySelector<HTMLElement>('[data-act="restart"]')?.addEventListener('click', o.onRestart);
     this.root.querySelector<HTMLElement>('[data-act="quit"]')?.addEventListener('click', o.onQuit);

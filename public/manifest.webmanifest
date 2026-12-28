@@ -1,0 +1,19 @@
+{
+  "name": "APEX PIXELS — 3D Pixel F1",
+  "short_name": "Apex Pixels",
+  "description": "Low-poly, low-res, high-speed 3D pixel Formula One.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#080c0d",
+  "theme_color": "#080c0d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
