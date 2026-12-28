@@ -8,6 +8,10 @@ export type ResName = ResId;
  * Renders the 3D scene into a small offscreen WebGLRenderTarget with nearest-neighbour
  * filtering, then blits it to a low-resolution canvas that CSS upscales with
  * image-rendering: pixelated. This is what produces the PS1/DS pixel look.
+ *
+ * The render target keeps the preset's vertical resolution and widens to the
+ * real viewport aspect, so the 3D view fills the full screen without stretching
+ * on wide phone displays. Cameras receive the same aspect and adapt their FOV.
  */
 export class PixelRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -19,6 +23,7 @@ export class PixelRenderer {
   private quad: THREE.Mesh;
   width: number;
   height: number;
+  private presetHeight = 360;
   private resName: ResName = '640x360';
 
   constructor(canvas: HTMLCanvasElement, res: ResName = '640x360') {
@@ -39,6 +44,7 @@ export class PixelRenderer {
     const [w, h] = RES_PRESETS[res];
     this.width = w;
     this.height = h;
+    this.presetHeight = h;
     this.resName = res;
 
     this.target = this.makeTarget(w, h);
@@ -79,6 +85,7 @@ export class PixelRenderer {
     this.resName = name;
     this.width = w;
     this.height = h;
+    this.presetHeight = h;
     this.target.dispose();
     this.target = this.makeTarget(w, h);
     this.quadMat.map = this.target.texture;
@@ -100,17 +107,27 @@ export class PixelRenderer {
     return next;
   }
 
-  /** Letterbox the low-res canvas into the window, preserving its aspect ratio. */
+  /**
+   * Fill the whole viewport. The low-res target matches the viewport aspect so
+   * pixels stay square; the camera gets the same aspect instead of a stretch.
+   */
   resize(): void {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const aspect = this.width / this.height;
-    let w = vw;
-    let h = vh;
-    if (vw / vh > aspect) w = vh * aspect;
-    else h = vw / aspect;
-    this.canvas.style.width = `${Math.round(w)}px`;
-    this.canvas.style.height = `${Math.round(h)}px`;
+    const host = this.canvas.parentElement;
+    const vw = Math.max(1, Math.round(host?.clientWidth || window.innerWidth || 1));
+    const vh = Math.max(1, Math.round(host?.clientHeight || window.innerHeight || 1));
+    const aspect = vw / vh;
+    const h = this.presetHeight;
+    const w = Math.max(1, Math.round(h * aspect));
+    if (w !== this.width || h !== this.height) {
+      this.width = w;
+      this.height = h;
+      this.target.setSize(w, h);
+      this.renderer.setSize(w, h, false);
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera): void {

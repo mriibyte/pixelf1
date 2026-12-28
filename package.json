@@ -11,7 +11,10 @@
     "test:e2e": "playwright test",
     "test:browser": "node scripts/smoke.mjs",
     "test:browser:full": "node scripts/smoke.mjs --lap",
-    "benchmark": "node scripts/benchmark.mjs"
+    "benchmark": "node scripts/benchmark.mjs",
+    "art:audit": "node scripts/visual-audit.mjs",
+    "art:slice": "node scripts/slice-audit.mjs",
+    "art:review": "node scripts/review-shots.mjs"
   },
   "dependencies": {
     "three": "^0.169.0"

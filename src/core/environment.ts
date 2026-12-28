@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { ThemeId } from '../types';
 import { rainTexture } from './textures';
+import { PAL } from '../art/palette';
+
+const hex = (s: string): number => parseInt(s.slice(1), 16);
 
 export interface ThemeConfig {
   id: ThemeId;
@@ -29,16 +32,16 @@ export const THEMES: Record<ThemeId, ThemeConfig> = {
   daylight: {
     id: 'daylight',
     name: 'Daylight GP',
-    sky: 0x79b6e8,
-    fog: 0x9fcbea,
+    sky: hex(PAL.SKY_MID),
+    fog: hex(PAL.SKY_LOW),
     fogDensity: 0.0016,
-    hemiSky: 0xbfe4ff,
-    hemiGround: 0x4a5a3a,
+    hemiSky: hex(PAL.SKY_LOW),
+    hemiGround: hex(PAL.GRASS_MID),
     hemiIntensity: 1.05,
-    sunColor: 0xfff3d6,
+    sunColor: hex(PAL.SUN_CREAM),
     sunIntensity: 2.1,
     sunPos: [180, 260, 120],
-    ambient: 0x8090a8,
+    ambient: hex(PAL.FOG),
     ambientIntensity: 0.5,
     ground: 'grass',
     wet: false,
@@ -46,7 +49,7 @@ export const THEMES: Record<ThemeId, ThemeConfig> = {
     lights: false,
     rain: false,
     kerbGlow: 0,
-    sunDisc: 0xfff3c4,
+    sunDisc: hex(PAL.SUN_CREAM),
   },
   sunset: {
     id: 'sunset',
@@ -137,7 +140,7 @@ export function createRain(): RainSystem {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const mat = new THREE.PointsMaterial({
     map: rainTexture(),
-    color: 0xcfe4ff,
+    color: hex(PAL.RAIN_LIGHT),
     size: 0.55,
     sizeAttenuation: true,
     transparent: true,
@@ -179,16 +182,19 @@ export function createRain(): RainSystem {
 }
 
 export function skyGradient(theme: ThemeConfig): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(1200, 16, 10);
+  // Low-poly sky dome with a hard, banded gradient (APEX PIXELS: no smooth haze).
+  const geo = new THREE.SphereGeometry(1200, 24, 10);
   const colors: number[] = [];
-  const top = new THREE.Color(theme.sky);
-  const bottom = new THREE.Color(theme.fog);
+  const horizon = new THREE.Color(theme.fog);
+  const zenith = new THREE.Color(theme.sky);
+  const bands = 6;
   const pos = geo.attributes.position;
   const tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i) / 1200;
     const t = THREE.MathUtils.clamp(y * 0.5 + 0.55, 0, 1);
-    tmp.copy(bottom).lerp(top, t);
+    const q = Math.min(1, Math.floor(t * bands) / (bands - 1));
+    tmp.copy(horizon).lerp(zenith, q);
     colors.push(tmp.r, tmp.g, tmp.b);
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -201,5 +207,14 @@ export function skyGradient(theme: ThemeConfig): THREE.Mesh {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = -10;
+  // Hard-edged sun disc, fixed in the dome, not a bloom or gradient glow.
+  const sun = new THREE.Mesh(
+    new THREE.CircleGeometry(64, 10),
+    new THREE.MeshBasicMaterial({ color: theme.sunDisc, fog: false, depthWrite: false }),
+  );
+  sun.position.set(0.42, 0.5, -0.76).normalize().multiplyScalar(1050);
+  sun.lookAt(0, 0, 0);
+  sun.renderOrder = -9;
+  mesh.add(sun);
   return mesh;
 }

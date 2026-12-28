@@ -10,6 +10,13 @@ export interface CircuitSceneryAnchor {
 
 /** Circuit-specific landmark anchors around the lap (fraction 0..1). */
 const PROFILES: Record<string, CircuitSceneryAnchor[]> = {
+  'builtin-harbor': [
+    { kind: 'water', at: 0.06, side: -1, scale: 2.6 },
+    { kind: 'water', at: 0.42, side: 1, scale: 2.4 },
+    { kind: 'water', at: 0.78, side: -1, scale: 2.8 },
+    { kind: 'billboard', at: 0.31, side: 1, scale: 1.0 },
+    { kind: 'billboard', at: 0.74, side: 1, scale: 1.0 },
+  ],
   'builtin-singapore': [
     { kind: 'water', at: 0.03, side: 1, scale: 2.1 },
     { kind: 'building', at: 0.10, side: -1, scale: 2.8 },

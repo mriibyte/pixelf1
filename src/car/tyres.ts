@@ -1,3 +1,5 @@
+import { TYRE_COLORS } from '../art/palette';
+
 export type TyreCompound = 'soft' | 'medium' | 'hard' | 'inter' | 'wet';
 
 export interface TyreSpec {
@@ -19,7 +21,7 @@ export const TYRES: Record<TyreCompound, TyreSpec> = {
     id: 'soft',
     label: 'SOFT',
     short: 'S',
-    color: '#ff3b3b',
+    color: TYRE_COLORS.soft,
     grip: 1.12,
     wearRate: 2.7,
     wetMul: 0.84,
@@ -29,7 +31,7 @@ export const TYRES: Record<TyreCompound, TyreSpec> = {
     id: 'medium',
     label: 'MEDIUM',
     short: 'M',
-    color: '#ffd447',
+    color: TYRE_COLORS.medium,
     grip: 1,
     wearRate: 1.2,
     wetMul: 0.86,
@@ -39,7 +41,7 @@ export const TYRES: Record<TyreCompound, TyreSpec> = {
     id: 'hard',
     label: 'HARD',
     short: 'H',
-    color: '#e8e8ee',
+    color: TYRE_COLORS.hard,
     grip: 0.935,
     wearRate: 0.6,
     wetMul: 0.86,
@@ -49,7 +51,7 @@ export const TYRES: Record<TyreCompound, TyreSpec> = {
     id: 'inter',
     label: 'INTERMEDIATE',
     short: 'I',
-    color: '#39d353',
+    color: TYRE_COLORS.inter,
     grip: 0.93,
     wearRate: 1.5,
     wetMul: 1.02,
@@ -59,7 +61,7 @@ export const TYRES: Record<TyreCompound, TyreSpec> = {
     id: 'wet',
     label: 'FULL WET',
     short: 'W',
-    color: '#3b7bff',
+    color: TYRE_COLORS.wet,
     grip: 0.86,
     wearRate: 1.8,
     wetMul: 1.14,

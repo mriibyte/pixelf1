@@ -13,7 +13,7 @@ jobs:
   build:
     name: TypeScript, unit tests and browser smoke tests
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,6 +32,17 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        run: npx playwright install --with-deps chromium
+
+      - name: Mobile Playwright layout tests
+        timeout-minutes: 15
+        run: >-
+          npx playwright test tests/e2e/mobile_layout.spec.ts tests/e2e/touch_layout.spec.ts
+          --trace retain-on-failure
+          --output=artifacts/playwright-mobile
 
       - name: Set up Firefox
         id: firefox
@@ -95,5 +106,17 @@ jobs:
         with:
           name: apex-smoke-failure
           path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Playwright mobile failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-playwright-mobile-failure
+          path: |
+            artifacts/playwright-mobile/
+            test-results/
+            docs/art-audit/phase2/mobile/
           if-no-files-found: ignore
           retention-days: 14

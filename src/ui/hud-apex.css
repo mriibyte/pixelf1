@@ -1,0 +1,480 @@
+/* APEX PIXELS HUD: pixel fonts, flat palette panels, and the phone layout fix.
+   Scoped to #hud so menus keep their existing styles. Loaded last. */
+
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('../assets/fonts/silkscreen-400-latin.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('../assets/fonts/silkscreen-700-latin.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+body #hud {
+  /* Readable data face: pixel numerals are ambiguous at HUD size (#23 read as #88). */
+  --hud-data: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+  --hud-bg: rgba(11, 13, 19, 0.88);
+  --hud-line: #3D4759;
+  --hud-paper: #F4EFDF;
+  --hud-muted: #A3B0BD;
+  --hud-yellow: #E7BC3A;
+  --hud-red: #D63B32;
+  --hud-sky: #58A6DF;
+  --lime: #E7BC3A;
+  --apex-lime: #E7BC3A;
+  --ink: #F4EFDF;
+  --apex-ink: #F4EFDF;
+  --line-soft: #3D4759;
+  font-family: var(--hud-data);
+  color: var(--hud-paper);
+}
+
+/* Flat, hard-edged broadcast panels (no blur, no neon glow). */
+body #hud .panel,
+body #hud .tower,
+body #hud .pitbox,
+body #hud .hud-air,
+body #hud .toast,
+body #hud .hud-camera {
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-line);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(11, 13, 19, 0.55);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--hud-paper);
+}
+body #hud .hud-pos,
+body #hud .hud-lap {
+  border-left: 3px solid var(--hud-yellow);
+}
+body #hud .hud-pos .posbig {
+  color: var(--hud-yellow);
+}
+body #hud .lbl,
+body #hud .tower-head,
+body #hud .tower-live,
+body #hud .air-lbl,
+body #hud .unit,
+body #hud .toast,
+body #hud .hud-help,
+body #hud .hud-camera {
+  font-family: 'Silkscreen', monospace;
+  color: var(--hud-muted);
+  text-shadow: none;
+  letter-spacing: 0.04em;
+}
+body #hud .lbl {
+  font-size: 8px;
+  font-weight: 700;
+}
+body #hud .posbig,
+body #hud .lapbig,
+body #hud .speedbig,
+body #hud .gearbig,
+body #hud .tyrebig,
+body #hud .trow,
+body #hud .trow b,
+body #hud .trow .sectors span,
+body #hud .sub,
+body #hud .weather-state,
+body #hud .tower-row,
+body #hud .tower-row span,
+body #hud .tower-row b,
+body #hud .tower-row em,
+body #hud .pitbox,
+body #hud .pitbox b,
+body #hud .pitbox span {
+  font-family: var(--hud-data);
+  font-variant-numeric: tabular-nums;
+  text-shadow: none;
+}
+body #hud .posbig {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+}
+body #hud .lapbig {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+body #hud .speedbig {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 0.9;
+  color: var(--hud-paper);
+}
+body #hud .gearbig {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+}
+body #hud .tyrebig {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+body #hud .trow {
+  color: var(--hud-muted);
+  font-size: 10px;
+  line-height: 1.25;
+}
+body #hud .trow b {
+  color: var(--hud-paper);
+  font-size: 12px;
+  font-weight: 700;
+}
+body #hud .trow .sectors span {
+  color: var(--hud-paper);
+  font-size: 9px;
+}
+body #hud .trow .sectors span.pb {
+  color: var(--hud-paper);
+  background: var(--hud-line);
+  padding: 0 2px;
+}
+body #hud .trow .sectors span.sb {
+  color: #0B0D13;
+  background: var(--hud-yellow);
+  padding: 0 2px;
+}
+body #hud .sub {
+  color: var(--hud-muted);
+  font-size: 8px;
+}
+body #hud .unit {
+  font-size: 7px;
+}
+body #hud .weather-state {
+  color: var(--hud-sky);
+  font-size: 11px;
+  font-weight: 700;
+}
+body #hud .trackname {
+  font-family: var(--hud-data);
+  font-size: 10px;
+  color: var(--hud-paper);
+  text-shadow: none;
+}
+
+/* Charge and tyre bars: real child widths, not inline gradients. */
+body #hud .ersbar,
+body #hud .tyrebar {
+  background: #262C3A !important;
+  border: 1px solid var(--hud-line) !important;
+  border-radius: 0 !important;
+  height: 6px;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+body #hud .ersbar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--hud-yellow);
+}
+body #hud .ersbar span.active {
+  background: var(--hud-sky);
+}
+body #hud .ersbar span.low {
+  background: var(--hud-red);
+}
+body #hud .tyrebar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--tyre-fill, var(--hud-yellow));
+}
+body #hud .tyrebar span.worn {
+  background: var(--hud-red);
+}
+
+/* Timing tower: compact flat table. */
+body #hud .tower {
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-line);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(11, 13, 19, 0.55);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body #hud .tower-head {
+  color: var(--hud-paper);
+  border-bottom: 1px solid var(--hud-line);
+  font-size: 8px;
+}
+body #hud .tower-live {
+  color: var(--hud-yellow);
+}
+body #hud .tower-row {
+  border-bottom: 1px solid rgba(61, 71, 89, 0.55);
+  color: var(--hud-paper);
+  font-size: 10px;
+}
+body #hud .tower-row.me {
+  background: rgba(231, 188, 58, 0.16);
+  box-shadow: inset 3px 0 0 var(--hud-yellow);
+}
+body #hud .tower-pos,
+body #hud .tower-num {
+  color: var(--hud-muted);
+}
+body #hud .tower-gap,
+body #hud .tower-best {
+  color: var(--hud-paper);
+}
+body #hud .tower-pen {
+  color: var(--hud-red);
+}
+body #hud .tower-tyre {
+  background: transparent;
+}
+
+body #hud .hud-help {
+  color: var(--hud-muted);
+  font-size: 7px;
+}
+body #hud .airbar {
+  border-radius: 0;
+  border-color: var(--hud-line);
+  background: #262C3A;
+}
+body #hud .air-zero {
+  background: var(--hud-paper);
+}
+body #hud .pitbox {
+  background: var(--hud-bg);
+}
+body #hud .pchip.sel {
+  outline-color: var(--hud-yellow);
+}
+
+/* ---------------- phone / touch landscape layout ---------------- */
+/* `.hud-top` becomes a layout pass-through so each top panel can be pinned
+   without the flex row wrapping into the timing tower. */
+html.touch-ui body #hud .hud-top {
+  display: contents;
+}
+html.touch-ui body #hud .hud-top > .panel {
+  position: absolute;
+  top: 4px;
+  height: 44px;
+  min-height: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
+  min-width: 0;
+  flex: none;
+}
+html.touch-ui body #hud .hud-pos {
+  left: 6px;
+  width: 72px;
+}
+html.touch-ui body #hud .hud-lap {
+  left: 84px;
+  width: 62px;
+}
+html.touch-ui body #hud .hud-times {
+  left: 152px;
+  width: 146px;
+}
+html.touch-ui body #hud .hud-track {
+  left: 304px;
+  right: 280px;
+  width: auto;
+}
+html.touch-ui body #hud .hud-weather {
+  right: 178px;
+  width: 92px;
+  min-width: 0;
+}
+html.touch-ui body #hud .hud-top .hud-pos .lbl,
+html.touch-ui body #hud .hud-top .hud-lap .lbl {
+  font-size: 8px;
+  line-height: 1;
+}
+html.touch-ui body #hud .hud-pos .posbig {
+  font-size: 17px;
+}
+html.touch-ui body #hud .hud-lap .lapbig {
+  font-size: 15px;
+}
+html.touch-ui body #hud .hud-times .trow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  line-height: 11px;
+  white-space: nowrap;
+}
+html.touch-ui body #hud .hud-times .trow span {
+  font-family: 'Silkscreen', monospace;
+  font-size: 7px;
+  color: var(--hud-muted);
+}
+html.touch-ui body #hud .hud-times .trow b {
+  font-size: 10px;
+  line-height: 11px;
+}
+html.touch-ui body #hud .hud-times .trow.sectors {
+  gap: 4px;
+  justify-content: flex-start;
+}
+html.touch-ui body #hud .hud-times .trow.sectors span {
+  font-family: var(--hud-data);
+  font-size: 9px;
+  color: var(--hud-paper);
+}
+html.touch-ui body #hud .hud-top .trackname {
+  font-size: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.touch-ui body #hud .hud-top .hud-track .lbl,
+html.touch-ui body #hud .hud-top .hud-track .sub {
+  font-size: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.touch-ui body #hud .hud-top .hud-weather .sub {
+  max-width: 80px;
+  font-size: 7px;
+}
+html.touch-ui body #hud .hud-top .hud-weather .weather-state {
+  font-size: 10px;
+}
+
+/* Timing tower sits below the pinned top strip and above the bottom panels. */
+html.touch-ui body #hud .tower {
+  position: absolute;
+  top: 54px;
+  left: 6px;
+  right: auto;
+  bottom: auto;
+  width: 152px;
+  max-height: calc(100vh - 242px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+html.touch-ui body #hud .tower-head {
+  flex: none;
+  padding: 3px 5px;
+  font-size: 7px;
+}
+html.touch-ui body #hud .tower-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+html.touch-ui body #hud .tower-row {
+  font-size: 8px;
+  padding: 1px 4px;
+  min-height: 15px;
+}
+html.touch-ui body #hud .tower-row:not(.quali) {
+  grid-template-columns: 17px 20px minmax(0, 1fr) 30px 9px;
+  gap: 2px;
+}
+html.touch-ui body #hud .tower-row.quali {
+  grid-template-columns: 22px 18px minmax(40px, 1fr) 54px 44px;
+  gap: 2px;
+}
+html.touch-ui body #hud .tower-pos,
+html.touch-ui body #hud .tower-name,
+html.touch-ui body #hud .tower-gap,
+html.touch-ui body #hud .tower-num,
+html.touch-ui body #hud .tower-pen,
+html.touch-ui body #hud .tower-tyre {
+  font-size: 8px;
+}
+html.touch-ui body #hud .tower-row.quali .tower-best {
+  font-size: 8px;
+}
+
+html.touch-ui body #hud .hud-bottom {
+  bottom: 124px;
+  left: 6px;
+  right: 6px;
+  gap: 4px;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+html.touch-ui body #hud .hud-bottom .panel {
+  height: 58px;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  margin: 0;
+  flex: none;
+}
+html.touch-ui body #hud .gearbox {
+  min-width: 48px;
+  width: 50px;
+}
+html.touch-ui body #hud .speedo:not(.gearbox) {
+  min-width: 82px;
+  width: 88px;
+}
+html.touch-ui body #hud .hud-ers {
+  min-width: 88px;
+  width: 92px;
+}
+html.touch-ui body #hud .hud-tyre {
+  min-width: 84px;
+  width: 88px;
+}
+html.touch-ui body #hud .hud-bottom .minimap-panel {
+  margin-left: auto;
+  padding: 2px;
+  width: 86px;
+}
+html.touch-ui body #hud #h-minimap {
+  width: 82px;
+  height: 52px;
+  display: block;
+}
+html.touch-ui body #hud .speedbig {
+  font-size: 26px;
+}
+html.touch-ui body #hud .gearbig {
+  font-size: 22px;
+}
+html.touch-ui body #hud .tyrebig {
+  font-size: 16px;
+}
+html.touch-ui body #hud .hud-bottom .lbl {
+  font-size: 7px;
+  line-height: 1;
+}
+html.touch-ui body #hud .hud-bottom .sub {
+  font-size: 7px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.touch-ui body #hud .hud-bottom .unit {
+  font-size: 7px;
+}
+html.touch-ui body #hud .pitbox {
+  top: 54px;
+}
+html.touch-ui body #hud .toast {
+  bottom: 196px;
+}

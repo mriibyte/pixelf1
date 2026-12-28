@@ -319,6 +319,13 @@ export class Hud {
           ? 'NO RAIN IMMINENT · ' + weather.rainChance + '% CHANCE'
           : 'NO RAIN FORECAST';
     set('h-weather-forecast', weatherForecast);
+    const weatherPanel = this.els['h-weather-state']?.closest('.hud-weather');
+    const weatherMatters =
+      weather.condition !== 'dry' ||
+      weather.rainIntensity > 0.02 ||
+      weather.wetness > 0.02 ||
+      (weather.etaSeconds != null && weather.etaSeconds <= 20);
+    weatherPanel?.classList.toggle('matters', weatherMatters);
     set('h-best', formatTime(s.bestLap));
     set('h-speed', String(Math.round(s.speed)));
     set('h-gear', s.speed < 1 ? 'N' : String(s.gear));
@@ -329,8 +336,7 @@ export class Hud {
       const percent = Math.round(charge * 100);
       const bar = ers.parentElement;
       bar?.setAttribute('aria-valuenow', String(percent));
-      if (bar) bar.style.background = `linear-gradient(90deg, var(--lime) 0%, var(--lime) ${percent}%, #28332d ${percent}%, #28332d 100%)`;
-      ers.style.width = '0%';
+      ers.style.width = `${percent}%`;
       set('h-boost', `${s.boostActive ? 'DEPLOY' : 'CHARGE'} · ${percent}%`);
       ers.classList.toggle('active', s.boostActive);
       ers.classList.toggle('low', s.ers < 0.2);
@@ -346,8 +352,8 @@ export class Hud {
       const percent = Math.round(tyreLife * 100);
       const bar = wearEl.parentElement;
       bar?.setAttribute('aria-valuenow', String(percent));
-      if (bar) bar.style.background = `linear-gradient(90deg, ${s.tyre.color} 0%, ${s.tyre.color} ${percent}%, #28332d ${percent}%, #28332d 100%)`;
-      wearEl.style.width = '0%';
+      if (bar) bar.style.setProperty('--tyre-fill', s.tyre.color);
+      wearEl.style.width = `${percent}%`;
       wearEl.classList.toggle('worn', s.tyreWear > 0.72);
     }
     set(
@@ -418,7 +424,13 @@ export class Hud {
         this.lastTiming = s.timing;
         const rows = this.els['h-tower-rows'];
         if (rows) {
-          rows.innerHTML = s.timing
+          const touch = document.documentElement.classList.contains('touch-ui');
+          let shownTiming = s.timing;
+          if (touch) {
+            const me = s.timing.findIndex((r) => r.isPlayer);
+            if (me >= 0) shownTiming = s.timing.slice(Math.max(0, me - 1), me + 2);
+          }
+          rows.innerHTML = shownTiming
             .map((r) => {
               const spec = TYRES[r.tyre];
               const gap = s.mode === 'qualifying'
@@ -500,7 +512,9 @@ export class Hud {
       const dirtyEl = this.els['h-air-dirty'];
       if (towEl) towEl.style.width = `${Math.round(tow * 50)}%`;
       if (dirtyEl) dirtyEl.style.width = `${Math.round(dirty * 50)}%`;
-      air.classList.toggle('active', Math.max(tow, dirty) > 0.06);
+      const airMatters = Math.max(tow, dirty) > 0.06;
+      air.classList.toggle('active', airMatters);
+      air.classList.toggle('matters', airMatters);
       air.classList.toggle('tow', tow > dirty + 0.06);
       air.classList.toggle('dirty', dirty > tow + 0.06);
       const label = this.els['h-air-label'];
@@ -538,6 +552,11 @@ export class Hud {
     this.lights.forEach((dot, i) => {
       dot.classList.toggle('on', s.phase === 'countdown' && i < s.lightsOn);
     });
+
+    this.root.classList.toggle(
+      'pit-relevant',
+      Boolean(s.pitMessage || s.pit.inLane || s.pit.atBox || s.pit.serving),
+    );
 
     const er = this.els['h-extra'];
     if (er) {

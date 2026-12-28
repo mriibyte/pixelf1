@@ -13,6 +13,7 @@ import {
   type PathSample,
 } from './path';
 import { gridSlots } from './grid';
+import { racingLineOffsets } from '../game/racingLine';
 import {
   PIT_BAYS,
   PIT_BOX_AFTER_ENTRY,
@@ -30,14 +31,17 @@ import type { KerbStyle } from '../types';
 import type { ThemeConfig } from '../core/environment';
 import { isWithinPitLaneExclusionZone, type PointXZ } from './scenery';
 import { sceneryProfileFor } from './environmentProfiles';
+import { PAL } from '../art/palette';
 import {
   asphaltTexture,
   barrierTexture,
+  brakingBoardTexture,
   checkerTexture,
   concreteTexture,
   crowdTexture,
   drsTexture,
   grassTexture,
+  gravelTexture,
   gridSlotTexture,
   kerbTexture,
   pitBoxTexture,
@@ -145,6 +149,8 @@ interface StandMats {
   crowd: THREE.Material;
 }
 
+const hexColor = (s: string): number => parseInt(s.slice(1), 16);
+
 function buildGrandstand(length: number, tiers: number, mats: StandMats): THREE.Group {
   const g = new THREE.Group();
   const stepMat = mats.step;
@@ -154,40 +160,67 @@ function buildGrandstand(length: number, tiers: number, mats: StandMats): THREE.
     const step = new THREE.Mesh(new THREE.BoxGeometry(length, 0.95, 1.7), stepMat);
     step.position.set(0, 0.48 + t * 0.95, -t * 1.7);
     g.add(step);
-    const crowd = new THREE.Mesh(new THREE.PlaneGeometry(length * 0.96, 0.85), crowdMat);
+    const crowdGeo = new THREE.PlaneGeometry(length * 0.96, 0.82);
+    // Tile the 8 m crowd texture along the full length of the terrace.
+    const uv = crowdGeo.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (length / 8));
+    const crowd = new THREE.Mesh(crowdGeo, crowdMat);
     crowd.position.set(0, 0.5 + t * 0.95, -t * 1.7 + 0.86);
     g.add(crowd);
   }
   const topY = tiers * 0.95;
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(length + 1, 0.18, tiers * 1.7 + 1.5), roofMat);
-  roof.position.set(0, topY + 2.4, -(tiers * 1.7) / 2 + 0.4);
+  const depth = tiers * 1.7 + 1.5;
+  // Concrete back wall closes the terrace instead of leaving an open float.
+  const back = new THREE.Mesh(new THREE.BoxGeometry(length + 0.4, topY + 0.9, 0.3), stepMat);
+  back.position.set(0, (topY + 0.9) / 2, -(tiers - 1) * 1.7 - 0.95);
+  g.add(back);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(length + 1.4, 0.22, depth + 1.2), roofMat);
+  roof.position.set(0, topY + 2.55, -(tiers * 1.7) / 2 + 0.5);
   g.add(roof);
-  const pillarGeo = new THREE.BoxGeometry(0.22, 2.5, 0.22);
-  for (const x of [-length / 2 + 0.6, length / 2 - 0.6]) {
+  // Light front fascia and steel roof supports read against the dark roof.
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(length + 1.4, 0.34, 0.2), stepMat);
+  fascia.position.set(0, topY + 2.3, 1.25);
+  g.add(fascia);
+  const pillarGeo = new THREE.BoxGeometry(0.24, 2.55, 0.24);
+  for (const x of [-length / 2 + 0.7, 0, length / 2 - 0.7]) {
     const p = new THREE.Mesh(pillarGeo, roofMat);
-    p.position.set(x, topY + 1.2, 0.4);
+    p.position.set(x, topY + 1.25, 1.12);
     g.add(p);
   }
   return g;
 }
 
-function buildGarage(width: number, depth: number): THREE.Group {
+const GARAGE_STRIPES = [
+  PAL.KERB_RED, PAL.SKY_HIGH, PAL.GRASS_MID, PAL.KERB_YELLOW,
+  PAL.SUNSET_ORANGE, PAL.SKY_MID, PAL.SUNSET_CORAL,
+];
+
+function buildGarage(width: number, depth: number, index = 0): THREE.Group {
   const g = new THREE.Group();
-  const colors = ['#e63b2e', '#1e6bff', '#22d3a5', '#ffd23f', '#c084fc', '#f97316'];
-  const body = new THREE.MeshPhongMaterial({ color: 0xd8dde6, flatShading: true });
-  const roof = new THREE.MeshPhongMaterial({ color: 0x2b3342, flatShading: true });
-  const front = new THREE.MeshPhongMaterial({ color: 0x1a1f2a, flatShading: true });
+  const body = new THREE.MeshPhongMaterial({ color: hexColor(PAL.BONE), flatShading: true });
+  const roof = new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true });
+  const front = new THREE.MeshPhongMaterial({ color: hexColor(PAL.INK), flatShading: true });
+  const trim = new THREE.MeshPhongMaterial({ color: hexColor(PAL.STEEL), flatShading: true });
   const box = new THREE.Mesh(new THREE.BoxGeometry(width, 4, depth), body);
   box.position.y = 2;
   g.add(box);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.36, 3.2), front);
   face.position.set(0, 1.7, depth / 2 + 0.02);
   g.add(face);
+  // Door frame strips give the bay opening a readable pixel outline.
+  for (const x of [-width * 0.19, width * 0.19]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.4, 0.18), trim);
+    post.position.set(x, 1.7, depth / 2 + 0.05);
+    g.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(width * 0.38 + 0.22, 0.22, 0.18), trim);
+  lintel.position.set(0, 3.4, depth / 2 + 0.05);
+  g.add(lintel);
   const stripe = new THREE.Mesh(
     new THREE.BoxGeometry(width, 0.5, 0.2),
-    new THREE.MeshPhongMaterial({ color: colors[Math.floor(Math.random() * colors.length)], flatShading: true }),
+    new THREE.MeshPhongMaterial({ color: hexColor(GARAGE_STRIPES[index % GARAGE_STRIPES.length]), flatShading: true }),
   );
-  stripe.position.set(0, 4.1, depth / 2);
+  stripe.position.set(0, 4.12, depth / 2);
   g.add(stripe);
   const top = new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, 0.3, depth + 0.8), roof);
   top.position.y = 4.3;
@@ -326,6 +359,7 @@ export function buildCircuit(
   const group = new THREE.Group();
   const env = def.environment ?? {};
   const urban = def.id === 'builtin-singapore' || def.id === 'builtin-monaco';
+  const harbor = def.id === 'builtin-harbor';
   const startOffset = Math.max(0, Math.min(0.98, env.startOffset ?? 0));
   const rotate = <T>(values: T[], amount: number): T[] => {
     if (!values.length || amount <= 0) return values.slice();
@@ -376,16 +410,16 @@ export function buildCircuit(
   };
 
   const sceneryMats = {
-    concrete: track(new THREE.MeshPhongMaterial({ color: 0x89929b, flatShading: true })),
-    building: track(new THREE.MeshPhongMaterial({ color: 0x8999a8, flatShading: true })),
-    hotel: track(new THREE.MeshPhongMaterial({ color: 0xd2c6b0, flatShading: true })),
-    window: track(new THREE.MeshPhongMaterial({ color: 0x244058, emissive: theme.id === 'night' ? 0x182b42 : 0x07101a, flatShading: true })),
-    steel: track(new THREE.MeshPhongMaterial({ color: 0x535d69, flatShading: true })),
-    foliage: track(new THREE.MeshPhongMaterial({ color: theme.ground === 'sand' ? 0x9c8153 : 0x416b4d, flatShading: true })),
-    trunk: track(new THREE.MeshPhongMaterial({ color: 0x604632, flatShading: true })),
-    board: track(new THREE.MeshPhongMaterial({ color: 0xcbd0d8, flatShading: true })),
-    water: track(new THREE.MeshPhongMaterial({ color: 0x1d627e, emissive: 0x0a2938, shininess: 90, specular: 0x9fc4e8, side: THREE.DoubleSide })),
-    roof: track(new THREE.MeshPhongMaterial({ color: 0x333c4a, flatShading: true })),
+    concrete: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.FOG), flatShading: true })),
+    building: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.SAND_HAZE), flatShading: true })),
+    hotel: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.BONE), flatShading: true })),
+    window: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.SKY_HIGH), emissive: theme.id === 'night' ? hexColor(PAL.SKY_MID) : hexColor(PAL.INK), flatShading: true })),
+    steel: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.STEEL), flatShading: true })),
+    foliage: track(new THREE.MeshPhongMaterial({ color: theme.ground === 'sand' ? hexColor(PAL.SAND_HAZE) : hexColor(PAL.GRASS_MID), flatShading: true })),
+    trunk: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true })),
+    board: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.PAPER), flatShading: true })),
+    water: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.SKY_MID), emissive: hexColor(PAL.NIGHT_BLUE), shininess: 60, specular: hexColor(PAL.SKY_LOW), side: THREE.DoubleSide })),
+    roof: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true })),
   };
   const addBox = (parent: THREE.Group, w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number): void => {
     const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), material);
@@ -421,11 +455,13 @@ export function buildCircuit(
       const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32 * q, 0.48 * q, h * 0.46, 6)), sceneryMats.trunk);
       trunk.position.y = h * 0.23;
       prop.add(trunk);
-      const crown1 = new THREE.Mesh(track(new THREE.ConeGeometry(2.5 * q, h * 0.58, 7)), sceneryMats.foliage);
+      const crown1 = new THREE.Mesh(track(new THREE.IcosahedronGeometry(2.9 * q, 0)), sceneryMats.foliage);
+      crown1.scale.set(1, 0.85, 1);
       crown1.position.y = h * 0.62;
       prop.add(crown1);
-      const crown2 = new THREE.Mesh(track(new THREE.ConeGeometry(1.8 * q, h * 0.46, 7)), sceneryMats.foliage);
-      crown2.position.y = h * 0.87;
+      const crown2 = new THREE.Mesh(track(new THREE.IcosahedronGeometry(2.0 * q, 0)), sceneryMats.foliage);
+      crown2.position.y = h * 0.86;
+      crown2.rotation.y = 0.6;
       prop.add(crown2);
     } else if (kind === 'billboard') {
       addBox(prop, 0.45 * q, 4.8 * q, 0.45 * q, sceneryMats.steel, -4.6 * q, 2.4 * q, 0);
@@ -461,9 +497,10 @@ export function buildCircuit(
   const groundMat = track(
     new THREE.MeshPhongMaterial({
       map: groundTex,
-      color: theme.id === 'night' ? 0x5a6070 : 0xffffff,
+      color: theme.id === 'night' ? hexColor(PAL.MIST) : 0xffffff,
       flatShading: false,
-      shininess: theme.wet ? 20 : 2,
+      shininess: theme.wet ? 12 : 2,
+      specular: theme.wet ? hexColor(PAL.RAIN_SLATE) : 0x000000,
     }),
   );
   const ground = new THREE.Mesh(
@@ -525,8 +562,8 @@ export function buildCircuit(
       map: asphaltTex,
       flatShading: true,
       side: THREE.DoubleSide,
-      shininess: theme.wet ? 110 : 14,
-      specular: theme.wet ? 0x9fc4e8 : 0x2a2a30,
+      shininess: theme.wet ? 16 : 12,
+      specular: theme.wet ? hexColor(PAL.TARMAC) : hexColor(PAL.SLATE),
     }),
   );
   asphaltMat.name = 'road-asphalt';
@@ -537,9 +574,9 @@ export function buildCircuit(
       aY: (c) => c.y,
       bY: (c) => c.y,
       along: 'v',
-      alongScale: 1 / 6,
+      alongScale: 1 / 16,
       acrossMin: 0,
-      acrossMax: settings.width / 6,
+      acrossMax: settings.width / 16,
       closed: true,
       lift,
     }),
@@ -547,8 +584,42 @@ export function buildCircuit(
   );
   group.add(asphalt);
 
+  // Darker rubber racing line following the same offset the AI drives.
+  const lineOff = racingLineOffsets(path);
+  const raceLineMat = track(
+    new THREE.MeshBasicMaterial({
+      color: hexColor(PAL.CHARCOAL),
+      transparent: true,
+      opacity: theme.wet ? 0.36 : 0.48,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  raceLineMat.name = 'road-racing-line';
+  const raceLineHalf = 1.0;
+  const racingLine = new THREE.Mesh(
+    buildStrip(path.samples, {
+      aOff: (i) => lineOff[i] - raceLineHalf,
+      bOff: (i) => lineOff[i] + raceLineHalf,
+      aY: (c) => c.y + 0.022,
+      bY: (c) => c.y + 0.022,
+      along: 'v',
+      alongScale: 1 / 16,
+      acrossMin: 0,
+      acrossMax: 1,
+      closed: true,
+      lift,
+    }),
+    raceLineMat,
+  );
+  racingLine.name = 'road-racing-line';
+  racingLine.renderOrder = 1;
+  group.add(racingLine);
+
   // white edge lines
-  const lineMat = track(new THREE.MeshPhongMaterial({ color: 0xf2f2f2, flatShading: true }));
+  const lineMat = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.PAPER), flatShading: true }));
   const edgeGeos: THREE.BufferGeometry[] = [];
   for (const sign of [-1, 1]) {
     const geo = buildStrip(path.samples, {
@@ -573,7 +644,7 @@ export function buildCircuit(
   const shoulderMat = track(
     new THREE.MeshPhongMaterial({
       map: shoulderTex,
-      color: theme.ground === 'sand' ? 0xffffff : 0xd9e4cf,
+      color: 0xffffff,
       flatShading: true,
       side: THREE.DoubleSide,
     }),
@@ -588,10 +659,10 @@ export function buildCircuit(
       aOff: sign * hw,
       // Keep the grass apron on its own side of the gap between nearby roads.
       bOff: outerOff,
-      aY: (c) => c.y - 0.02,
-      // The outer edge meets the terrain mesh (or the raised bridge deck edge)
-      // instead of dropping to a fixed flat plane.
-      bY: (c, i) => {
+                aY: (c) => c.y - 0.03,
+          // The outer edge meets the terrain mesh (or the raised bridge deck edge)
+          // instead of dropping to a fixed flat plane.
+          bY: (c, i) => {
         const sample = path.sample(i);
         const off = outerOff(i);
         if (path.isBridgeRaised(i)) return c.y - 0.45;
@@ -617,10 +688,12 @@ export function buildCircuit(
       m = track(
         new THREE.MeshPhongMaterial({
           map: tex,
+          color: 0xffffff,
           flatShading: true,
           side: THREE.DoubleSide,
-          emissive: new THREE.Color(0x000000).setScalar(theme.kerbGlow),
-          shininess: theme.wet ? 90 : 30,
+          emissive: new THREE.Color(theme.kerbGlow > 0 ? hexColor(PAL.KERB_YELLOW) : 0x000000).multiplyScalar(theme.kerbGlow),
+          shininess: theme.wet ? 16 : 22,
+          specular: theme.wet ? hexColor(PAL.TARMAC) : hexColor(PAL.SLATE),
         }),
       );
       m.name = 'road-kerb';
@@ -628,8 +701,8 @@ export function buildCircuit(
     }
     return m;
   };
-  const gravelTex = track(concreteTexture());
-  const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xc8b795, flatShading: true, side: THREE.DoubleSide }));
+  const gravelTex = track(gravelTexture());
+  const gravelMat = track(new THREE.MeshPhongMaterial({ map: gravelTex, color: 0xffffff, flatShading: true, side: THREE.DoubleSide, shininess: 2 }));
 
   interface KerbPlan {
     a: number;
@@ -700,7 +773,7 @@ export function buildCircuit(
             ),
           bOff: (i: number) =>
             sign * safeLateralOffset(
-              clearance[path.wrap(i)], hw, hw + kerbWidth + 6.8, 0.25,
+              clearance[path.wrap(i)], hw, hw + 7, 0.25,
               sideClearanceLimit(path, clearance[path.wrap(i)], i, sign, 0.25),
             ),
           // Flat and just clear of the grass apron across its whole width.
@@ -762,16 +835,17 @@ export function buildCircuit(
     );
   const barrierTex = track(barrierTexture());
   const barrierStyle = env.barrierStyle ?? settings.barrierStyle ?? 'armco';
-  const barrierTint = barrierStyle === 'concrete' ? 0xa4a7a9
-    : barrierStyle === 'tecpro' ? 0xe5a24d
-    : barrierStyle === 'street' ? 0x555d64
-    : 0x8fa4aa;
+  const barrierTint = barrierStyle === 'concrete' ? hexColor(PAL.FOG)
+    : barrierStyle === 'tecpro' ? hexColor(PAL.KERB_YELLOW)
+    : barrierStyle === 'street' ? hexColor(PAL.STEEL)
+    : 0xffffff;
   const barrierMat = track(new THREE.MeshPhongMaterial({
     map: barrierStyle === 'concrete' ? undefined : barrierTex,
     color: barrierTint,
     flatShading: true,
     side: THREE.DoubleSide,
-    shininess: barrierStyle === 'tecpro' ? 28 : 12,
+    shininess: barrierStyle === 'tecpro' ? 18 : 8,
+    specular: hexColor(PAL.SLATE),
   }));
   const runoffWidth = Math.max(2, Math.min(22, env.runoffWidth ?? settings.runoffWidth ?? 6));
   // along the pit lane the right barrier is pushed out to make room for it
@@ -801,12 +875,12 @@ export function buildCircuit(
         ? Math.max(GROUND_Y + 0.05, c.y - 1.05)
         : barrierStyle === 'tecpro'
           ? Math.max(GROUND_Y + 0.05, c.y - 0.35)
-          : c.y + 0.08,
+          : c.y + 0.02,
     bY: (c) => c.y + (
       barrierStyle === 'street' ? 3.15
         : barrierStyle === 'concrete' ? 1.35
           : barrierStyle === 'tecpro' ? 0.95
-            : 0.9
+            : 1.02
     ),
     along: 'u',
     alongScale: 1 / 9,
@@ -840,10 +914,41 @@ export function buildCircuit(
     group.add(board);
   }
 
+  // ---- Harbor Point braking boards at corner entries -------------------
+  if (harbor) {
+    const boardGeo = track(new THREE.PlaneGeometry(1.8, 1.35));
+    for (const [label, distance] of [['100', 100], ['50', 50]] as const) {
+      const matrices: THREE.Matrix4[] = [];
+      const tmp = new THREE.Object3D();
+      for (const [a] of kerbRuns(path)) {
+        const idx = path.wrap(a - Math.round(distance / path.spacing));
+        const s = path.sample(idx);
+        const outside: 1 | -1 = s.curvature > 0 ? -1 : 1;
+        const want = hw + Math.min(runoffWidth, 8) + 1.8;
+        const off = safeLateralOffset(
+          clearance[idx], hw, want, 0.5,
+          sideClearanceLimit(path, clearance[idx], idx, outside, 0.5),
+        );
+        if (off < want - 0.01) continue;
+        const px = s.pos.x + s.right.x * outside * off;
+        const pz = s.pos.z + s.right.z * outside * off;
+        tmp.position.set(px, path.terrainY(px, pz) + 1.55, pz);
+        tmp.rotation.set(0, Math.atan2(-s.tangent.x, -s.tangent.z), 0);
+        tmp.updateMatrix();
+        matrices.push(tmp.matrix.clone());
+      }
+      if (!matrices.length) continue;
+      const mat = track(new THREE.MeshBasicMaterial({ map: track(brakingBoardTexture(label)), side: THREE.DoubleSide }));
+      const boards = new THREE.InstancedMesh(boardGeo, mat, matrices.length);
+      matrices.forEach((m, i) => boards.setMatrixAt(i, m));
+      group.add(boards);
+    }
+  }
+
   // ---- DRS zones ---------------------------------------------------------
   // Auto-detected on the straights between corners, painted green at the
   // edges with a board at the detection point.
-  const drsPaint = track(new THREE.MeshBasicMaterial({ color: 0x2bd47a }));
+  const drsPaint = track(new THREE.MeshBasicMaterial({ color: hexColor(PAL.GRASS_LIGHT) }));
   const drsBoardMat = track(
     new THREE.MeshPhongMaterial({ map: track(drsTexture()), flatShading: true }),
   );
@@ -909,11 +1014,19 @@ export function buildCircuit(
 
   const slotTex = track(gridSlotTexture());
   const slotMat = track(
-    new THREE.MeshBasicMaterial({ map: slotTex, transparent: true, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      map: slotTex,
+      color: theme.id === 'night' ? hexColor(PAL.BONE) : 0xffffff,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
   );
   for (const slot of gridSlots(path, 10)) {
     const holder = new THREE.Group();
-    holder.position.set(slot.pos.x, slot.pos.y + 0.04, slot.pos.z);
+    holder.position.set(slot.pos.x, slot.pos.y + 0.05, slot.pos.z);
     holder.rotation.order = 'YXZ';
     holder.rotation.set(-path.roadPitch(slot.index, slot.yaw), slot.yaw, 0);
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6), slotMat);
@@ -999,7 +1112,7 @@ export function buildCircuit(
   // painted lane edges and a dashed centre line, so the lane reads as a road.
   // Two lanes: a fast through lane on the wall side and a service lane on the
   // garage side, so a car can pass one that is stopped in its bay.
-  const laneLineMat = track(new THREE.MeshBasicMaterial({ color: 0xf4f6fa }));
+  const laneLineMat = track(new THREE.MeshBasicMaterial({ color: hexColor(PAL.PAPER) }));
   for (const off of [pitLane.inner + 0.55, pitLane.fastLane + (pitLane.serviceLane - pitLane.fastLane) * 0.5, pitLane.outer - 1.15]) {
     group.add(
       new THREE.Mesh(
@@ -1037,7 +1150,7 @@ export function buildCircuit(
   // pit walls are solid blocks rather than flat strips, so they read as walls
   // from the cockpit, with a red cap along the top edge
   const wallCapMat = track(
-    new THREE.MeshPhongMaterial({ color: 0xd8342b, flatShading: true }),
+    new THREE.MeshPhongMaterial({ color: hexColor(PAL.KERB_RED), flatShading: true }),
   );
   const buildPitWall = (
     seq: PathSample[],
@@ -1081,7 +1194,7 @@ export function buildCircuit(
   // separating lane from circuit is built here: it stops short at each end,
   // where cars cross in and out
   const pitInnerMat = track(
-    new THREE.MeshPhongMaterial({ color: 0xe4e9f2, flatShading: true }),
+    new THREE.MeshPhongMaterial({ color: hexColor(PAL.BONE), flatShading: true }),
   );
   group.add(
     buildPitWall(
@@ -1108,7 +1221,7 @@ export function buildCircuit(
         6, 4.2, hw + 2.5, idx, 12,
       )
     ) continue;
-    const garage = buildGarage(11.5, 8);
+    const garage = buildGarage(11.5, 8, j);
     garage.position.set(gx, groundYAt(gx, gz), gz);
     garage.rotation.y = Math.atan2(-s.right.x, -s.right.z);
     group.add(garage);
@@ -1194,13 +1307,15 @@ export function buildCircuit(
 
   // ---- grandstands ------------------------------------------------------
   const standMats: StandMats = {
-    step: track(new THREE.MeshPhongMaterial({ color: 0x9aa3b2, flatShading: true })),
-    roof: track(new THREE.MeshPhongMaterial({ color: 0x3a4354, flatShading: true })),
+    step: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.FOG), flatShading: true })),
+    roof: track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true })),
     crowd: track(
-      new THREE.MeshPhongMaterial({ map: track(crowdTexture()), flatShading: true, side: THREE.DoubleSide }),
+      new THREE.MeshPhongMaterial({ map: track(crowdTexture()), color: 0xffffff, flatShading: true, side: THREE.DoubleSide }),
     ),
   };
-  const standSpots = urban ? [0.04, 0.28, 0.67, 0.91] : [
+  const standSpots = urban ? [0.04, 0.28, 0.67, 0.91] : harbor ? [
+    0.02, 0.105, 0.23, 0.36, 0.52, 0.675, 0.83, 0.94,
+  ] : [
     0.02, 0.07, 0.12, 0.17, 0.225, 0.28, 0.335, 0.39, 0.445, 0.5, 0.555,
     0.61, 0.665, 0.72, 0.775, 0.83, 0.885, 0.94, 0.975,
   ];
@@ -1210,8 +1325,8 @@ export function buildCircuit(
     const idx = Math.floor(f * N);
     const s = path.sample(idx);
     const main = i === 0;
-    const length = main ? 76 : 40 + (i % 3) * 7;
-    const tiers = main ? 6 : 4;
+    const length = main ? 76 : harbor ? 46 + (i % 3) * 6 : 40 + (i % 3) * 7;
+    const tiers = main ? (harbor ? 5 : 6) : harbor ? 3 : 4;
     const off = hw + (main ? 23 : 27);
     const sides = i % 2 === 0 ? [-1, 1] : [1, -1];
     for (const sign of sides) {
@@ -1649,11 +1764,11 @@ export function buildCircuit(
 
   // ---- trees ------------------------------------------------------------
   const trunkGeo = track(new THREE.CylinderGeometry(0.34, 0.48, 3, 5));
-  const canopyGeo = track(new THREE.ConeGeometry(2.3, 5.4, 6));
-  const trunkMat = track(new THREE.MeshPhongMaterial({ color: 0x50351f, flatShading: true }));
+  const canopyGeo = track(new THREE.IcosahedronGeometry(2.8, 0));
+  const trunkMat = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true }));
   const canopyMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.id === 'night' ? 0x1c3a2a : theme.ground === 'sand' ? 0x4d7a3a : 0x2f6b34,
+      color: theme.id === 'night' ? hexColor(PAL.GRASS_DARK) : theme.ground === 'sand' ? hexColor(PAL.GRASS_LIGHT) : hexColor(PAL.GRASS_MID),
       flatShading: true,
     }),
   );
@@ -1677,7 +1792,7 @@ export function buildCircuit(
     dummy.rotation.y = Math.random() * Math.PI;
     dummy.updateMatrix();
     trunks.setMatrixAt(placed, dummy.matrix);
-    dummy.position.y = gy + 5.2 * scale;
+    dummy.position.y = gy + 4.9 * scale;
     dummy.updateMatrix();
     canopies.setMatrixAt(placed, dummy.matrix);
     placed++;
@@ -1690,7 +1805,7 @@ export function buildCircuit(
   const broadGeo = track(new THREE.IcosahedronGeometry(2.6, 0));
   const broadMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.id === 'night' ? 0x1f4030 : theme.ground === 'sand' ? 0x648c3e : 0x3c7a3c,
+      color: theme.id === 'night' ? hexColor(PAL.GRASS_DARK) : theme.ground === 'sand' ? hexColor(PAL.SAND_HAZE) : hexColor(PAL.GRASS_LIGHT),
       flatShading: true,
     }),
   );
@@ -1717,7 +1832,7 @@ export function buildCircuit(
   const bushGeo = track(new THREE.IcosahedronGeometry(1, 0));
   const bushMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.id === 'night' ? 0x18321f : theme.ground === 'sand' ? 0x5c7a3a : 0x2c6231,
+      color: theme.id === 'night' ? hexColor(PAL.GRASS_DARK) : theme.ground === 'sand' ? hexColor(PAL.GRASS_LIGHT) : hexColor(PAL.GRASS_DARK),
       flatShading: true,
     }),
   );
@@ -1726,7 +1841,7 @@ export function buildCircuit(
   const rockGeo = track(new THREE.DodecahedronGeometry(1, 0));
   const rockMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.id === 'night' ? 0x2a3242 : theme.ground === 'sand' ? 0x9a7a55 : 0x6f7378,
+      color: theme.id === 'night' ? hexColor(PAL.SLATE) : theme.ground === 'sand' ? hexColor(PAL.SAND_HAZE) : hexColor(PAL.MIST),
       flatShading: true,
     }),
   );
@@ -1753,38 +1868,44 @@ export function buildCircuit(
   rocks.count = rockPlaced;
   group.add(bushes, rocks);
 
+  // Low-poly rolling coastal hills: faceted mounds, not sharp pyramid cones.
   const hillMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.ground === 'sand' ? 0x9c7a4c : theme.id === 'night' ? 0x14261d : 0x3f7340,
+      color: theme.ground === 'sand' ? hexColor(PAL.SAND_HAZE) : theme.id === 'night' ? hexColor(PAL.GRASS_DARK) : hexColor(PAL.GRASS_DARK),
       flatShading: true,
     }),
   );
+  const hillGeo = track(new THREE.IcosahedronGeometry(1, 1));
   for (let i = 0; i < 9; i++) {
     const ang = (i / 9) * Math.PI * 2 + 0.4;
     const dist = Math.max(520, worldRadius + 220) + (i % 3) * 80;
     const h = 32 + ((i * 17) % 42);
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(110 + ((i * 23) % 60), h, 6), hillMat);
-    hill.position.set(Math.cos(ang) * dist, GROUND_Y + h / 2 - 6, Math.sin(ang) * dist);
-    hill.rotation.y = ang;
+    const radius = 110 + ((i * 23) % 60);
+    const hill = new THREE.Mesh(hillGeo, hillMat);
+    hill.scale.set(radius, h * 0.62, radius * (0.8 + ((i * 7) % 5) * 0.08));
+    hill.position.set(Math.cos(ang) * dist, GROUND_Y + h * 0.2 - 6, Math.sin(ang) * dist);
+    hill.rotation.y = ang * 0.7;
     group.add(hill);
   }
 
-  // ---- distant mountains ------------------------------------------------
+  // ---- distant hazy ridge ------------------------------------------------
   const mountainMat = track(
     new THREE.MeshPhongMaterial({
-      color: theme.ground === 'sand' ? 0x8a5f3c : theme.id === 'night' ? 0x101a2c : 0x4a5f4b,
+      color: theme.ground === 'sand' ? hexColor(PAL.MIST) : theme.id === 'night' ? hexColor(PAL.NIGHT_NAVY) : theme.id === 'daylight' ? hexColor(PAL.MIST) : hexColor(PAL.GRASS_DARK),
       flatShading: true,
       fog: true,
     }),
   );
+  const ridgeGeo = track(new THREE.IcosahedronGeometry(1, 1));
   for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
-    const dist = Math.max(720, worldRadius + 420) + Math.random() * 260;
-    const h = 110 + Math.random() * 180;
-    const mountain = new THREE.Mesh(new THREE.ConeGeometry(90 + Math.random() * 80, h, 5), mountainMat);
-    mountain.position.set(Math.cos(ang) * dist, GROUND_Y + h / 2 - 20, Math.sin(ang) * dist);
-    mountain.rotation.y = Math.random() * Math.PI;
-    group.add(mountain);
+    const ang = (i / 12) * Math.PI * 2 + ((i * 37) % 10) * 0.05;
+    const dist = Math.max(720, worldRadius + 420) + ((i * 53) % 10) * 26;
+    const h = 110 + ((i * 67) % 10) * 18;
+    const ridge = new THREE.Mesh(ridgeGeo, mountainMat);
+    ridge.scale.set(100 + ((i * 41) % 80), h * 0.48, 150 + ((i * 29) % 90));
+    ridge.position.set(Math.cos(ang) * dist, GROUND_Y + h * 0.16 - 20, Math.sin(ang) * dist);
+    ridge.rotation.y = ang + i * 0.3;
+    group.add(ridge);
   }
 
   // ---- street lamps for night ------------------------------------------
@@ -1822,7 +1943,170 @@ export function buildCircuit(
     }
   }
 
+  // ---- Harbor Point surroundings: palms, lighthouse, boat sheds, cranes, quay ----
+  if (harbor) {
+    const placeHarbor = (
+      candidates: Array<[number, -1 | 1]>,
+      halfAlong: number,
+      halfAcross: number,
+      extra = 4,
+    ): { x: number; z: number; y: number; yaw: number } | null => {
+      for (const [f, side] of candidates) {
+        const idx = Math.floor(f * N) % N;
+        const s = path.sample(idx);
+        const gap = hw + Math.max(runoffWidth, 6) + halfAcross + extra;
+        const x = s.pos.x + s.right.x * side * gap;
+        const z = s.pos.z + s.right.z * side * gap;
+        if (inPitLaneKeepout(x, z, 8)) continue;
+        if (minDistanceToTrack(path, x, z) < gap - 1) continue;
+        if (!footprintClear(path, x, z, s.tangent.x, s.tangent.z, s.right.x, s.right.z, halfAlong, halfAcross, hw + 2.5, idx, 16)) continue;
+        return { x, z, y: groundYAt(x, z), yaw: Math.atan2(-s.right.x * side, -s.right.z * side) };
+      }
+      return null;
+    };
+
+    // Palms: instanced trunks and umbrella crowns along both sides of the lap.
+    const palmTrunkGeo = track(new THREE.CylinderGeometry(0.16, 0.32, 6.4, 5));
+    const palmCrownGeo = track(new THREE.ConeGeometry(3.1, 1.4, 6, 1, true));
+    const palmTrunkMat = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.SAND_HAZE), flatShading: true }));
+    const palmCrownMat = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.GRASS_MID), flatShading: true, side: THREE.DoubleSide }));
+    const palmCount = 44;
+    const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmCount);
+    const palmCrowns = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmCount);
+    const palmDummy = new THREE.Object3D();
+    let palms = 0;
+    for (let k = 0; k < palmCount; k++) {
+      const idx = Math.floor(((k + 0.4) / palmCount) * N) % N;
+      const s = path.sample(idx);
+      const side = k % 2 === 0 ? 1 : -1;
+      for (const gap of [hw + 15 + (k % 4) * 6, hw + 26 + (k % 3) * 7]) {
+        const px = s.pos.x + s.right.x * side * gap;
+        const pz = s.pos.z + s.right.z * side * gap;
+        if (inPitLaneKeepout(px, pz, 6)) continue;
+        if (!footprintClear(path, px, pz, s.tangent.x, s.tangent.z, s.right.x, s.right.z, 2.2, 2.2, hw + 2.5, idx, 14)) continue;
+        const gy = groundYAt(px, pz);
+        const sc = 0.8 + ((k * 7) % 5) * 0.1;
+        palmDummy.position.set(px, gy + 3.2 * sc, pz);
+        palmDummy.rotation.set(0, k * 0.7, 0);
+        palmDummy.scale.setScalar(sc);
+        palmDummy.updateMatrix();
+        palmTrunks.setMatrixAt(palms, palmDummy.matrix);
+        palmDummy.position.y = gy + 6.5 * sc;
+        palmDummy.rotation.set(0.08 * (k % 3) - 0.08, k * 1.1, 0);
+        palmDummy.updateMatrix();
+        palmCrowns.setMatrixAt(palms, palmDummy.matrix);
+        palms++;
+        break;
+      }
+    }
+    palmTrunks.count = palms;
+    palmCrowns.count = palms;
+    group.add(palmTrunks, palmCrowns);
+
+    const hPaper = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.PAPER), flatShading: true }));
+    const hBone = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.BONE), flatShading: true }));
+    const hRed = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.KERB_RED), flatShading: true }));
+    const hBlue = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.SKY_HIGH), flatShading: true }));
+    const hYellow = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.KERB_YELLOW), flatShading: true }));
+    const hDark = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.CHARCOAL), flatShading: true }));
+    const hSteel = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.STEEL), flatShading: true }));
+    const hConcrete = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.FOG), flatShading: true }));
+    const hLamp = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.LAMP_YELLOW), emissive: hexColor(PAL.SUNSET_GOLD), emissiveIntensity: 0.45, flatShading: true }));
+    const hbox = (par: THREE.Group, w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      par.add(m);
+      return m;
+    };
+    // Lighthouse on the headland.
+    const lh = placeHarbor([[0.34, 1], [0.7, -1], [0.52, 1]], 6, 6);
+    if (lh) {
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.4, 3, 8), hConcrete);
+      base.position.y = 1.5;
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 19, 8), hPaper);
+      tower.position.y = 12.5;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(3.05, 3.55, 4.2, 8), hRed);
+      band.position.y = 16.5;
+      const band2 = new THREE.Mesh(new THREE.CylinderGeometry(3.9, 4.1, 2.2, 8), hRed);
+      band2.position.y = 5.6;
+      const gallery = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 0.8, 8), hDark);
+      gallery.position.y = 22.4;
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 2.6, 8), hLamp);
+      lamp.position.y = 24.1;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(3.2, 3.0, 8), hRed);
+      cap.position.y = 26.9;
+      g.add(base, tower, band, band2, gallery, lamp, cap);
+      g.position.set(lh.x, lh.y, lh.z);
+      g.rotation.y = lh.yaw;
+      group.add(g);
+    }
+
+    // Row of boat sheds with tall doors and a timber quay in front.
+    const sheds = placeHarbor([[0.09, -1], [0.44, 1], [0.76, -1], [0.25, 1]], 21, 10);
+    if (sheds) {
+      const g = new THREE.Group();
+      const roofCols = [hRed, hBlue, hRed];
+      for (let i = 0; i < 3; i++) {
+        const x = (i - 1) * 13;
+        hbox(g, 11.4, 5.0, 13, hBone, x, 2.5, 0);
+        hbox(g, 12.4, 0.45, 14.2, roofCols[i], x, 5.2, 0);
+        hbox(g, 7.0, 3.9, 0.18, hDark, x, 2.0, 6.56);
+        hbox(g, 11.5, 0.4, 0.2, hPaper, x, 4.7, 6.58);
+        for (const bx of [-2.2, 0, 2.2]) hbox(g, 0.18, 3.8, 0.2, hSteel, x + bx, 2.0, 6.66);
+      }
+      hbox(g, 42, 0.35, 5.0, hConcrete, 0, 0.18, 9.2);
+      for (const bx of [-19, -9.5, 0, 9.5, 19]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, 1.0, 6), hDark);
+        post.position.set(bx, 0.85, 11.4);
+        g.add(post);
+      }
+      g.position.set(sheds.x, sheds.y, sheds.z);
+      g.rotation.y = sheds.yaw;
+      group.add(g);
+    }
+
+    // Container cranes and stacked boxes.
+    const cranes = placeHarbor([[0.2, 1], [0.6, -1], [0.82, 1]], 24, 13);
+    if (cranes) {
+      const g = new THREE.Group();
+      for (let i = 0; i < 2; i++) {
+        const x = (i - 0.5) * 26;
+        hbox(g, 5.4, 1.3, 5.4, hConcrete, x, 0.65, 0);
+        hbox(g, 0.7, 18, 0.7, hSteel, x - 1.9, 9.6, 0);
+        hbox(g, 0.7, 18, 0.7, hSteel, x + 1.9, 9.6, 0);
+        hbox(g, 5.4, 0.7, 0.7, hSteel, x, 18.4, 0);
+        hbox(g, 2.4, 2.0, 2.2, hPaper, x, 16.3, 2.2);
+        const boom = hbox(g, 2.0, 0.55, 28, hYellow, x, 18.6, 11.5);
+        boom.rotation.x = 0.12;
+        hbox(g, 0.12, 10, 0.12, hDark, x, 12.6, 22);
+        hbox(g, 2.7, 2.7, 6.2, i === 0 ? hRed : hBlue, x, 1.45, 22);
+        hbox(g, 2.7, 2.7, 6.2, i === 0 ? hBlue : hYellow, x, 4.2, 22);
+      }
+      g.position.set(cranes.x, cranes.y, cranes.z);
+      g.rotation.y = cranes.yaw;
+      group.add(g);
+    }
+
+    // Harbour wall with bollards, facing the water side.
+    const wall = placeHarbor([[0.06, -1], [0.42, 1], [0.78, -1]], 42, 3, 3);
+    if (wall) {
+      const g = new THREE.Group();
+      hbox(g, 82, 1.9, 2.6, hConcrete, 0, 0.95, 0);
+      hbox(g, 83, 0.3, 3.0, hPaper, 0, 2.05, 0);
+      for (let x = -36; x <= 36; x += 12) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 1.0, 6), hDark);
+        post.position.set(x, 2.7, 0);
+        g.add(post);
+      }
+      g.position.set(wall.x, wall.y, wall.z);
+      g.rotation.y = wall.yaw;
+      group.add(g);
+    }
+  }
+
   // Circuit-specific landmarks and any hand-placed Track Studio objects.
+  let waterLayer = 0;
   for (const anchor of sceneryProfileFor(def.id)) {
     const idx = path.wrap(Math.round(anchor.at * N));
     const sample = path.sample(idx);
@@ -1832,7 +2116,7 @@ export function buildCircuit(
       : (urban ? hw + 27 : hw + 42) * anchor.scale;
     const x = sample.pos.x + sample.right.x * anchor.side * offset;
     const z = sample.pos.z + sample.right.z * anchor.side * offset;
-    const y = anchor.kind === 'water' ? GROUND_Y + 0.22 : path.terrainY(x, z);
+    const y = anchor.kind === 'water' ? GROUND_Y + 0.12 + (waterLayer++ % 3) * 0.04 : path.terrainY(x, z);
     addScenery(anchor.kind, x, z, y, anchor.scale, yaw, hw * 2);
   }
   for (const placement of env.objects ?? []) {

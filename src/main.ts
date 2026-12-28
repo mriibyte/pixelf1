@@ -2,6 +2,14 @@ import './style.css';
 // Load APEX visual overrides after the base stylesheet so they control the layout.
 import './ui/apex-overhaul';
 import './editor/editor.css';
+import './ui/hud-apex.css';
+import './ui/mobile.css';
+import {
+  isTouchUi,
+  requestImmersive,
+  syncOrientationOverlay,
+  toggleFullscreen,
+} from './ui/mobile';
 import type {
   AudioSettings,
   ControllerSettings,
@@ -176,10 +184,15 @@ class App {
     this.updateAspect();
     document.documentElement.dataset.res = this.graphics.res;
 
-    window.addEventListener('resize', () => {
+    const onViewportChange = () => {
       this.renderer.resize();
       this.updateAspect();
-    });
+      this.syncMobileOrientation();
+    };
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
+    this.syncMobileOrientation();
 
     if (new URLSearchParams(window.location.search).get('test') === '1') {
       (window as Window & { __apexTest?: {
@@ -240,6 +253,27 @@ class App {
     this.race?.setAspect(a);
   }
 
+  /** Enter fullscreen + landscape on the first tap that starts play (phone only). */
+  private enterImmersive(): void {
+    if (isTouchUi()) void requestImmersive();
+  }
+
+  /** True while a race is running (not on the briefing or results screen). */
+  private raceInProgress(): boolean {
+    return !!this.race && !this.resultsOpen && !this.briefingOpen;
+  }
+
+  private syncMobileOrientation(): void {
+    const rotate = syncOrientationOverlay(this.raceInProgress());
+    // Rotating to portrait mid-race pauses it. Returning to landscape only
+    // hides the overlay; the player must resume explicitly.
+    if (rotate && !this.paused) this.togglePause();
+  }
+
+  private setPausedUi(paused: boolean): void {
+    document.documentElement.classList.toggle('race-paused', paused);
+  }
+
   private applyCrt(): void {
     document.querySelector('#scanlines')?.classList.toggle('hidden', !this.graphics.crt);
   }
@@ -289,20 +323,18 @@ class App {
     wrap.className = 'touch-controls';
     wrap.innerHTML = `
       <div class="touch-left">
-        <button data-touch="left">◀</button>
-        <button data-touch="right">▶</button>
+        <button data-touch="left" aria-label="Steer left">◀</button>
+        <button data-touch="right" aria-label="Steer right">▶</button>
       </div>
       <div class="touch-actions">
         <button data-touch-act="pause" aria-label="Pause">II</button>
-        <button data-touch-act="camera" aria-label="Camera">CAM</button>
-        <button data-touch-act="reset" aria-label="Reset car">RST</button>
-        <button data-touch-act="tyre" aria-label="Next pit tyre">TYRE</button>
       </div>
       <div class="touch-right">
-        <button data-touch="ers">ERS</button>
-        <button data-touch="handbrake">HB</button>
-        <button data-touch="brake">BRAKE</button>
-        <button data-touch="throttle">GO</button>
+        <button class="touch-pit-btn" data-touch-act="tyre" aria-label="Next pit tyre">TYRE</button>
+        <button class="touch-hb" data-touch="handbrake" aria-label="Handbrake">HB</button>
+        <button data-touch="ers" aria-label="ERS">ERS</button>
+        <button data-touch="brake" aria-label="Brake">BRAKE</button>
+        <button class="touch-go" data-touch="throttle" aria-label="Throttle">GO</button>
       </div>
     `;
     hudRoot.appendChild(wrap);
@@ -312,8 +344,6 @@ class App {
         btn.blur();
         const act = btn.dataset.touchAct;
         if (act === 'pause') this.togglePause();
-        else if (act === 'camera') this.race?.cycleCamera();
-        else if (act === 'reset') this.race?.resetPlayerCar();
         else if (act === 'tyre') this.race?.cyclePitTyre();
       });
     });
@@ -363,11 +393,13 @@ class App {
     }
     this.hud.hide();
     this.paused = false;
+    this.setPausedUi(false);
     this.resultsOpen = false;
     this.controlsOpen = false;
     this.briefingOpen = false;
     this.finishOpen = false;
     this.spectating = false;
+    this.syncMobileOrientation();
   }
 
   private customDefs(): TrackDef[] {
@@ -381,7 +413,10 @@ class App {
     this.ui.home({
       livery: this.livery,
       savedCount: this.savedTracks.length,
-      onRace: () => this.startRace(this.selectedTrack, 'quick'),
+      onRace: () => {
+        this.enterImmersive();
+        this.startRace(this.selectedTrack, 'quick');
+      },
       onCircuits: () => this.showTracks('quick'),
       onTime: () => this.showTracks('time'),
       onChamp: () => this.openChampionship(),
@@ -390,6 +425,7 @@ class App {
       onGarage: () => this.showGarage('home'),
       onDraw: () => this.openEditor(null),
       onSettings: () => this.showSettings(),
+      onFullscreen: () => { void toggleFullscreen(); },
     });
   }
 
@@ -454,7 +490,10 @@ class App {
         saveSettings(this.settings);
         saveDifficulty(d);
       },
-      onStart: () => this.startRace(track, mode),
+      onStart: () => {
+        this.enterImmersive();
+        this.startRace(track, mode);
+      },
       onBack: () => {
         if (mode === 'championship' && this.champ) this.showChampionship();
         else this.showTracks(mode);
@@ -463,7 +502,10 @@ class App {
       onControls: () => this.showControls('setup'),
       onQualify:
         mode === 'quick' || mode === 'championship'
-          ? () => this.startRace(track, 'qualifying', { targetMode: mode })
+          ? () => {
+              this.enterImmersive();
+              this.startRace(track, 'qualifying', { targetMode: mode });
+            }
           : undefined,
     });
   }
@@ -478,6 +520,7 @@ class App {
     this.race = null;
     this.hud.hide();
     this.paused = false;
+    this.setPausedUi(false);
     this.resultsOpen = false;
     this.finishOpen = false;
     this.spectating = false;
@@ -537,17 +580,20 @@ class App {
         race.setStartTyre(compound);
       },
       onStart: (startFromPit) => {
+        this.enterImmersive();
         if (mode === 'qualifying') race.setQualifyingPitStart(startFromPit);
         this.briefingOpen = false;
         race.setBriefing(false);
         this.ui.clear();
         this.hud.show();
+        this.syncMobileOrientation();
       },
       onQuit: () => {
         this.briefingOpen = false;
         this.showHome();
       },
     });
+    this.syncMobileOrientation();
   }
 
   /** Two seconds after the flag: watch the field, or go to the results. */
@@ -623,10 +669,12 @@ class App {
 
   private onRaceFinish(result: RaceResult): void {
     this.paused = true;
+    this.setPausedUi(true);
     this.finishOpen = false;
     this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
+    this.syncMobileOrientation();
     // Championship points apply to every official classification, including
     // projected early-finalize / field-timeout results, and only once for the
     // scheduled round. Retired cars and DSQ score nothing.
@@ -664,6 +712,7 @@ class App {
           : undefined,
       drivers: applied && champ ? sortedDrivers(champ) : undefined,
       onRestart: () => {
+        this.enterImmersive();
         if (result.mode === 'qualifying') {
           this.startRace(this.setupTrack, 'qualifying', { targetMode: this.qualiTargetMode });
         } else {
@@ -675,6 +724,7 @@ class App {
       },
       onMenu: () => this.showHome(),
       onContinue: () => {
+        this.enterImmersive();
         if (result.mode === 'qualifying') {
           if (qualiOrder) {
             this.startRace(this.setupTrack, this.qualiTargetMode, { gridOrder: qualiOrder });
@@ -694,6 +744,7 @@ class App {
   private togglePause(): void {
     if (!this.race || this.resultsOpen || this.briefingOpen) return;
     this.paused = !this.paused;
+    this.setPausedUi(this.paused);
     this.controlsOpen = false;
     this.race.setPaused(this.paused);
     if (this.paused) this.showPause();
@@ -729,6 +780,8 @@ class App {
         this.showPause();
       },
       onResume: () => this.togglePause(),
+      onCamera: () => this.race?.cycleCamera(),
+      onReset: () => this.race?.resetPlayerCar(),
       onControls: () => this.showControls('pause'),
       onRestart: () =>
         this.startRace(
