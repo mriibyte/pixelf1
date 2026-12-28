@@ -22,13 +22,13 @@
 
 /* Main menu: neutralise the old 440/500px width rules that clipped the new shell. */
 #ui .home-screen { display:flex; align-items:center; justify-content:center; padding:18px; overflow:auto; }
-#ui .home-panel { box-sizing:border-box; width:min(1240px,calc(100vw - 48px)) !important; max-width:1240px; height:min(760px,calc(100dvh - 56px)); min-height:0; max-height:none; margin:0 auto; padding:clamp(22px,3vw,38px); display:grid; grid-template-columns:minmax(285px,.82fr) minmax(0,1.18fr); grid-template-rows:minmax(0,1fr) auto; gap:clamp(20px,2.6vw,34px); overflow:hidden; }
+#ui .home-panel { box-sizing:border-box; width:min(1240px,calc(100vw - 48px)) !important; max-width:1240px; height:auto; min-height:0; max-height:calc(100dvh - 56px); margin:0 auto; padding:clamp(22px,3vw,38px); display:grid; grid-template-columns:minmax(285px,.82fr) minmax(0,1.18fr); grid-template-rows:auto auto; align-content:center; gap:clamp(20px,2.6vw,34px); overflow:auto; }
 #ui .home-panel::after { left:40%; }
 #ui .brand { min-width:0; padding:4px 18px 0 4px; }
 #ui .brand h1 { font-size:clamp(42px,4.5vw,64px); }
 #ui .brand::after { font-size:clamp(52px,6vw,88px); line-height:.83; margin-bottom:12px; }
 #ui .brand::before { bottom:110px; }
-#ui .home-menu { min-width:0; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:28px minmax(72px,1.05fr) repeat(4,minmax(58px,1fr)); gap:9px; }
+#ui .home-menu { min-width:0; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:28px auto; grid-auto-rows:minmax(58px,auto); align-content:start; gap:9px; }
 #ui .home-menu .btn { min-width:0; min-height:58px; padding:10px 12px; gap:8px; }
 #ui .home-menu .btn.primary.feature { grid-column:1/-1; min-height:76px; }
 #ui .home-menu .btn small { max-width:48%; overflow:hidden; text-overflow:ellipsis; }
