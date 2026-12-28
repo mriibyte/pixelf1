@@ -15,15 +15,9 @@
   font-style: normal;
   font-display: swap;
 }
-@font-face {
-  font-family: 'Pixelify Sans';
-  src: url('../assets/fonts/pixelify-sans-latin.woff2') format('woff2');
-  font-weight: 400 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 body #hud {
+  /* Readable data face: pixel numerals are ambiguous at HUD size (#23 read as #88). */
+  --hud-data: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
   --hud-bg: rgba(11, 13, 19, 0.88);
   --hud-line: #3D4759;
   --hud-paper: #F4EFDF;
@@ -36,7 +30,7 @@ body #hud {
   --ink: #F4EFDF;
   --apex-ink: #F4EFDF;
   --line-soft: #3D4759;
-  font-family: 'Pixelify Sans', 'Silkscreen', monospace;
+  font-family: var(--hud-data);
   color: var(--hud-paper);
 }
 
@@ -70,7 +64,7 @@ body #hud .unit,
 body #hud .toast,
 body #hud .hud-help,
 body #hud .hud-camera {
-  font-family: 'Silkscreen', 'Pixelify Sans', monospace;
+  font-family: 'Silkscreen', monospace;
   color: var(--hud-muted);
   text-shadow: none;
   letter-spacing: 0.04em;
@@ -96,7 +90,7 @@ body #hud .tower-row em,
 body #hud .pitbox,
 body #hud .pitbox b,
 body #hud .pitbox span {
-  font-family: 'Pixelify Sans', 'Silkscreen', monospace;
+  font-family: var(--hud-data);
   font-variant-numeric: tabular-nums;
   text-shadow: none;
 }
@@ -163,7 +157,7 @@ body #hud .weather-state {
   font-weight: 700;
 }
 body #hud .trackname {
-  font-family: 'Silkscreen', 'Pixelify Sans', monospace;
+  font-family: var(--hud-data);
   font-size: 10px;
   color: var(--hud-paper);
   text-shadow: none;
@@ -327,7 +321,7 @@ html.touch-ui body #hud .hud-times .trow {
   white-space: nowrap;
 }
 html.touch-ui body #hud .hud-times .trow span {
-  font-family: 'Silkscreen', 'Pixelify Sans', monospace;
+  font-family: 'Silkscreen', monospace;
   font-size: 7px;
   color: var(--hud-muted);
 }
@@ -340,7 +334,7 @@ html.touch-ui body #hud .hud-times .trow.sectors {
   justify-content: flex-start;
 }
 html.touch-ui body #hud .hud-times .trow.sectors span {
-  font-family: 'Pixelify Sans', monospace;
+  font-family: var(--hud-data);
   font-size: 9px;
   color: var(--hud-paper);
 }
@@ -372,7 +366,7 @@ html.touch-ui body #hud .tower {
   left: 6px;
   right: auto;
   bottom: auto;
-  width: 132px;
+  width: 152px;
   max-height: calc(100vh - 242px);
   display: flex;
   flex-direction: column;
