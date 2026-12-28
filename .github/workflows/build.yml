@@ -41,7 +41,7 @@ jobs:
         timeout-minutes: 15
         run: >-
           npx playwright test tests/e2e/mobile_layout.spec.ts tests/e2e/touch_layout.spec.ts
-          --trace retain-on-failure --screenshot only-on-failure
+          --trace retain-on-failure
           --output=artifacts/playwright-mobile
 
       - name: Set up Firefox
