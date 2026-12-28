@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-12-27T16:58:37.620Z",
+  "generatedAt": "2026-12-28T11:10:58.208Z",
   "browser": "firefox headless (Playwright)",
   "note": "Headless Firefox software WebGL. Draw calls and triangles count the 3D scene pass only; the final full-screen blit is subtracted.",
   "shots": [
     {
       "name": "harbor-day-chase",
       "scene": {
-        "drawCalls": 331,
-        "triangles": 118114,
+        "drawCalls": 311,
+        "triangles": 119118,
         "points": 0,
-        "geometries": 479,
+        "geometries": 488,
         "textures": 52
       },
       "resolution": "640x360",
@@ -25,10 +25,10 @@
     {
       "name": "harbor-day-corner",
       "scene": {
-        "drawCalls": 361,
-        "triangles": 114374,
+        "drawCalls": 365,
+        "triangles": 115650,
         "points": 0,
-        "geometries": 551,
+        "geometries": 561,
         "textures": 54
       },
       "resolution": "640x360",
@@ -44,10 +44,10 @@
     {
       "name": "harbor-day-landscape",
       "scene": {
-        "drawCalls": 211,
-        "triangles": 112774,
+        "drawCalls": 223,
+        "triangles": 114138,
         "points": 0,
-        "geometries": 581,
+        "geometries": 592,
         "textures": 55
       },
       "resolution": "640x360",
@@ -64,9 +64,9 @@
       "name": "harbor-wet",
       "scene": {
         "drawCalls": 321,
-        "triangles": 117978,
+        "triangles": 119206,
         "points": 2800,
-        "geometries": 478,
+        "geometries": 490,
         "textures": 53
       },
       "resolution": "640x360",
@@ -82,10 +82,10 @@
     {
       "name": "car-front",
       "scene": {
-        "drawCalls": 79,
-        "triangles": 4274,
+        "drawCalls": 81,
+        "triangles": 3722,
         "points": 0,
-        "geometries": 38,
+        "geometries": 39,
         "textures": 6
       },
       "resolution": "640x360",
@@ -101,10 +101,10 @@
     {
       "name": "car-side",
       "scene": {
-        "drawCalls": 79,
-        "triangles": 4274,
+        "drawCalls": 81,
+        "triangles": 3722,
         "points": 0,
-        "geometries": 38,
+        "geometries": 39,
         "textures": 6
       },
       "resolution": "640x360",
@@ -120,10 +120,10 @@
     {
       "name": "car-rear",
       "scene": {
-        "drawCalls": 75,
-        "triangles": 4226,
+        "drawCalls": 77,
+        "triangles": 3674,
         "points": 0,
-        "geometries": 38,
+        "geometries": 39,
         "textures": 6
       },
       "resolution": "640x360",
@@ -139,10 +139,10 @@
     {
       "name": "car-garage",
       "scene": {
-        "drawCalls": 79,
-        "triangles": 4274,
+        "drawCalls": 81,
+        "triangles": 3722,
         "points": 0,
-        "geometries": 38,
+        "geometries": 39,
         "textures": 6
       },
       "resolution": "640x360",
@@ -158,10 +158,10 @@
     {
       "name": "phone-race",
       "scene": {
-        "drawCalls": 307,
-        "triangles": 117842,
+        "drawCalls": 335,
+        "triangles": 119390,
         "points": 0,
-        "geometries": 478,
+        "geometries": 492,
         "textures": 52
       },
       "resolution": "640x360",

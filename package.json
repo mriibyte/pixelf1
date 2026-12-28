@@ -13,7 +13,8 @@
     "test:browser:full": "node scripts/smoke.mjs --lap",
     "benchmark": "node scripts/benchmark.mjs",
     "art:audit": "node scripts/visual-audit.mjs",
-    "art:slice": "node scripts/slice-audit.mjs"
+    "art:slice": "node scripts/slice-audit.mjs",
+    "art:review": "node scripts/review-shots.mjs"
   },
   "dependencies": {
     "three": "^0.169.0"

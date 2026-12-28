@@ -9,6 +9,8 @@ Capture command: `npm run build && npm run art:slice -- --out=docs/art-audit/pha
 (use `before` for the pre-Phase-2 worktree). Camera positions and lap fractions are fixed in
 `scripts/slice-audit.mjs`: start straight at 0.025, corner approach at 0.14, far side at
 0.55, wet start at 0.025; garage views at fixed front/side/rear/three-quarter cameras.
+In-motion review shots at 1440 x 900 (day, sunset, night, wet, night + wet) are captured by
+`npm run art:review` into `docs/art-audit/phase2/review/`.
 
 ## Files
 
@@ -25,42 +27,44 @@ by a few calls between runs because other cars keep moving for a moment before t
 
 | Slice shot | Before calls | After calls | Before tris | After tris | Before geos | After geos |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| harbor-day-chase | 305 | 331 | 106,330 | 118,114 | 637 | 479 |
-| harbor-day-corner | 447 | 361 | 103,426 | 114,374 | 730 | 551 |
-| harbor-day-landscape | 389 | 211 | 103,186 | 112,774 | 850 | 581 |
-| harbor-wet | 307 | 321 | 106,330 | 117,978 | 638 | 478 |
-| car-front | 101 | 79 | 2,310 | 4,274 | 50 | 38 |
-| car-side | 99 | 79 | 2,286 | 4,274 | 50 | 38 |
-| car-rear | 99 | 75 | 2,286 | 4,226 | 50 | 38 |
-| car-garage | 101 | 79 | 2,310 | 4,274 | 50 | 38 |
-| phone-race (844 x 390) | 331 | 307 | 106,622 | 117,842 | 640 | 478 |
+| harbor-day-chase | 305 | 311 | 106,330 | 119,118 | 637 | 488 |
+| harbor-day-corner | 447 | 365 | 103,426 | 115,650 | 730 | 561 |
+| harbor-day-landscape | 389 | 223 | 103,186 | 114,138 | 850 | 592 |
+| harbor-wet | 307 | 321 | 106,330 | 119,206 | 638 | 490 |
+| car-front | 101 | 81 | 2,310 | 3,722 | 50 | 39 |
+| car-side | 99 | 81 | 2,286 | 3,722 | 50 | 39 |
+| car-rear | 99 | 77 | 2,286 | 3,674 | 50 | 39 |
+| car-garage | 101 | 81 | 2,310 | 3,722 | 50 | 39 |
+| phone-race (844 x 390) | 331 | 335 | 106,622 | 119,390 | 640 | 492 |
 
 Against the Phase 1 baseline (`docs/art-audit/baseline/metrics.json`, moving race at
 640 x 360): Harbor Point day was 1,241 draw calls, 124,722 triangles, 621 geometries and
 51 textures. The slice corner/landscape measurements are below that draw-call count;
 the frozen start shots are much lower than the moving baseline in both before and after
 because of camera frustum culling, so use the before/after columns for the fair slice
-comparison. Garage draw calls dropped 101 -> 79 and geometries 50 -> 38; triangles rose
-about 2.3k -> 4.3k because the hero car model has more parts. Race geometries dropped
-about 25-32% (merged per-car body meshes, fewer Harbor grandstands); race triangles rose
-about 9-11% from the more detailed car and landmarks. GPU textures are unchanged.
+comparison. Garage draw calls dropped 101 -> 81 and geometries 50 -> 39; triangles rose about
+2.3k -> 3.7k because the hero car model has more readable parts. Race geometries dropped
+about 22-33% (merged per-car body meshes, fewer Harbor grandstands); race triangles rose
+about 9-12% from the more detailed car and landmarks. GPU textures are unchanged.
 
-Bundle after: JS 947,340 B raw / 266.73 kB gzip, CSS 101,382 B raw / 20.93 kB gzip, three
-WOFF2 fonts 27,944 B total. Baseline was JS 930,738 B (261,251 B gzip) and CSS 92,957 B
-(19,418 B gzip). Raw bundle is about +47 KiB, gzip about +7 KiB; still under the Phase 3
-ceiling of 1,050 KiB raw / 290 KiB gzip (fonts included: 1,076,666 B raw for JS+CSS+fonts).
+Bundle after: JS 947,585 B raw / 266.73 kB gzip, CSS 101,155 B raw / 20.93 kB gzip, two
+WOFF2 fonts 15,928 B total. Baseline was JS 930,738 B (261,251 B gzip) and CSS 92,957 B
+(19,418 B gzip). Raw bundle is about +34 KiB for JS+CSS, gzip about +7 KiB; still under
+the Phase 3 ceiling of 1,050 KiB raw / 290 KiB gzip (fonts included: 1,064,668 B raw for
+JS+CSS+fonts, 1,039.7 KiB).
 
 ## What changed in this slice
 
-- New locked palette module `src/art/palette.ts`; new seeded, authored textures in
+- New locked palette module `src/art/palette.ts`; new authored textures in
   `src/art/textures.ts` (asphalt, grass, gravel, concrete, kerbs, crowd, sponsor boards,
   DRS, barrier, grid mark, livery, number, pit box/marker, braking boards, signs, rain).
   `src/core/textures.ts` re-exports them so imports stay stable.
-- Car rebuilt as a chunky low-poly F1 car (under ~2,200 triangles per car, merged body
-  buckets, lofted nose/engine cover, halo, wings, diffuser, mirrors, driver, number
-  plates, compound rings, wide brake light). Saved livery colours render exactly as
-  chosen. `setTyre()` and `setBrake()` are wired to race pit stops, start/restart, and
-  braking. Shadow is a blob attached under the car.
+- Car rebuilt as a chunky low-poly F1 car designed for the rear chase view: clear primary
+  rear wing with accent flap and tall endplates, wider wheel track and narrower body so
+  tyres separate from the body, fewer small dark parts (one coloured diffuser with three
+  bold strakes, no fin cluster or small lamps), and larger flat livery colour blocks.
+  Saved livery colours render exactly as chosen. `setTyre()` and `setBrake()` are wired to
+  race pit stops, start/restart, and braking. Shadow is a blob attached under the car.
 - Harbor Point by day: palette daylight ramp, banded sky dome with flat sun disc, cloud
   sea/water anchors, low-poly rolling hills and ridge, new grandstands (tiled crowd,
   back wall, roof fascia), deterministic garage buildings, gravel runoff texture ending
@@ -70,20 +74,32 @@ ceiling of 1,050 KiB raw / 290 KiB gzip (fonts included: 1,076,666 B raw for JS+
 - Garage: bright showroom floor, back wall, wordmark and three-point light; turntable
   sized for the car. Close views use real WebGL canvas pixels.
 - HUD: scoped last-loaded `src/ui/hud-apex.css`; Silkscreen for labels/headers and
-  Pixelify Sans for values/times; flat INK/SLATE/STEEL/PAPER panels with KERB_YELLOW
-  accent; charge and tyre bars now use real child widths instead of inline gradients;
-  minimap uses palette colours.
+  readable system monospace for all numbers, times and names (review fix: pixel numerals
+  were ambiguous, `#23` read as `#88`); flat INK/SLATE/STEEL/PAPER panels with
+  KERB_YELLOW accent; charge and tyre bars use real child widths instead of inline
+  gradients and no longer conflict with `apex-theme-4.css`; minimap uses palette colours.
+  `tests/e2e/hud_bars.spec.ts` checks both fills have non-zero width.
 - Phone HUD fix: `html.touch-ui` top panels are pinned individually (`.hud-top` is
   `display: contents`), the timing tower sits below them and above the bottom strip, the
   minimap sits at the right of the bottom row, and the weather panel clears the touch
   action buttons. `tests/e2e/touch_layout.spec.ts` now asserts the tower does not overlap
   any top panel (position, lap, times, track, weather) or the touch action row, and stays
   inside the viewport; it failed on both 844 x 390 and 667 x 375 before the fix and passes
-  after it.
-- Font readability check: viewed `after/phone-race.jpg` at 844 x 390 (2x DPR). Labels and
-  values in Silkscreen/Pixelify Sans are readable; long driver names in the narrow timing
-  tower truncate with an ellipsis (same behaviour as before), and the tower shows about
-  eight rows before internal scrolling.
+  after it. The phone tower is 152 px wide so monospace names fit.
+- Review fixes (PR 20 comments):
+  - ERS and tyre fills are visible again; removed the `display:none !important` conflict
+    in `apex-theme-4.css` and added the browser meter test.
+  - Numbers and names use readable monospace; Pixelify Sans removed (font, licence and
+    credit); art bible font rule updated first in its own commit.
+  - Grid boxes: one connected 3 px PAPER outline (`2.6 m` wide inside the unchanged
+    3.2 m plane) with a faint BONE fill, raised with polygon offset; no broken brackets
+    or white slab.
+  - Road: lighter STEEL base (RAIN_SLATE when wet), authored fixed patches, seams,
+    aggregate blocks and cracks (no random speckle), true 16 m UV tile (8 texels/m),
+    and a 2 m CHARCOAL rubber racing line following the AI racing-line offsets.
+  - Theme check: `docs/art-audit/phase2/review/` has in-motion 1440 x 900 shots for day,
+    sunset, night, wet and night + wet. Car, road, kerbs and edge lines stay readable in
+    all five; no shared-texture regression seen.
 
 ## Known limits / not done in this phase
 
