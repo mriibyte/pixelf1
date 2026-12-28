@@ -33,9 +33,9 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Install Playwright Firefox
+      - name: Install Playwright Chromium
         timeout-minutes: 10
-        run: npx playwright install --with-deps firefox
+        run: npx playwright install --with-deps chromium
 
       - name: Mobile Playwright layout tests
         timeout-minutes: 15
