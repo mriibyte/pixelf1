@@ -383,14 +383,18 @@ the editor overlay rules). Phase 3 deletes those layers and replaces them with o
 file and one component sheet per area (base, screens, HUD, editor). No rule may override
 another sheet by load order; specificity stays flat.
 
-**Fonts (both SIL OFL 1.1, self-hosted in `src/assets/fonts/`, listed in `CREDITS.md`):**
+**Fonts:**
 
-- **Silkscreen** (Jason Kottke) — headings, labels, buttons, HUD captions. All caps.
-- **Pixelify Sans** (Stefie Justprince) — body copy, numbers, tables, inputs.
+- **Silkscreen** (Jason Kottke, SIL OFL 1.1, self-hosted in `src/assets/fonts/`, listed in
+  `CREDITS.md`) — headings, labels, buttons, HUD captions. All caps.
+- **Readable system monospace** (`ui-monospace`, Cascadia Mono, Segoe UI Mono, Menlo,
+  Consolas, `monospace`) — numbers, times, driver names, tables and inputs.
 
-Fallback is `monospace` only. No Inter, no system sans, no Courier New. Font sizes come
-from one integer scale: 10, 12, 16, 20, 24, 32, 40 px. Never fractional. Headings use
-Silkscreen; long reading text uses Pixelify Sans.
+Readability beats pixel style for data. Phase 2 review found that pixel numerals and
+names are ambiguous at HUD size: `#23` read as `#88`. Replaced Pixelify Sans in the HUD
+with the readable monospace stack. Silkscreen stays for captions only. Fallback is
+`monospace`. Font sizes come from one integer scale: 10, 12, 16, 20, 24, 32, 40 px.
+Never fractional.
 
 **Tokens:** background INK, panel CHARCOAL, raised panel SLATE, border STEEL, text PAPER,
 secondary text FOG, muted text MIST, focus/primary KERB_YELLOW, alert KERB_RED, info
@@ -417,7 +421,8 @@ Studio shell and editor, toasts, touch controls.
   warnings, race message, penalties, slipstream/dirty air, camera label, control hints.
 - Flat opaque panels (CHARCOAL at 92% alpha), 2 px border, 2 px corner radius, no blur.
   Use a top strip and a bottom strip with clear groups rather than eight floating cards.
-- Numbers in Pixelify Sans with tabular figures. Labels in Silkscreen 10 px.
+- Numbers, times and names in readable monospace with tabular figures. Labels in
+  Silkscreen 10 px.
 - Bars (ERS, tyre wear) are chunky segmented blocks, not pill gradients. Health of a value
   is shown by fill + text, not colour alone.
 - Timing tower: alternating CHARCOAL/INK rows, player row highlighted with a KERB_YELLOW
