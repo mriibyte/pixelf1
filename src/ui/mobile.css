@@ -984,8 +984,108 @@ html.touch-ui body #hud .startlight {
   }
 }
 
+/* ---------------------------------------------------------- portrait menus */
+/* Menus, briefing and results must stay usable in portrait; only an active
+   race shows the rotate overlay. Panels fill the screen and scroll. */
+@media (orientation: portrait) {
+  html.touch-ui #ui .ui-screen {
+    align-items: stretch;
+    justify-content: stretch;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) calc(4px + env(safe-area-inset-right, 0px))
+      calc(4px + env(safe-area-inset-bottom, 0px)) calc(4px + env(safe-area-inset-left, 0px));
+    overflow: hidden;
+  }
+  html.touch-ui #ui .ui-screen > * {
+    width: 100% !important;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    margin: 0;
+    padding: 10px;
+    align-self: stretch;
+    overflow-y: auto;
+    overflow-x: hidden;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+  html.touch-ui #ui .home-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  html.touch-ui #ui .home-panel::after {
+    display: none;
+  }
+  html.touch-ui #ui .home-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: none;
+    overflow: visible;
+  }
+  html.touch-ui #ui .home-menu .btn,
+  html.touch-ui #ui .home-menu .btn.primary.feature {
+    min-height: 44px;
+    padding: 7px 10px;
+  }
+  html.touch-ui #ui .home-menu .btn.primary.feature {
+    min-height: 60px;
+  }
+  html.touch-ui #ui .home-menu .btn span::after {
+    font-size: 12px;
+  }
+  html.touch-ui #ui .home-menu .btn.primary.feature span::after {
+    font-size: 18px;
+  }
+  html.touch-ui #ui .results-panel .screen-head {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  html.touch-ui #ui .results-panel .mode-tag {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    font-size: 7px;
+    line-height: 1.2;
+    padding: 3px 5px;
+  }
+  html.touch-ui #ui .results-panel .result-hero {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+  }
+  html.touch-ui #ui .results-panel .hero-pos {
+    font-size: 30px;
+  }
+  html.touch-ui #ui .results-panel .standings th {
+    padding: 3px 3px;
+    font-size: 6px;
+    letter-spacing: 0.04em;
+  }
+  html.touch-ui #ui .results-panel .standings td {
+    padding: 4px 3px;
+    font-size: 7px;
+  }
+  html.touch-ui #ui .results-panel .standings td .dot {
+    margin-right: 3px;
+  }
+  html.touch-ui #ui .results-panel .table-wrap {
+    max-width: 100%;
+  }
+  html.touch-ui #ui .corner-legend,
+  html.touch-ui #ui .kbd-hint {
+    display: none !important;
+  }
+}
+
 /* Touch devices with a little more height still use safe-area padding and
    never show keyboard-only hints. */
+html.touch-ui #ui .mode-tag {
+  display: inline-block;
+}
 html.touch-ui #ui .corner-legend,
 html.touch-ui #ui .kbd-hint {
   display: none !important;

@@ -376,12 +376,193 @@ test.describe('mobile fallbacks', () => {
     const rotate = page.locator('#rotate-overlay');
     await expect(rotate).toBeVisible();
     await expect(rotate).toContainText('ROTATE YOUR PHONE');
-    await expect
-      .poll(() => page.evaluate(() => Boolean((window as unknown as { __app?: { paused?: boolean } }).__app?.paused)))
-      .toBe(true);
+    await expect.poll(() => isPaused(page)).toBe(true);
+    await expect(page.locator('.pause-panel')).toBeVisible();
+
+    // Back to landscape: overlay hides, but the race stays paused.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(rotate).toBeHidden();
+    await expect.poll(() => isPaused(page)).toBe(true);
+    await expect(page.locator('.pause-panel')).toBeVisible();
+    await expect(page.locator('.hud-root')).toBeHidden();
+
+    // Only an explicit resume starts the race again.
+    await page.locator('.pause-panel [data-act="resume"]').click();
+    await expect.poll(() => isPaused(page)).toBe(false);
+    await expect(page.locator('.hud-root:not(.hidden)')).toBeVisible();
+  });
+});
+
+async function isPaused(page: Page): Promise<boolean> {
+  return page.evaluate(() => Boolean((window as unknown as { __app?: { paused?: boolean } }).__app?.paused));
+}
+
+async function startPortraitRace(page: Page): Promise<void> {
+  await page.locator('[data-act="go"]').click();
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __app?: { race?: unknown } }).__app?.race),
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
+test.describe('portrait menus and race rotation', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  test.setTimeout(120_000);
+
+  test('launches at 390x844 with usable menus and only rotates during an active race', async ({ page }) => {
+    await installMobileStubs(page, 'resolve');
+    await startFromHome(page);
+    const rotate = page.locator('#rotate-overlay');
+
+    // Home stays interactive in portrait with no overlay.
+    await page.locator('.home-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await expect(page.locator('.home-panel')).toBeVisible();
+    await auditLayout(page, 'portrait home');
+
+    // Circuit selection works in portrait.
+    await page.locator('[data-act="circuits"]').click();
+    await page.locator('.track-grid').waitFor();
+    await expect(rotate).toBeHidden();
+    await expect(page.locator('[data-pick]').first()).toBeVisible();
+    await auditLayout(page, 'portrait circuits');
+
+    // Setup works in portrait.
+    await page.locator('[data-pick]').first().click();
+    await page.locator('.setup-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await expect(page.locator('.setup-panel [data-act="start"]')).toBeVisible();
+    await auditLayout(page, 'portrait setup');
+
+    // Briefing works in portrait and does not show the rotate overlay.
+    await page.locator('[data-act="start"]').click();
+    await page.locator('.briefing-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await auditLayout(page, 'portrait briefing');
+
+    // Starting the race while still in portrait pauses it and shows the overlay.
+    await startPortraitRace(page);
+    await expect(rotate).toBeVisible();
+    await expect(rotate).toContainText('ROTATE YOUR PHONE');
+    await expect.poll(() => isPaused(page)).toBe(true);
+    await expect(page.locator('.pause-panel')).toBeVisible();
+
+    // Rotating to landscape hides the overlay and keeps the race paused.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(rotate).toBeHidden();
+    await expect.poll(() => isPaused(page)).toBe(true);
+    await expect(page.locator('.pause-panel')).toBeVisible();
+    await expect(page.locator('.hud-root')).toBeHidden();
+    await auditLayout(page, 'portrait-to-landscape pause');
+
+    // Explicit resume continues the race.
+    await page.locator('.pause-panel [data-act="resume"]').click();
+    await expect.poll(() => isPaused(page)).toBe(false);
+    await expect(page.locator('.hud-root:not(.hidden)')).toBeVisible();
+  });
+
+  test('garage and settings work in portrait without the overlay', async ({ page }) => {
+    await installMobileStubs(page, 'resolve');
+    await startFromHome(page);
+    const rotate = page.locator('#rotate-overlay');
+    await expect(rotate).toBeHidden();
+
+    await page.locator('[data-act="garage"]').click();
+    await page.locator('.garage-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await auditLayout(page, 'portrait garage');
+    await page.locator('.garage-panel [data-act="back"]').click();
+    await page.locator('.home-panel').waitFor();
+
+    await page.locator('[data-act="settings"]').click();
+    await page.locator('.settings-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await auditLayout(page, 'portrait settings');
+    await page.locator('.settings-panel [data-act="back"]').click();
+    await page.locator('.home-panel').waitFor();
+    await expect(rotate).toBeHidden();
+  });
+
+  test('fullscreen and orientation-lock rejection leaves portrait menus usable', async ({ page }) => {
+    await installMobileStubs(page, 'reject');
+    await startFromHome(page);
+    const rotate = page.locator('#rotate-overlay');
+    await expect(rotate).toBeHidden();
+    await expect(page.locator('.home-panel')).toBeVisible();
+
+    await page.locator('[data-act="race"]').click();
+    await page.locator('.briefing-panel').waitFor();
+    await expect(rotate).toBeHidden();
+    await expect(page.locator('#mobile-hint')).toHaveText('Open in Chrome or add to Home Screen');
+    await expect(page.locator('#mobile-hint')).toHaveCount(1);
+
+    // Play continues after the rejection; the overlay appears for the race only.
+    await startPortraitRace(page);
+    await expect(rotate).toBeVisible();
+    await expect.poll(() => isPaused(page)).toBe(true);
+    const calls = await page.evaluate(() => {
+      const w = window as unknown as { __fsCalls?: number; __lockCalls?: number };
+      return { fs: w.__fsCalls ?? 0, lock: w.__lockCalls ?? 0 };
+    });
+    expect(calls.fs).toBeGreaterThanOrEqual(1);
+    expect(calls.lock).toBeGreaterThanOrEqual(1);
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(rotate).toBeHidden();
+    await page.locator('.pause-panel [data-act="resume"]').click();
+    await expect.poll(() => isPaused(page)).toBe(false);
+    await expect(page.locator('.hud-root:not(.hidden)')).toBeVisible();
+  });
+});
+
+test.describe('race rotation from landscape', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  test.setTimeout(120_000);
+
+  test('rotating a running race to portrait pauses it and does not auto-resume', async ({ page }) => {
+    await installMobileStubs(page, 'resolve');
+    await startFromHome(page);
+    await page.locator('[data-act="race"]').click();
+    await page.locator('.briefing-panel').waitFor();
+    await page.locator('[data-act="go"]').click();
+    await page.locator('.hud-root:not(.hidden)').waitFor({ timeout: 15_000 });
+    await page.waitForFunction(
+      () => (window as unknown as { __app?: { race?: { phase?: string } } }).__app?.race?.phase === 'racing',
+      undefined,
+      { timeout: 25_000 },
+    );
+    await expect.poll(() => isPaused(page)).toBe(false);
+
+    const rotate = page.locator('#rotate-overlay');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(rotate).toBeVisible();
+    await expect.poll(() => isPaused(page)).toBe(true);
     await expect(page.locator('.pause-panel')).toBeVisible();
 
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(rotate).toBeHidden();
+    await expect.poll(() => isPaused(page)).toBe(true);
+    await expect(page.locator('.pause-panel')).toBeVisible();
+    await expect(page.locator('.hud-root')).toBeHidden();
+    await expect(page.locator('.touch-controls')).toBeHidden();
+
+    // The race must not advance while paused, even after rotating back.
+    await page.locator('.pause-panel [data-act="resume"]').click();
+    await expect.poll(() => isPaused(page)).toBe(false);
+    await expect(page.locator('.hud-root:not(.hidden)')).toBeVisible();
+    await expect(page.locator('.touch-controls')).toBeVisible();
+
+    // The results screen is not an active race, so it works in portrait.
+    await page.evaluate(() => {
+      const app = (window as unknown as {
+        __app: { race: { takeResult: (early: boolean) => unknown }; onRaceFinish: (r: unknown) => void };
+      }).__app;
+      app.onRaceFinish(app.race.takeResult(true));
+    });
+    await page.locator('.results-panel').waitFor({ timeout: 10_000 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(rotate).toBeHidden();
+    await auditLayout(page, 'portrait results');
   });
 });

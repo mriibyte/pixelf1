@@ -63,6 +63,11 @@ describe('touch controls', () => {
     expect(main).toContain('toggleFullscreen');
     expect(mobile).toContain('requestFullscreen');
     expect(mobile).toContain("orientation.lock('landscape')");
+    expect(mobile).toMatch(/syncOrientationOverlay\(activeRace: boolean\): boolean/);
+    expect(mobile).toMatch(/const show = activeRace && isTouchUi\(\) && isPortraitViewport\(\)/);
+    expect(mobile).not.toMatch(/const portrait = isTouchUi\(\) && isPortraitViewport\(\)/);
+    expect(main).toContain('syncOrientationOverlay(this.raceInProgress())');
+    expect(main).toContain('private raceInProgress(): boolean');
     expect(mobile).toContain('Open in Chrome or add to Home Screen');
     expect(mobile).toContain('ROTATE YOUR PHONE');
     expect(mobile).toMatch(/catch\s*\{\s*\/\/ Orientation lock is best effort/);

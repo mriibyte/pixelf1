@@ -258,11 +258,16 @@ class App {
     if (isTouchUi()) void requestImmersive();
   }
 
+  /** True while a race is running (not on the briefing or results screen). */
+  private raceInProgress(): boolean {
+    return !!this.race && !this.resultsOpen && !this.briefingOpen;
+  }
+
   private syncMobileOrientation(): void {
-    const portrait = syncOrientationOverlay();
-    if (portrait && this.race && !this.resultsOpen && !this.briefingOpen && !this.paused) {
-      this.togglePause();
-    }
+    const rotate = syncOrientationOverlay(this.raceInProgress());
+    // Rotating to portrait mid-race pauses it. Returning to landscape only
+    // hides the overlay; the player must resume explicitly.
+    if (rotate && !this.paused) this.togglePause();
   }
 
   private setPausedUi(paused: boolean): void {
@@ -394,6 +399,7 @@ class App {
     this.briefingOpen = false;
     this.finishOpen = false;
     this.spectating = false;
+    this.syncMobileOrientation();
   }
 
   private customDefs(): TrackDef[] {
@@ -580,12 +586,14 @@ class App {
         race.setBriefing(false);
         this.ui.clear();
         this.hud.show();
+        this.syncMobileOrientation();
       },
       onQuit: () => {
         this.briefingOpen = false;
         this.showHome();
       },
     });
+    this.syncMobileOrientation();
   }
 
   /** Two seconds after the flag: watch the field, or go to the results. */
@@ -666,6 +674,7 @@ class App {
     this.spectating = false;
     this.race?.setPaused(true);
     this.resultsOpen = true;
+    this.syncMobileOrientation();
     // Championship points apply to every official classification, including
     // projected early-finalize / field-timeout results, and only once for the
     // scheduled round. Retired cars and DSQ score nothing.

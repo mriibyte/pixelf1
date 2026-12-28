@@ -122,10 +122,14 @@ export async function toggleFullscreen(): Promise<void> {
   await requestImmersive();
 }
 
-/** Show/hide the rotate overlay; returns true when the phone is in portrait. */
-export function syncOrientationOverlay(): boolean {
+/**
+ * Show/hide the rotate overlay. It only appears on a touch device in portrait
+ * during an active race, so menus and briefing stay usable in portrait.
+ * Returns true when the overlay is shown.
+ */
+export function syncOrientationOverlay(activeRace: boolean): boolean {
   ensureMobileNodes();
-  const portrait = isTouchUi() && isPortraitViewport();
-  overlay?.classList.toggle('hidden', !portrait);
-  return portrait;
+  const show = activeRace && isTouchUi() && isPortraitViewport();
+  overlay?.classList.toggle('hidden', !show);
+  return show;
 }

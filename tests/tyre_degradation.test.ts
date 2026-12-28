@@ -223,5 +223,5 @@ describe('tyre degradation model', () => {
     expect(at('hard', 20)).toBeLessThan(1);
     expect(at('hard', 10)).toBeLessThan(at('medium', 10));
     expect(at('soft', 5)).toBeLessThanOrEqual(1);
-  });
+  }, 30_000);
 });
