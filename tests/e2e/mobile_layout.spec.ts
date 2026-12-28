@@ -48,9 +48,9 @@ async function startFromHome(page: Page): Promise<void> {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await expect
-    .poll(() => page.evaluate(() => document.documentElement.classList.contains('touch-ui')))
-    .toBe(true);
+  // The app adds .touch-ui when the race HUD is created, not on the
+  // home screen. hasTouch/isMobile are configured by the Playwright project.
+  await expect(page.locator('.home-panel')).toBeVisible();
 }
 
 /** Layout audit: no overlaps, nothing off screen, every button reachable. */
