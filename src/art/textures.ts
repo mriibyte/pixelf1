@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { KerbStyle, LiveryConfig } from '../types';
-import { PAL, palAlpha, shade } from './palette';
+import { PAL, palAlpha, shade, type PaletteToken } from './palette';
 
 export function makeCanvas(w: number, h = w): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -119,70 +119,84 @@ export function drawPixelText(
 }
 
 // -------------------------------------------------------------- authored tiles
-/** 128 px = 16 m tile at 8 texels/m. Clusters and seams, never 1 px noise. */
+/** 128 px = 16 m tile at 8 texels/m. Authored lane bands and patches, no speckle. */
 export function asphaltTexture(wet: boolean): THREE.CanvasTexture {
   const c = makeCanvas(128);
   const g = ctx2d(c);
-  const rnd = rng(wet ? 991 : 17);
-  g.fillStyle = wet ? PAL.SLATE : PAL.TARMAC;
+  g.fillStyle = wet ? PAL.RAIN_SLATE : PAL.STEEL;
   g.fillRect(0, 0, 128, 128);
 
-  // large repair patches and worn lanes
-  for (let i = 0; i < 9; i++) {
-    const w = 22 + Math.floor(rnd() * 34);
-    const h = 14 + Math.floor(rnd() * 26);
-    const x = Math.floor(rnd() * (128 - w));
-    const y = Math.floor(rnd() * (128 - h));
-    g.fillStyle = i % 3 === 0 ? palAlpha(wet ? 'CHARCOAL' : 'SLATE', 0.55) : palAlpha('CHARCOAL', 0.34);
-    g.fillRect(x, y, w, h);
-    // broken edge blocks
-    g.fillStyle = palAlpha('STEEL', wet ? 0.18 : 0.28);
-    for (let e = 0; e < w; e += 5) g.fillRect(x + e, y, 2 + Math.floor(rnd() * 3), 1);
+  // Broad longitudinal wear lanes (texture y runs along the track).
+  // Lighter base than before; fixed darker lanes give the eye speed direction.
+  const lanes: Array<[number, number, PaletteToken, number]> = wet
+    ? [
+        [6, 34, 'TARMAC', 0.34],
+        [50, 24, 'RAIN_BLUE', 0.35],
+        [86, 32, 'TARMAC', 0.3],
+        [44, 6, 'PUDDLE_SKY', 0.22],
+        [118, 6, 'PUDDLE_SKY', 0.2],
+      ]
+    : [
+        [6, 34, 'TARMAC', 0.22],
+        [50, 22, 'SLATE', 0.3],
+        [84, 34, 'TARMAC', 0.2],
+        [44, 6, 'FOG', 0.22],
+        [118, 6, 'FOG', 0.2],
+      ];
+  for (const [x, w, token, alpha] of lanes) {
+    g.fillStyle = palAlpha(token, alpha);
+    g.fillRect(x, 0, w, 128);
   }
 
-  // tar seams on the tile grid, so they repeat cleanly
-  g.fillStyle = PAL.INK;
+  // Two large authored repair patches with hard seam edges.
+  const patches: Array<[number, number, number, number]> = [
+    [16, 18, 30, 22], [78, 76, 26, 26],
+  ];
+  for (const [x, y, w, h] of patches) {
+    g.fillStyle = palAlpha('SLATE', wet ? 0.42 : 0.45);
+    g.fillRect(x, y, w, h);
+    g.fillStyle = palAlpha(wet ? 'RAIN_BLUE' : 'FOG', wet ? 0.5 : 0.35);
+    g.fillRect(x, y, w, 2);
+    g.fillRect(x, y, 2, h);
+  }
+
+  // Authored aggregate blocks: short fixed runs in a few pockets.
+  g.fillStyle = palAlpha(wet ? 'PUDDLE_SKY' : 'FOG', wet ? 0.4 : 0.35);
+  const stones: Array<[number, number, number, number]> = [
+    [26, 58, 5, 3], [33, 59, 3, 2], [40, 57, 4, 2],
+    [70, 34, 6, 2], [79, 35, 3, 3],
+    [92, 104, 6, 3], [101, 106, 4, 2],
+    [58, 92, 4, 3], [64, 93, 3, 2],
+    [12, 84, 5, 2], [19, 85, 3, 2],
+  ];
+  for (const [x, y, w, h] of stones) g.fillRect(x, y, w, h);
+
+  // Tar seams on the tile grid so they repeat cleanly.
+  g.fillStyle = palAlpha('INK', 0.75);
   g.fillRect(0, 63, 128, 2);
   g.fillRect(63, 0, 2, 128);
-  g.fillStyle = palAlpha('STEEL', 0.35);
-  g.fillRect(0, 65, 128, 1);
+  g.fillStyle = palAlpha('FOG', 0.4);
+  g.fillRect(0, 65, 128, 2);
 
-  // aggregate clusters: short 2-4 px stones in a few pockets
-  for (let i = 0; i < 44; i++) {
-    const cx = Math.floor(rnd() * 124);
-    const cy = Math.floor(rnd() * 124);
-    const n = 2 + Math.floor(rnd() * 4);
-    for (let k = 0; k < n; k++) {
-      const px = (cx + Math.floor(rnd() * 9)) % 128;
-      const py = (cy + Math.floor(rnd() * 9)) % 128;
-      g.fillStyle = rnd() < 0.5
-        ? palAlpha(wet ? 'RAIN_SLATE' : 'SLATE', 0.7)
-        : palAlpha(wet ? 'RAIN_BLUE' : 'STEEL', wet ? 0.45 : 0.55);
-      g.fillRect(px, py, 2, 2);
-    }
-  }
-
-  // long hairline cracks, kept inside the tile
-  g.fillStyle = palAlpha('INK', 0.75);
+  // Three authored cracks, kept inside the tile and well separated.
+  g.fillStyle = palAlpha('INK', 0.6);
   const cracks: Array<[number, number, number, number]> = [
-    [14, 20, 38, 30], [84, 12, 104, 27], [20, 96, 46, 108], [96, 80, 118, 95], [8, 50, 26, 58],
+    [14, 28, 40, 38], [88, 44, 110, 56], [24, 100, 48, 112],
   ];
   for (const [x0, y0, x1, y1] of cracks) {
-    for (let s = 0; s <= 14; s++) {
-      const t = s / 14;
-      g.fillRect(Math.round(x0 + (x1 - x0) * t), Math.round(y0 + (y1 - y0) * t + Math.sin(s * 1.7) * 1.5), 2, 1);
+    for (let s = 0; s <= 18; s++) {
+      const t = s / 18;
+      g.fillRect(Math.round(x0 + (x1 - x0) * t), Math.round(y0 + (y1 - y0) * t), 2, 1);
     }
   }
 
   if (wet) {
-    // flat sheen bands, still palette colours
-    for (let i = 0; i < 7; i++) {
-      const y = Math.floor(rnd() * 120);
-      const w = 16 + Math.floor(rnd() * 44);
-      const x = Math.floor(rnd() * (128 - w));
-      g.fillStyle = palAlpha('PUDDLE_SKY', 0.12);
-      g.fillRect(x, y, w, 2);
-    }
+    // Flat sheen bands in fixed positions, still palette colours.
+    g.fillStyle = palAlpha('PUDDLE_SKY', 0.14);
+    const sheen: Array<[number, number, number]> = [
+      [4, 24, 46], [4, 88, 34], [76, 12, 28], [82, 70, 38], [66, 50, 22],
+    ];
+    for (const [y, x, w] of sheen) g.fillRect(x, y, w, 3);
   }
   return toTexture(c);
 }
@@ -466,25 +480,23 @@ export function barrierTexture(): THREE.CanvasTexture {
   return toTexture(c);
 }
 
-/** Subtle grid box: corner brackets and a faint fill, 2.5 m x 6 m footprint. */
+/** Clear grid box: connected PAPER outline, BONE fill and a bold centre bar. */
 export function gridSlotTexture(): THREE.CanvasTexture {
   const c = makeCanvas(64, 120);
   const g = ctx2d(c);
   g.clearRect(0, 0, 64, 120);
-  g.fillStyle = palAlpha('BONE', 0.08);
-  g.fillRect(4, 4, 56, 112);
+  // Faint fill strip so the box reads as a box, not a white slab.
+  g.fillStyle = palAlpha('BONE', 0.06);
+  g.fillRect(8, 5, 48, 110);
   g.fillStyle = PAL.PAPER;
-  // front and rear T marks + corner brackets
-  g.fillRect(4, 4, 16, 5);
-  g.fillRect(4, 4, 5, 16);
-  g.fillRect(44, 4, 16, 5);
-  g.fillRect(55, 4, 5, 16);
-  g.fillRect(4, 111, 16, 5);
-  g.fillRect(4, 100, 5, 16);
-  g.fillRect(44, 111, 16, 5);
-  g.fillRect(55, 100, 5, 16);
-  g.fillRect(29, 8, 6, 10);
-  g.fillRect(29, 4, 6, 4);
+  // One connected thin rectangle, 2.6 m wide inside the 3.2 m plane.
+  g.fillRect(5, 2, 54, 3);
+  g.fillRect(5, 115, 54, 3);
+  g.fillRect(5, 2, 3, 116);
+  g.fillRect(56, 2, 3, 116);
+  // Small front/rear centre marks, joined to the outline.
+  g.fillRect(29, 2, 6, 6);
+  g.fillRect(29, 112, 6, 6);
   const t = toTexture(c, false, false);
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;

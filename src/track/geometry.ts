@@ -13,6 +13,7 @@ import {
   type PathSample,
 } from './path';
 import { gridSlots } from './grid';
+import { racingLineOffsets } from '../game/racingLine';
 import {
   PIT_BAYS,
   PIT_BOX_AFTER_ENTRY,
@@ -573,15 +574,49 @@ export function buildCircuit(
       aY: (c) => c.y,
       bY: (c) => c.y,
       along: 'v',
-      alongScale: 1 / 6,
+      alongScale: 1 / 16,
       acrossMin: 0,
-      acrossMax: settings.width / 6,
+      acrossMax: settings.width / 16,
       closed: true,
       lift,
     }),
     asphaltMat,
   );
   group.add(asphalt);
+
+  // Darker rubber racing line following the same offset the AI drives.
+  const lineOff = racingLineOffsets(path);
+  const raceLineMat = track(
+    new THREE.MeshBasicMaterial({
+      color: hexColor(PAL.CHARCOAL),
+      transparent: true,
+      opacity: theme.wet ? 0.36 : 0.48,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  raceLineMat.name = 'road-racing-line';
+  const raceLineHalf = 1.0;
+  const racingLine = new THREE.Mesh(
+    buildStrip(path.samples, {
+      aOff: (i) => lineOff[i] - raceLineHalf,
+      bOff: (i) => lineOff[i] + raceLineHalf,
+      aY: (c) => c.y + 0.022,
+      bY: (c) => c.y + 0.022,
+      along: 'v',
+      alongScale: 1 / 16,
+      acrossMin: 0,
+      acrossMax: 1,
+      closed: true,
+      lift,
+    }),
+    raceLineMat,
+  );
+  racingLine.name = 'road-racing-line';
+  racingLine.renderOrder = 1;
+  group.add(racingLine);
 
   // white edge lines
   const lineMat = track(new THREE.MeshPhongMaterial({ color: hexColor(PAL.PAPER), flatShading: true }));
@@ -979,11 +1014,19 @@ export function buildCircuit(
 
   const slotTex = track(gridSlotTexture());
   const slotMat = track(
-    new THREE.MeshBasicMaterial({ map: slotTex, transparent: true, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      map: slotTex,
+      color: theme.id === 'night' ? hexColor(PAL.BONE) : 0xffffff,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
   );
   for (const slot of gridSlots(path, 10)) {
     const holder = new THREE.Group();
-    holder.position.set(slot.pos.x, slot.pos.y + 0.04, slot.pos.z);
+    holder.position.set(slot.pos.x, slot.pos.y + 0.05, slot.pos.z);
     holder.rotation.order = 'YXZ';
     holder.rotation.set(-path.roadPitch(slot.index, slot.yaw), slot.yaw, 0);
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 6), slotMat);

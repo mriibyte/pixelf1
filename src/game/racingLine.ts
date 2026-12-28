@@ -65,11 +65,17 @@ const REF_ACCEL = 11.5;
 const REF_TOP = 108;
 const planCache = new WeakMap<TrackPath, TrackPlan>();
 
-/** Build the racing line and speed profile before a session starts. */
-export function prepareTrackPlan(path: TrackPath): TrackPlan {
-  const cached = planCache.get(path);
-  if (cached) return cached;
+interface RacingLineOffsets {
+  curvature: Float32Array;
+  offset: Float32Array;
+}
 
+const lineCache = new WeakMap<TrackPath, RacingLineOffsets>();
+
+/** Smoothed curvature and ideal lateral racing-line offset for a track. */
+function racingLineShape(path: TrackPath): RacingLineOffsets {
+  const cached = lineCache.get(path);
+  if (cached) return cached;
   const n = path.count;
   const spacing = path.spacing;
   const hw = path.halfWidth;
@@ -112,6 +118,24 @@ export function prepareTrackPlan(path: TrackPath): TrackPlan {
   for (let i = 0; i < n; i++) {
     offset[i] = Math.max(-limit, Math.min(limit, offset[i]));
   }
+  const shape = { curvature, offset };
+  lineCache.set(path, shape);
+  return shape;
+}
+
+/** Lateral racing-line offset per sample, in metres (same line the AI drives). */
+export function racingLineOffsets(path: TrackPath): Float32Array {
+  return racingLineShape(path).offset;
+}
+
+/** Build the racing line and speed profile before a session starts. */
+export function prepareTrackPlan(path: TrackPath): TrackPlan {
+  const cached = planCache.get(path);
+  if (cached) return cached;
+
+  const n = path.count;
+  const spacing = path.spacing;
+  const { curvature, offset } = racingLineShape(path);
 
   // Curvature of the actual offset racing line, not the centreline. The
   // inside line can be tighter or much straighter than the centreline, and
