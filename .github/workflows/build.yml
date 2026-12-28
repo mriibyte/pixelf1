@@ -117,5 +117,6 @@ jobs:
           path: |
             artifacts/playwright-mobile/
             test-results/
+            docs/art-audit/phase2/mobile/
           if-no-files-found: ignore
           retention-days: 14
